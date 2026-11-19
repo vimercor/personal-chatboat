@@ -1,0 +1,150 @@
+/** SSE chat streaming: /api/chat, /api/chat/{id}/redo, and /api/enhance. */
+import type { ChatEvent } from '../types'
+import { postJSON } from './client'
+
+const KNOWN_EVENTS = new Set([
+  'RUN_STARTED',
+  'TEXT_MESSAGE_START',
+  'TEXT_MESSAGE_CONTENT',
+  'TEXT_MESSAGE_END',
+  'RUN_FINISHED',
+  'RUN_ERROR',
+])
+
+/**
+ * Parse one SSE event block (the text between blank lines) into a ChatEvent.
+ * Returns null for empty blocks or event types we don't recognize.
+ */
+export function parseSSEBlock(block: string): ChatEvent | null {
+  let eventType = ''
+  const dataLines: string[] = []
+  for (const line of block.split('\n')) {
+    if (line.startsWith('event:')) {
+      eventType = line.slice(6).trim()
+    } else if (line.startsWith('data:')) {
+      dataLines.push(line.slice(5).replace(/^ /, ''))
+    }
+  }
+  if (!eventType || !KNOWN_EVENTS.has(eventType)) return null
+
+  let payload: Record<string, unknown> = {}
+  if (dataLines.length > 0) {
+    try {
+      payload = JSON.parse(dataLines.join('\n')) as Record<string, unknown>
+    } catch {
+      payload = {}
+    }
+  }
+
+  if (eventType === 'RUN_ERROR') {
+    const message =
+      typeof payload.message === 'string' ? payload.message : 'Unknown error'
+    return { type: 'RUN_ERROR', message }
+  }
+
+  const ev = { type: eventType, ...payload } as ChatEvent
+  return ev
+}
+
+/**
+ * Pure chunk parser over the SSE byte stream. Feed it every decoded chunk in
+ * order; it buffers partial events across chunk boundaries and yields complete
+ * events. Handles CRLF and multi-line data fields.
+ */
+export function createSSEParser(): {
+  push: (chunk: string) => ChatEvent[]
+  flush: () => ChatEvent[]
+} {
+  let buffer = ''
+
+  return {
+    push(chunk: string): ChatEvent[] {
+      buffer += chunk
+      const out: ChatEvent[] = []
+      let boundary = buffer.indexOf('\n\n')
+      while (boundary !== -1) {
+        const block = buffer.slice(0, boundary)
+        buffer = buffer.slice(boundary + 2)
+        const ev = parseSSEBlock(block)
+        if (ev) out.push(ev)
+        boundary = buffer.indexOf('\n\n')
+      }
+      return out
+    },
+    flush(): ChatEvent[] {
+      const rest = buffer.trim()
+      buffer = ''
+      if (!rest) return []
+      const ev = parseSSEBlock(rest)
+      return ev ? [ev] : []
+    },
+  }
+}
+
+/** Shared SSE read loop: fetch a POST endpoint and yield typed ChatEvents. */
+export async function* streamSSE(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`
+    try {
+      const parsed = (await response.json()) as { detail?: unknown }
+      if (typeof parsed?.detail === 'string') detail = parsed.detail
+    } catch {
+      // keep generic message
+    }
+    throw new Error(`chat stream failed: ${detail}`)
+  }
+
+  if (!response.body) {
+    throw new Error('chat stream failed: response has no body')
+  }
+
+  const parser = createSSEParser()
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const events = parser.push(decoder.decode(value, { stream: true }))
+      for (const ev of events) yield ev
+    }
+    for (const ev of parser.flush()) yield ev
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+/** Stream a chat turn in a thread. Aborting the signal persists the partial as interrupted. */
+export function streamChat(
+  threadId: number,
+  text: string,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return streamSSE('/api/chat', { thread_id: threadId, text }, signal)
+}
+
+/** Redo an assistant message (rewind and replay). Refetch messages afterwards. */
+export function redo(
+  messageId: number,
+  threadId: number,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return streamSSE(`/api/chat/${messageId}/redo`, { thread_id: threadId }, signal)
+}
+
+/** Ask the backend to enhance a prompt. Empty text yields a 400 ApiError. */
+export async function enhancePrompt(text: string): Promise<string> {
+  const result = await postJSON<{ text: string }>('/api/enhance', { text })
+  return result.text
+}

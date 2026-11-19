@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens — the single source of truth for palette and spacing.
+ * Warm off-white background, light gray sidebar, dark charcoal text,
+ * and one subtle accent. Everything references these CSS variables;
+ * Tailwind arbitrary values (e.g. bg-[var(--bg)]) consume them directly.
+ */
+:root {
+  /* Palette */
+  --bg: #faf7f2;            /* warm off-white page background */
+  --sidebar: #f0ede6;       /* light warm gray sidebar */
+  --ink: #2b2b2e;           /* dark charcoal text */
+  --ink-muted: #6e6e74;     /* secondary text */
+  --ink-faint: #9c9ca1;     /* tertiary / placeholder text */
+  --edge: #e2ddd3;          /* hairline borders */
+  --accent: #c2703d;        /* one subtle terracotta accent */
+  --accent-soft: #f3e2d5;   /* accent tint for backgrounds */
+  --surface: #ffffff;       /* cards / bubbles on the background */
+
+  /* Spacing scale (rem) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+
+  /* Radii */
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
