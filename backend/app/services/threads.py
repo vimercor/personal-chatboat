@@ -60,6 +60,16 @@ class ThreadNotFoundError(Exception):
     """No thread exists with the requested id."""
 
 
+def delete_thread(conn: sqlite3.Connection, thread_id: int) -> None:
+    """Delete a thread and its messages; raises if the thread does not exist."""
+    row = _get_thread(conn, thread_id)
+    if row is None:
+        raise ThreadNotFoundError(f"Thread {thread_id} does not exist.")
+    conn.execute("DELETE FROM messages WHERE thread_id = ?", (thread_id,))
+    conn.execute("DELETE FROM threads WHERE id = ?", (thread_id,))
+    conn.commit()
+
+
 def rename_thread(conn: sqlite3.Connection, thread_id: int, title: str) -> Thread:
     """Set a thread's title; rejects blank titles and unknown threads."""
     cleaned = title.strip()

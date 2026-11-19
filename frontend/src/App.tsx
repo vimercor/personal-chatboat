@@ -6,7 +6,7 @@ import {
   listAgents,
   updateAgent,
 } from './api/agents'
-import { createThread, forkThread, listThreads, renameThread } from './api/threads'
+import { createThread, deleteThread, forkThread, listThreads, renameThread } from './api/threads'
 import { useChat } from './hooks/useChat'
 import { AgentModal } from './components/AgentModal'
 import { ChatView } from './components/ChatView'
@@ -139,6 +139,24 @@ export default function App() {
     [],
   )
 
+  const handleDeleteThread = useCallback(
+    async (threadId: number) => {
+      await deleteThread(threadId)
+      const remaining = await listThreads()
+      setThreads(remaining)
+      if (activeThreadId === threadId) {
+        // Select the next remaining thread, or clear to the empty state.
+        setActiveThreadId(remaining.length > 0 ? remaining[0].id : null)
+      }
+    },
+    [activeThreadId],
+  )
+
+  const handleDeleteAgentSidebar = useCallback(async (agent: Agent) => {
+    await deleteAgent(agent.id) // 409 (in use) propagates to the sidebar's inline error
+    await refreshAgents()
+  }, [refreshAgents])
+
   const handleForkThread = useCallback(
     async (messageId: number) => {
       if (activeThreadId === null) return
@@ -163,6 +181,8 @@ export default function App() {
         onNewAgent={() => setModal({ agent: null })}
         onEditAgent={(agent) => setModal({ agent })}
         onRenameThread={handleRenameThread}
+        onDeleteThread={handleDeleteThread}
+        onDeleteAgent={handleDeleteAgentSidebar}
       />
       <div className="flex flex-1 flex-col">
         {activeThreadId !== null ? (

@@ -172,3 +172,17 @@ def test_autotitle_sets_default_only(conn) -> None:
 
 def test_default_title_constant_unchanged() -> None:
     assert DEFAULT_THREAD_TITLE == "New chat"
+
+
+def test_delete_thread_removes_messages_and_thread(conn, client) -> None:
+    thread_id, _ = _thread_with_messages(conn, ["u1", "a1"])
+    response = client.delete(f"/api/threads/{thread_id}")
+    assert response.status_code == 204
+    assert conn.execute(
+        "SELECT COUNT(*) FROM threads WHERE id = ?", (thread_id,)
+    ).fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM messages WHERE thread_id = ?", (thread_id,)
+    ).fetchone()[0] == 0
+    # Deleting again is 404.
+    assert client.delete(f"/api/threads/{thread_id}").status_code == 404

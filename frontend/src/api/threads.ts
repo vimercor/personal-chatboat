@@ -1,6 +1,6 @@
 /** Typed wrappers for the threads API. */
 import type { Message, Thread } from '../types'
-import { getJSON, postJSON, request } from './client'
+import { del, getJSON, postJSON, request } from './client'
 
 export function listThreads(): Promise<Thread[]> {
   return getJSON<Thread[]>('/api/threads')
@@ -23,6 +23,10 @@ export function renameThread(threadId: number, title: string): Promise<Thread> {
 
 export function forkThread(threadId: number, messageId: number): Promise<Thread> {
   return postJSON<Thread>(`/api/threads/${threadId}/fork`, { message_id: messageId })
+}
+
+export async function deleteThread(threadId: number): Promise<void> {
+  await del(`/api/threads/${threadId}`)
 }
 
 export function getMessages(threadId: number): Promise<Message[]> {

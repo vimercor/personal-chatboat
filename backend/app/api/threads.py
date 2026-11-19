@@ -50,6 +50,14 @@ def get_messages(thread_id: int, conn: Conn) -> list[Message]:
     return threads_service.get_messages(conn, thread_id)
 
 
+@router.delete("/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_thread(thread_id: int, conn: Conn) -> None:
+    try:
+        threads_service.delete_thread(conn, thread_id)
+    except ThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
 @router.patch("/{thread_id}", response_model=Thread)
 def rename_thread(thread_id: int, body: ThreadRename, conn: Conn) -> Thread:
     try:

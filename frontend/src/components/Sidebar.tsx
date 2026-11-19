@@ -15,6 +15,13 @@ export interface SidebarProps {
   onEditAgent: (agent: Agent) => void
   /** Documented superset: renames a thread; parent refreshes the list. */
   onRenameThread?: (threadId: number, title: string) => void | Promise<void>
+  /** Documented superset: deletes a thread; parent refreshes the list. */
+  onDeleteThread?: (threadId: number) => void | Promise<void>
+  /**
+   * Documented superset: deletes an agent from the sidebar. A 409 (agent in
+   * use) is surfaced inline next to the agent row.
+   */
+  onDeleteAgent?: (agent: Agent) => void | Promise<void>
 }
 
 /** Buckets a thread's creation date into the sidebar's date groups. */
@@ -41,17 +48,19 @@ function dateGroup(createdAt: string): string {
 
 const GROUP_ORDER = ['Today', 'Yesterday', 'Previous 7 days', 'Older']
 
-/** One rename-in-place thread row. */
+/** One rename-in-place thread row, with a hover trash button. */
 function ThreadItem({
   thread,
   active,
   onSelectThread,
   onRenameThread,
+  onDeleteThread,
 }: {
   thread: Thread
   active: boolean
   onSelectThread: (threadId: number) => void
   onRenameThread?: (threadId: number, title: string) => void | Promise<void>
+  onDeleteThread?: (threadId: number) => void | Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(thread.title)
@@ -113,6 +122,21 @@ function ThreadItem({
           ✏️
         </button>
       )}
+      {onDeleteThread && (
+        <button
+          type="button"
+          aria-label={`Delete thread ${thread.title}`}
+          className="ml-1 hidden rounded-[var(--radius-sm)] px-[var(--space-1)] text-xs group-hover:block"
+          style={{ color: 'var(--ink-muted)' }}
+          onClick={() => {
+            if (window.confirm(`Delete "${thread.title}"? This removes its messages too.`)) {
+              void onDeleteThread(thread.id)
+            }
+          }}
+        >
+          🗑
+        </button>
+      )}
     </li>
   )
 }
@@ -131,11 +155,14 @@ export function Sidebar({
   onNewAgent,
   onEditAgent,
   onRenameThread,
+  onDeleteThread,
+  onDeleteAgent,
 }: SidebarProps) {
   const groups = GROUP_ORDER.map((label) => ({
     label,
     threads: threads.filter((t) => dateGroup(t.created_at) === label),
   })).filter((group) => group.threads.length > 0)
+  const [agentError, setAgentError] = useState<string | null>(null)
 
   return (
     <aside
@@ -168,6 +195,7 @@ export function Sidebar({
                 active={t.id === activeThreadId}
                 onSelectThread={onSelectThread}
                 onRenameThread={onRenameThread}
+                onDeleteThread={onDeleteThread}
               />
             ))}
           </ul>
@@ -191,12 +219,17 @@ export function Sidebar({
             + New agent
           </button>
         </div>
+        {agentError && (
+          <p role="alert" className="mb-1 px-[var(--space-2)] text-xs" style={{ color: 'var(--accent)' }}>
+            {agentError}
+          </p>
+        )}
         <ul>
           {agents.map((agent) => (
-            <li key={agent.id} className="flex items-center gap-[var(--space-1)]">
+            <li key={agent.id} className="group flex items-center gap-[var(--space-1)]">
               <button
                 type="button"
-                className="flex-1 truncate rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                className="min-w-0 flex-1 truncate rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
                 style={{ color: 'var(--ink)' }}
                 title="Start a new thread with this agent"
                 onClick={() => onNewThread(agent)}
@@ -205,13 +238,33 @@ export function Sidebar({
               </button>
               <button
                 type="button"
-                className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-xs"
+                className="hidden rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-xs group-hover:block"
                 style={{ color: 'var(--ink-muted)' }}
                 aria-label={`Edit agent ${agent.name}`}
                 onClick={() => onEditAgent(agent)}
               >
                 Edit
               </button>
+              {onDeleteAgent && (
+                <button
+                  type="button"
+                  className="hidden rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-xs group-hover:block"
+                  style={{ color: 'var(--ink-muted)' }}
+                  aria-label={`Delete agent ${agent.name}`}
+                  onClick={() => {
+                    if (window.confirm(`Delete agent "${agent.name}"?`)) {
+                      setAgentError(null)
+                      void Promise.resolve(onDeleteAgent(agent)).catch((err: unknown) =>
+                        setAgentError(
+                          err instanceof Error ? err.message : 'Delete failed',
+                        ),
+                      )
+                    }
+                  }}
+                >
+                  🗑
+                </button>
+              )}
             </li>
           ))}
         </ul>
