@@ -92,6 +92,8 @@ export function Composer({
       className="border-t p-[var(--space-3)]"
       style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
     >
+      {/* Full-width band, centered content column matching the chat column. */}
+      <div className="mx-auto w-full max-w-[945px]">
       {agent && (
         <button
           type="button"
@@ -156,6 +158,7 @@ export function Composer({
         >
           Send
         </button>
+      </div>
       </div>
     </div>
   )
