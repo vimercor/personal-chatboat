@@ -34,6 +34,9 @@ export function ChatView({ threadId, chat, onForkThread }: ChatViewProps) {
       <div className="flex flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)]">
         {messages.map((message, index) => {
           const isLast = index === messages.length - 1
+          // Turn divider before each new question (except the first message),
+          // like desktop chat apps: quiet hairline separating turns.
+          const showTurnDivider = message.role === 'user' && index > 0
           const canRedo = message.role === 'assistant' && isLast && !isStreaming
           // The last USER message is editable: the backend drops it and
           // everything after it, then re-runs with the new text.
@@ -47,16 +50,28 @@ export function ChatView({ threadId, chat, onForkThread }: ChatViewProps) {
           const canEdit = message.role === 'user' && index === lastUserIndex && !isStreaming
           const canFork = !isStreaming && message.status !== 'streaming'
           return (
-            <MessageRow
-              key={message.id}
-              message={message}
-              canRedo={canRedo}
-              onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
-              canEdit={canEdit}
-              onEdit={canEdit ? (content) => void editMessage(message.id, content) : undefined}
-              canFork={canFork}
-              onFork={canFork ? () => void onForkThread?.(message.id) : undefined}
-            />
+            <div key={message.id} className="contents">
+              {showTurnDivider && (
+                <hr
+                  aria-hidden="true"
+                  data-divider
+                  className="w-full border-0"
+                  style={{
+                    borderTop: '1px solid var(--divider)',
+                    margin: 'var(--space-2) 0',
+                  }}
+                />
+              )}
+              <MessageRow
+                message={message}
+                canRedo={canRedo}
+                onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
+                canEdit={canEdit}
+                onEdit={canEdit ? (content) => void editMessage(message.id, content) : undefined}
+                canFork={canFork}
+                onFork={canFork ? () => void onForkThread?.(message.id) : undefined}
+              />
+            </div>
           )
         })}
         {error && (
