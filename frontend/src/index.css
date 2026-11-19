@@ -7,9 +7,9 @@
  * Tailwind arbitrary values (e.g. bg-[var(--bg)]) consume them directly.
  */
 :root {
-  /* Readability scale: rem-based sizes derive from this root. 17px is a
-     comfortable reading size for desktop chat; bump to 18px if still small. */
-  font-size: 17px;
+  /* Readability scale: rem-based sizes derive from this root. 18px is a
+     comfortable reading size for desktop chat; tune here to rescale all UI. */
+  font-size: 18px;
 
   /* Palette */
   --bg: #faf7f2;            /* warm off-white page background */
