@@ -73,3 +73,15 @@ class Message(BaseModel):
     content: str
     status: Literal["streaming", "complete", "interrupted", "failed"]
     created_at: str
+
+
+class EnhanceRequest(BaseModel):
+    """Body for one-shot prompt enhancement."""
+
+    text: str
+
+
+class EnhanceResponse(BaseModel):
+    """The rewritten text returned by the enhance endpoint."""
+
+    text: str
