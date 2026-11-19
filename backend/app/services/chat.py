@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 
 from app.models import Thread
 from app.providers import openrouter
-from app.services.threads import get_messages
+from app.services.threads import get_messages, rewind
 
 
 class ThreadNotFoundError(Exception):
@@ -23,6 +23,10 @@ class ThreadNotFoundError(Exception):
 
 class EmptyMessageError(Exception):
     """The user message text is empty after stripping whitespace."""
+
+
+class RedoTargetNotFoundError(Exception):
+    """No assistant message exists with the requested id; redo cannot start."""
 
 
 def _utc_now() -> str:
@@ -93,6 +97,44 @@ def mark_stale_streaming_interrupted(conn: sqlite3.Connection) -> None:
     """Finalize leftover ``streaming`` rows (crash remnants) as ``interrupted``."""
     conn.execute("UPDATE messages SET status = 'interrupted' WHERE status = 'streaming'")
     conn.commit()
+
+
+def resolve_redo_target(conn: sqlite3.Connection, thread_id: int, assistant_message_id: int) -> None:
+    """Raise :class:`RedoTargetNotFoundError` unless the target is an assistant message in the thread."""
+    row = conn.execute(
+        "SELECT 1 FROM messages WHERE id = ? AND thread_id = ? AND role = 'assistant'",
+        (assistant_message_id, thread_id),
+    ).fetchone()
+    if row is None:
+        raise RedoTargetNotFoundError(
+            f"Assistant message {assistant_message_id} does not exist in thread {thread_id}."
+        )
+
+
+async def regenerate(
+    conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
+) -> AsyncIterator[dict]:
+    """Delete the target assistant reply chain, then replay the preceding user text.
+
+    Redo replaces the old reply (no branches): ``rewind`` removes the assistant
+    message and everything after it and returns the user text verbatim, which is
+    then streamed again via :func:`stream_run`.
+    """
+    resolve_redo_target(conn, thread_id, assistant_message_id)
+    preceding = conn.execute(
+        "SELECT id, content FROM messages"
+        " WHERE thread_id = ? AND role = 'user' AND id < ?"
+        " ORDER BY id DESC LIMIT 1",
+        (thread_id, assistant_message_id),
+    ).fetchone()
+    user_text = rewind(conn, thread_id, assistant_message_id)
+    if preceding is not None:
+        # stream_run re-inserts the user message; drop the old row so the
+        # replayed run does not duplicate it.
+        conn.execute("DELETE FROM messages WHERE id = ?", (preceding["id"],))
+        conn.commit()
+    async for event in stream_run(conn, thread_id, user_text):
+        yield event
 
 
 async def stream_run(

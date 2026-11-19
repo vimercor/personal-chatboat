@@ -11,7 +11,11 @@ from fastapi.responses import StreamingResponse
 
 from app.db import get_db
 from app.services import chat as chat_service
-from app.services.chat import EmptyMessageError, ThreadNotFoundError
+from app.services.chat import (
+    EmptyMessageError,
+    RedoTargetNotFoundError,
+    ThreadNotFoundError,
+)
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
@@ -23,6 +27,12 @@ class ChatRequest(pydantic.BaseModel):
 
     thread_id: int
     text: str
+
+
+class RedoRequest(pydantic.BaseModel):
+    """Body for redoing an assistant reply; only the thread id is needed."""
+
+    thread_id: int
 
 
 def _sse(event: dict) -> str:
@@ -49,3 +59,23 @@ def run_chat(body: ChatRequest, conn: Conn) -> StreamingResponse:
         _event_stream(conn, body.thread_id, body.text),
         media_type="text/event-stream",
     )
+
+
+@router.post("/{assistant_message_id}/redo")
+def redo_reply(assistant_message_id: int, body: RedoRequest, conn: Conn) -> StreamingResponse:
+    try:
+        chat_service.resolve_redo_target(conn, body.thread_id, assistant_message_id)
+    except RedoTargetNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    return StreamingResponse(
+        _redo_stream(conn, body.thread_id, assistant_message_id),
+        media_type="text/event-stream",
+    )
+
+
+async def _redo_stream(
+    conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
+) -> AsyncIterator[str]:
+    async for event in chat_service.regenerate(conn, thread_id, assistant_message_id):
+        yield _sse(event)
