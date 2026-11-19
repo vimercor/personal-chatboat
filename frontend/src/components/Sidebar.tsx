@@ -1,0 +1,150 @@
+import type { Agent, Thread } from '../types'
+
+export interface SidebarProps {
+  threads: Thread[]
+  activeThreadId: number | null
+  agents: Agent[]
+  onSelectThread: (threadId: number) => void
+  /**
+   * Starts a new thread. With no argument, the app picks its default agent;
+   * with an agent, it starts a NEW thread attached to that chosen agent.
+   */
+  onNewThread: (agent?: Agent) => void
+  onNewAgent: () => void
+  onEditAgent: (agent: Agent) => void
+}
+
+/** Buckets a thread's creation date into the sidebar's date groups. */
+function dateGroup(createdAt: string): string {
+  const now = new Date()
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  )
+  const created = new Date(createdAt)
+  const days = Math.floor(
+    (startOfToday.getTime() - new Date(
+      created.getFullYear(),
+      created.getMonth(),
+      created.getDate(),
+    ).getTime()) / 86_400_000,
+  )
+  if (days <= 0) return 'Today'
+  if (days === 1) return 'Yesterday'
+  if (days <= 7) return 'Previous 7 days'
+  return 'Older'
+}
+
+const GROUP_ORDER = ['Today', 'Yesterday', 'Previous 7 days', 'Older']
+
+/**
+ * App sidebar: date-grouped thread list plus an Agents section that doubles
+ * as the agent picker (click an agent to start a new thread with it) and
+ * offers per-agent edit and a "+ New agent" action.
+ */
+export function Sidebar({
+  threads,
+  activeThreadId,
+  agents,
+  onSelectThread,
+  onNewThread,
+  onNewAgent,
+  onEditAgent,
+}: SidebarProps) {
+  const groups = GROUP_ORDER.map((label) => ({
+    label,
+    threads: threads.filter((t) => dateGroup(t.created_at) === label),
+  })).filter((group) => group.threads.length > 0)
+
+  return (
+    <aside
+      className="flex h-full w-[260px] shrink-0 flex-col overflow-y-auto border-r p-[var(--space-3)]"
+      style={{ backgroundColor: 'var(--sidebar)', borderColor: 'var(--edge)' }}
+      aria-label="Sidebar"
+    >
+      <button
+        type="button"
+        className="mb-[var(--space-3)] rounded-[var(--radius-md)] px-[var(--space-2)] py-[var(--space-2)] text-sm font-medium"
+        style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+        onClick={() => onNewThread()}
+      >
+        + New thread
+      </button>
+
+      {groups.map((group) => (
+        <section key={group.label} className="mb-[var(--space-3)]">
+          <h2
+            className="mb-[var(--space-1)] text-xs font-medium uppercase tracking-wide"
+            style={{ color: 'var(--ink-faint)' }}
+          >
+            {group.label}
+          </h2>
+          <ul>
+            {group.threads.map((t) => {
+              const active = t.id === activeThreadId
+              return (
+                <li key={t.id}>
+                  <button
+                    type="button"
+                    className="w-full truncate rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                    style={{
+                      backgroundColor: active ? 'var(--surface)' : 'transparent',
+                      color: active ? 'var(--accent)' : 'var(--ink)',
+                    }}
+                    onClick={() => onSelectThread(t.id)}
+                  >
+                    {t.title}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      ))}
+
+      <section className="mt-auto pt-[var(--space-3)]">
+        <div className="mb-[var(--space-1)] flex items-center justify-between">
+          <h2
+            className="text-xs font-medium uppercase tracking-wide"
+            style={{ color: 'var(--ink-faint)' }}
+          >
+            Agents
+          </h2>
+          <button
+            type="button"
+            className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-xs"
+            style={{ color: 'var(--accent)' }}
+            onClick={onNewAgent}
+          >
+            + New agent
+          </button>
+        </div>
+        <ul>
+          {agents.map((agent) => (
+            <li key={agent.id} className="flex items-center gap-[var(--space-1)]">
+              <button
+                type="button"
+                className="flex-1 truncate rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                style={{ color: 'var(--ink)' }}
+                title="Start a new thread with this agent"
+                onClick={() => onNewThread(agent)}
+              >
+                {agent.name}
+              </button>
+              <button
+                type="button"
+                className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-xs"
+                style={{ color: 'var(--ink-muted)' }}
+                aria-label={`Edit agent ${agent.name}`}
+                onClick={() => onEditAgent(agent)}
+              >
+                Edit
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </aside>
+  )
+}
