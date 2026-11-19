@@ -168,7 +168,9 @@ def test_redo_route_streams_sse(client: TestClient, thread_id: int) -> None:
         "SELECT id FROM messages WHERE role = 'assistant'"
     ).fetchone()["id"]
 
-    with client.stream("POST", f"/api/chat/{assistant_id}/redo", json={"thread_id": thread_id}) as response:
+    with client.stream(
+        "POST", f"/api/chat/{assistant_id}/redo", json={"thread_id": thread_id}
+    ) as response:
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/event-stream")
         body = "".join(response.iter_text())

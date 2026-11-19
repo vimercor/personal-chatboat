@@ -1,15 +1,23 @@
 /** Conversation column: loads the thread's messages and streams new turns. */
 import { useEffect, useRef } from 'react'
 import { useChat } from '../hooks/useChat'
+import type { UseChatResult } from '../hooks/useChat'
 import { MessageRow } from './MessageRow'
 
 export interface ChatViewProps {
   threadId: number
+  /**
+   * Documented superset: an already-running useChat instance owned by the
+   * parent (App). When given, the shared instance powers the message list so
+   * the Composer's sends stream live into this view instead of running a
+   * second, disconnected hook. Defaults to a private useChat(threadId).
+   */
+  chat?: UseChatResult
 }
 
-export function ChatView({ threadId }: ChatViewProps) {
-  const { messages, redoMessage, isStreaming, error } =
-    useChat(threadId)
+export function ChatView({ threadId, chat }: ChatViewProps) {
+  const owned = useChat(threadId)
+  const { messages, redoMessage, isStreaming, error } = chat ?? owned
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {

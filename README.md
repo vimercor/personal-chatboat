@@ -1,0 +1,85 @@
+# Personal Chatbot
+
+A single-user, local-first chat app: streaming conversations with configurable
+agents, backed by FastAPI + SQLite and a React 19 + Vite frontend.
+
+## Features
+
+- **Streaming chat** — assistant replies stream token-by-token (OpenRouter,
+  AG-UI-style SSE events). Stop is supported client-side; interrupted replies
+  are marked as such.
+- **Enhance** — one-shot rewrite of your draft before sending (✦ Enhance in the
+  composer), with undo. Enhance never sends the message.
+- **Redo** — regenerate the most recent assistant reply (redo replaces the
+  tail of the conversation).
+- **Agents** — create/edit/delete assistants with their own system prompt,
+  model, and temperature. Deleting an agent that is in use is blocked (409).
+- **Threads** — date-grouped sidebar (Today / Yesterday / Previous 7 days /
+  Older); click an agent to start a new thread with it.
+
+## Prerequisites
+
+- [uv](https://docs.astral.sh/uv/) (Python backend)
+- Node ≥ 20 with npm (frontend)
+
+## Environment setup
+
+The backend reads its `.env` from the **repository root** (not from
+`backend/`), so copy the example there:
+
+```sh
+cp backend/.env.example .env
+```
+
+Then edit `.env`:
+
+| Variable              | Purpose                                                        |
+| --------------------- | -------------------------------------------------------------- |
+| `OPENROUTER_API_KEY`  | Your OpenRouter key — backend only, never exposed to the browser |
+| `DEFAULT_MODEL`       | Chat model, OpenRouter `provider/model` form (e.g. `openai/gpt-4o-mini`) |
+| `ENHANCE_MODEL`       | Model used for the Enhance rewrite (`provider/model`)          |
+| `DATABASE_PATH`       | SQLite file path (default `./app.sqlite3`)                     |
+
+## Run the backend
+
+```sh
+cd backend
+uv sync
+uv run uvicorn app.main:app --reload
+```
+
+The API is served on `http://localhost:8000`. On first launch the SQLite
+database is created automatically and seeded with a default **Assistant**
+agent.
+
+## Run the frontend
+
+```sh
+cd frontend
+npm install
+npm run dev
+```
+
+Open the printed URL (default `http://localhost:5173`). The Vite dev server
+proxies `/api/*` to `http://localhost:8000` (see `frontend/vite.config.ts`),
+so no CORS setup is needed — keep the backend running alongside it.
+
+## API overview
+
+| Method & path                                | Purpose                          |
+| -------------------------------------------- | -------------------------------- |
+| `GET/POST /api/agents`                       | List / create agents             |
+| `PUT/DELETE /api/agents/{id}`                | Update / delete an agent         |
+| `GET/POST /api/threads`                      | List / create threads            |
+| `GET /api/threads/{id}/messages`             | Messages in a thread             |
+| `POST /api/enhance`                          | Prompt enhancement rewrite       |
+| `POST /api/chat`                             | Send a message (`{thread_id, text}`) — SSE stream |
+| `POST /api/chat/{assistant_message_id}/redo` | Regenerate an assistant reply    |
+| `GET /api/health`                            | Liveness check                   |
+
+## Tests & checks
+
+```sh
+cd backend && uv run pytest && uv run ruff check .
+cd frontend && npm test && npm run build
+```

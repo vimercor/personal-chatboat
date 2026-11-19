@@ -99,8 +99,11 @@ def mark_stale_streaming_interrupted(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def resolve_redo_target(conn: sqlite3.Connection, thread_id: int, assistant_message_id: int) -> None:
-    """Raise :class:`RedoTargetNotFoundError` unless the target is an assistant message in the thread."""
+def resolve_redo_target(
+    conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
+) -> None:
+    """Raise :class:`RedoTargetNotFoundError` unless the target is an
+    assistant message in the thread."""
     row = conn.execute(
         "SELECT 1 FROM messages WHERE id = ? AND thread_id = ? AND role = 'assistant'",
         (assistant_message_id, thread_id),

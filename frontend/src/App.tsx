@@ -1,18 +1,172 @@
-/** Placeholder shell — Tasks 8-10 build the real UI on top of this foundation. */
+/** App wiring: sidebar + chat view + composer, threads/agents state, modals. */
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  createAgent,
+  deleteAgent,
+  listAgents,
+  updateAgent,
+} from './api/agents'
+import { createThread, listThreads } from './api/threads'
+import { useChat } from './hooks/useChat'
+import { AgentModal } from './components/AgentModal'
+import { ChatView } from './components/ChatView'
+import { Composer } from './components/Composer'
+import { Sidebar } from './components/Sidebar'
+import type { Agent, Thread } from './types'
+
+/** Open agent modal: `agent` is the agent to edit, or null to create one. */
+interface ModalState {
+  agent: Agent | null
+}
+
 export default function App() {
+  const [agents, setAgents] = useState<Agent[]>([])
+  const [threads, setThreads] = useState<Thread[]>([])
+  const [activeThreadId, setActiveThreadId] = useState<number | null>(null)
+  const [modal, setModal] = useState<ModalState | null>(null)
+  const [draft, setDraft] = useState('')
+
+  // useChat needs a numeric thread id; 0 is a safe "no thread" sentinel that
+  // merely fails its initial message fetch (caught inside the hook).
+  const chat = useChat(activeThreadId ?? 0)
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) ?? null,
+    [activeThreadId, threads],
+  )
+  const activeAgent = useMemo(
+    () =>
+      activeThread
+        ? (agents.find((a) => a.id === activeThread.agent_id) ?? null)
+        : null,
+    [activeThread, agents],
+  )
+
+  const refreshAgents = useCallback(async () => {
+    try {
+      setAgents(await listAgents())
+    } catch {
+      // Kept empty on failure; the UI degrades gracefully.
+    }
+  }, [])
+
+  const refreshThreads = useCallback(async () => {
+    try {
+      setThreads(await listThreads())
+    } catch {
+      // Kept empty on failure; the UI degrades gracefully.
+    }
+  }, [])
+
+  // Initial load: agents + threads; select the newest thread if any exist.
+  useEffect(() => {
+    void (async () => {
+      try {
+        const [fetchedAgents, fetchedThreads] = await Promise.all([
+          listAgents(),
+          listThreads(),
+        ])
+        setAgents(fetchedAgents)
+        setThreads(fetchedThreads)
+        // list_threads is oldest-first; the newest thread is the last one.
+        if (fetchedThreads.length > 0) {
+          setActiveThreadId(fetchedThreads[fetchedThreads.length - 1].id)
+        }
+      } catch {
+        // Empty state stays visible; the sidebar refreshes on next action.
+      }
+    })()
+  }, [])
+
+  const handleNewThread = useCallback(
+    async (agent?: Agent) => {
+      const chosen = agent ?? agents[0]
+      if (!chosen) return // No agents yet — create one via the sidebar first.
+      try {
+        const thread = await createThread(chosen.id)
+        await refreshThreads()
+        setActiveThreadId(thread.id)
+      } catch {
+        // Thread creation failed; keep the current view.
+      }
+    },
+    [agents, refreshThreads],
+  )
+
+  const handleSelectThread = useCallback((threadId: number) => {
+    setActiveThreadId(threadId)
+  }, [])
+
+  const handleSend = useCallback(
+    (text: string) => {
+      if (activeThreadId === null) return
+      void chat.send(text)
+    },
+    [activeThreadId, chat],
+  )
+
+  const handleSaveAgent = useCallback(
+    async (input: {
+      name: string
+      system_prompt: string
+      model: string
+      temperature: number
+    }) => {
+      if (modal?.agent) {
+        await updateAgent(modal.agent.id, input)
+      } else {
+        await createAgent(input)
+      }
+      await refreshAgents()
+    },
+    [modal, refreshAgents],
+  )
+
+  const handleDeleteAgent = useCallback(async () => {
+    if (!modal?.agent) return
+    await deleteAgent(modal.agent.id)
+    await Promise.all([refreshAgents(), refreshThreads()])
+  }, [modal, refreshAgents, refreshThreads])
+
+  const chatReady = activeThreadId !== null && activeAgent !== null
+
   return (
     <div className="flex h-screen">
-      <aside
-        className="w-64 shrink-0 border-r"
-        style={{ backgroundColor: 'var(--sidebar)', borderColor: 'var(--edge)' }}
-      >
-        <div className="p-4" style={{ color: 'var(--ink-muted)' }}>
-          sidebar
-        </div>
-      </aside>
-      <main className="flex-1 flex items-center justify-center">
-        <p style={{ color: 'var(--ink-faint)' }}>Personal Chatbot</p>
-      </main>
+      <Sidebar
+        threads={threads}
+        activeThreadId={activeThreadId}
+        agents={agents}
+        onSelectThread={handleSelectThread}
+        onNewThread={(agent) => void handleNewThread(agent)}
+        onNewAgent={() => setModal({ agent: null })}
+        onEditAgent={(agent) => setModal({ agent })}
+      />
+      <div className="flex flex-1 flex-col">
+        {activeThreadId !== null ? (
+          <ChatView threadId={activeThreadId} chat={chat} />
+        ) : (
+          <main className="flex flex-1 items-center justify-center bg-[var(--bg)]">
+            <p style={{ color: 'var(--ink-faint)' }}>
+              Start a new thread to begin chatting
+            </p>
+          </main>
+        )}
+        <Composer
+          draft={draft}
+          onDraftChange={setDraft}
+          onSend={handleSend}
+          agent={activeAgent}
+          onAgentClick={(agent) => void handleNewThread(agent)}
+          disabled={!chatReady || chat.isStreaming}
+        />
+      </div>
+      {modal && (
+        <AgentModal
+          agent={modal.agent}
+          onSave={handleSaveAgent}
+          onDelete={handleDeleteAgent}
+          onClose={() => setModal(null)}
+        />
+      )}
     </div>
   )
 }
