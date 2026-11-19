@@ -56,6 +56,40 @@ function blockingGen(
   })()
 }
 
+/** Controllable generator: push events imperatively; ignores abort signals. */
+function manualGen(): {
+  stream: AsyncGenerator<ChatEvent>
+  push: (ev: ChatEvent) => void
+  finish: () => void
+} {
+  const queue: ChatEvent[] = []
+  let done = false
+  let notify: (() => void) | null = null
+  const stream = (async function* () {
+    while (true) {
+      if (queue.length > 0) {
+        yield queue.shift() as ChatEvent
+        continue
+      }
+      if (done) return
+      await new Promise<void>((resolve) => {
+        notify = resolve
+      })
+    }
+  })()
+  return {
+    stream,
+    push: (ev) => {
+      queue.push(ev)
+      notify?.()
+    },
+    finish: () => {
+      done = true
+      notify?.()
+    },
+  }
+}
+
 const STREAM_OK: ChatEvent[] = [
   { type: 'RUN_STARTED', runId: 'r1' },
   { type: 'TEXT_MESSAGE_START', messageId: 'a1' },
@@ -204,5 +238,115 @@ describe('useChat', () => {
     // Binding ruling: replayed user message gets a NEW row id → refetch after redo
     expect(getMessages).toHaveBeenCalledWith(1)
     expect(result.current.messages.map((m) => m.id)).toEqual([11, 99])
+  })
+
+  it('test_thread_switch_mid_stream_ignores_stale_stream', async () => {
+    const manual = manualGen()
+    vi.mocked(streamChat).mockImplementation(() => manual.stream)
+    vi.mocked(getMessages).mockImplementation(async (tid: number) =>
+      tid === 1
+        ? FINAL_MESSAGES
+        : [msg({ id: 21, thread_id: 2, role: 'user', content: 'thread two' })],
+    )
+
+    const { result, rerender } = renderHook(({ tid }) => useChat(tid), {
+      initialProps: { tid: 1 },
+    })
+    await waitFor(() =>
+      expect(result.current.messages.map((m) => m.id)).toEqual([11, 12]),
+    )
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi there')
+    })
+    manual.push({ type: 'TEXT_MESSAGE_START', messageId: 'a1' })
+    manual.push({ type: 'TEXT_MESSAGE_CONTENT', delta: 'streaming...' })
+    await waitFor(() =>
+      expect(
+        result.current.messages[result.current.messages.length - 1].content,
+      ).toBe('streaming...'),
+    )
+
+    // Switch threads mid-stream: cleanup aborts the old stream, new thread loads.
+    act(() => {
+      rerender({ tid: 2 })
+    })
+    const threadTwoRows = [21]
+    await waitFor(() =>
+      expect(result.current.messages.map((m) => m.id)).toEqual(threadTwoRows),
+    )
+
+    // Stale stream keeps emitting — none of it may touch thread 2's state.
+    manual.push({ type: 'TEXT_MESSAGE_CONTENT', delta: 'STALE DELTA' })
+    manual.push({ type: 'TEXT_MESSAGE_END', messageId: 'a1' })
+    manual.finish()
+    await act(async () => {
+      await pending
+    })
+
+    expect(result.current.messages.map((m) => m.id)).toEqual(threadTwoRows)
+    expect(
+      result.current.messages.some((m) => m.content.includes('STALE')),
+    ).toBe(false)
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.error).toBeNull()
+  })
+
+  it('test_finalize_refetch_pending_does_not_clobber_newer_state', async () => {
+    const manual = manualGen()
+    vi.mocked(streamChat).mockImplementation(() => manual.stream)
+    // Load #1: mount. Load #2: finalize refetch (deferred). Load #3: manual, immediate.
+    let loadCall = 0
+    let resolveDeferred!: (rows: Message[]) => void
+    vi.mocked(getMessages).mockImplementation(async () => {
+      loadCall += 1
+      if (loadCall === 1) return FINAL_MESSAGES
+      if (loadCall === 2) {
+        return new Promise<Message[]>((resolve) => {
+          resolveDeferred = resolve
+        })
+      }
+      return [msg({ id: 30, role: 'user', content: 'fresh rows' })]
+    })
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi there')
+    })
+    manual.push({ type: 'TEXT_MESSAGE_START', messageId: 'a1' })
+    manual.push({ type: 'TEXT_MESSAGE_CONTENT', delta: 'reply' })
+    manual.push({ type: 'TEXT_MESSAGE_END', messageId: 'a1' })
+    manual.finish()
+    await waitFor(() =>
+      expect(
+        result.current.messages[result.current.messages.length - 1].content,
+      ).toBe('reply'),
+    )
+    // Ordering fix: isStreaming stays true until the finalize refetch resolves.
+    await waitFor(() => expect(loadCall).toBe(2))
+    expect(result.current.isStreaming).toBe(true)
+
+    // A newer load lands while finalize's refetch is still pending.
+    await act(async () => {
+      await result.current.load()
+    })
+    expect(result.current.messages.map((m) => m.id)).toEqual([30])
+
+    // The stale deferred refetch resolves now — it must NOT overwrite.
+    await act(async () => {
+      resolveDeferred([
+        msg({ id: 11, role: 'user', content: 'hi there' }),
+        msg({ id: 12, content: 'reply' }),
+      ])
+      await pending
+    })
+
+    expect(result.current.messages.map((m) => m.id)).toEqual([30])
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.error).toBeNull()
   })
 })

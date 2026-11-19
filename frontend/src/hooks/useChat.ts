@@ -30,10 +30,27 @@ export function useChat(threadId: number): UseChatResult {
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
+  // Current threadId as a ref so in-flight streams can detect a thread switch.
+  const threadIdRef = useRef(threadId)
+  // Monotonic sequence for loads: a stale load must never clobber newer state.
+  const loadSeqRef = useRef(0)
+
+  useEffect(() => {
+    threadIdRef.current = threadId
+    // Switching threads: the old thread's stream is aborted in the load
+    // cleanup below — reset streaming/error state for the new thread.
+    setIsStreaming(false)
+    setError(null)
+  }, [threadId])
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     try {
-      setMessages(await getMessages(threadId))
+      const rows = await getMessages(threadId)
+      // Skip if a newer load started or the thread switched mid-flight.
+      if (seq === loadSeqRef.current && threadIdRef.current === threadId) {
+        setMessages(rows)
+      }
     } catch {
       // Keep whatever rows we have; the API layer surfaces typed errors.
     }
@@ -41,15 +58,25 @@ export function useChat(threadId: number): UseChatResult {
 
   useEffect(() => {
     void load()
+    // A thread switch or unmount kills any stream still writing state.
+    return () => {
+      controllerRef.current?.abort()
+    }
   }, [load])
 
   /** Drive one stream (send or redo), mutating the optimistic rows in place. */
   const runStream = useCallback(
-    async (stream: AsyncGenerator<ChatEvent>, fallbackRow: number) => {
+    async (
+      stream: AsyncGenerator<ChatEvent>,
+      fallbackRow: number,
+      streamThreadId: number,
+    ) => {
       // Index of the assistant row being streamed; -1 until TEXT_MESSAGE_START.
       let assistantRow = fallbackRow
       try {
         for await (const event of stream) {
+          // Stale stream (thread switched): stop touching state entirely.
+          if (threadIdRef.current !== streamThreadId) break
           if (event.type === 'TEXT_MESSAGE_START') {
             setMessages((prev) => {
               if (assistantRow >= 0) return prev
@@ -98,6 +125,8 @@ export function useChat(threadId: number): UseChatResult {
           }
         }
       } catch (err) {
+        // Never mutate the new thread's messages from a stale stream's error path.
+        if (threadIdRef.current !== streamThreadId) return
         if (isAbortError(err)) {
           setMessages((prev) => {
             const next = [...prev]
@@ -117,11 +146,15 @@ export function useChat(threadId: number): UseChatResult {
     [threadId],
   )
 
-  const finalize = useCallback(async () => {
+  const finalize = useCallback(async (streamThreadId: number) => {
     controllerRef.current = null
-    setIsStreaming(false)
     // Binding ruling: row ids don't stay stable across a redo — refetch.
-    await load()
+    // Refetch BEFORE clearing isStreaming so a send issued in the window
+    // can't have its optimistic rows overwritten by this resolving load.
+    if (threadIdRef.current === streamThreadId) {
+      await load()
+      setIsStreaming(false)
+    }
   }, [load])
 
   const send = useCallback(
@@ -143,8 +176,8 @@ export function useChat(threadId: number): UseChatResult {
           created_at: new Date().toISOString(),
         },
       ])
-      await runStream(streamChat(threadId, text, controller.signal), -1)
-      await finalize()
+      await runStream(streamChat(threadId, text, controller.signal), -1, threadId)
+      await finalize(threadId)
     },
     [finalize, isStreaming, runStream, threadId],
   )
@@ -156,8 +189,8 @@ export function useChat(threadId: number): UseChatResult {
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
-      await runStream(redo(messageId, threadId, controller.signal), -1)
-      await finalize()
+      await runStream(redo(messageId, threadId, controller.signal), -1, threadId)
+      await finalize(threadId)
     },
     [finalize, isStreaming, redo, runStream, threadId],
   )
