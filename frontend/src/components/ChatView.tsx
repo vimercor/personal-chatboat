@@ -18,9 +18,13 @@ export interface ChatViewProps {
    * same agent with the conversation prefix); parent switches to the fork.
    */
   onForkThread?: (messageId: number) => void | Promise<void>
+  /** Prefills the composer draft (message menu → Reply). */
+  onReply?: (content: string) => void
+  /** Deletes a message and everything after it; parent refreshes the list. */
+  onDeleteMessage?: (messageId: number) => void | Promise<void>
 }
 
-export function ChatView({ threadId, chat, onForkThread }: ChatViewProps) {
+export function ChatView({ threadId, chat, onForkThread, onReply, onDeleteMessage }: ChatViewProps) {
   const owned = useChat(threadId)
   const { messages, redoMessage, editMessage, isStreaming, error } = chat ?? owned
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -70,6 +74,10 @@ export function ChatView({ threadId, chat, onForkThread }: ChatViewProps) {
                 onEdit={canEdit ? (content) => void editMessage(message.id, content) : undefined}
                 canFork={canFork}
                 onFork={canFork ? () => void onForkThread?.(message.id) : undefined}
+                onReply={onReply}
+                onDeleteMessage={
+                  onDeleteMessage ? () => void onDeleteMessage(message.id) : undefined
+                }
               />
             </div>
           )

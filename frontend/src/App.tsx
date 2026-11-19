@@ -7,6 +7,7 @@ import {
   updateAgent,
 } from './api/agents'
 import { createThread, deleteThread, forkThread, listThreads, renameThread } from './api/threads'
+import { deleteMessage } from './api/chat'
 import { useChat } from './hooks/useChat'
 import { AgentModal } from './components/AgentModal'
 import { ChatView } from './components/ChatView'
@@ -168,6 +169,15 @@ export default function App() {
     [activeThreadId, chat],
   )
 
+  const handleDeleteMessage = useCallback(
+    async (messageId: number) => {
+      if (activeThreadId === null) return
+      await deleteMessage(messageId, activeThreadId)
+      await chat.load()
+    },
+    [activeThreadId, chat],
+  )
+
   const chatReady = activeThreadId !== null && activeAgent !== null
   // Responsive sidebar: permanently visible from md up; a slide-in drawer with
   // backdrop below md, toggled from the ☰ button.
@@ -223,7 +233,13 @@ export default function App() {
       </div>
       <div className="flex flex-1 flex-col">
         {activeThreadId !== null ? (
-          <ChatView threadId={activeThreadId} chat={chat} onForkThread={handleForkThread} />
+          <ChatView
+            threadId={activeThreadId}
+            chat={chat}
+            onForkThread={handleForkThread}
+            onReply={setDraft}
+            onDeleteMessage={handleDeleteMessage}
+          />
         ) : (
           <main className="flex flex-1 items-center justify-center bg-[var(--bg)]">
             <p style={{ color: 'var(--ink-faint)' }}>

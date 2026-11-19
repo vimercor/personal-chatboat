@@ -130,6 +130,26 @@ def resolve_edit_target(
         )
 
 
+def truncate_from(conn: sqlite3.Connection, thread_id: int, message_id: int) -> None:
+    """Delete *message_id* and every message after it in the thread.
+
+    Backs the three-dot menu's Delete action: removing a message truncates the
+    conversation from that point (no branches), consistent with redo/edit.
+    """
+    row = conn.execute(
+        "SELECT 1 FROM messages WHERE id = ? AND thread_id = ?",
+        (message_id, thread_id),
+    ).fetchone()
+    if row is None:
+        raise RedoTargetNotFoundError(
+            f"Message {message_id} does not exist in thread {thread_id}."
+        )
+    conn.execute(
+        "DELETE FROM messages WHERE thread_id = ? AND id >= ?", (thread_id, message_id)
+    )
+    conn.commit()
+
+
 async def regenerate(
     conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
 ) -> AsyncIterator[dict]:

@@ -139,3 +139,61 @@ body {
   border: 0;
   border-top: 1px solid var(--divider);
 }
+
+/*
+ * Message three-dot menu. Touch devices (no hover) always show the trigger;
+ * hover-capable pointers reveal it on row hover or keyboard focus.
+ */
+.msg-menu-trigger {
+  opacity: 1;
+  transition: opacity 120ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .msg-menu-trigger {
+    opacity: 0;
+  }
+
+  .msg-row:hover .msg-menu-trigger,
+  .msg-menu-trigger:focus-visible,
+  .msg-menu-trigger[aria-expanded='true'] {
+    opacity: 1;
+  }
+}
+
+.msg-menu-popover {
+  position: absolute;
+  top: 1.75rem;
+  right: 0;
+  z-index: 20;
+  min-width: 8.5rem;
+  background-color: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgba(43, 43, 46, 0.12);
+  padding: var(--space-1);
+}
+
+.msg-menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-size: 0.875rem;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+}
+
+.msg-menu-item:hover {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.msg-menu-item[data-danger='true'] {
+  color: #a33a2a;
+}
+
+.msg-menu-item[data-danger='true']:hover {
+  background-color: #f6e4e0;
+  color: #a33a2a;
+}

@@ -81,6 +81,15 @@ def redo_reply(assistant_message_id: int, body: RedoRequest, conn: Conn) -> Stre
     )
 
 
+@router.delete("/{message_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_message(message_id: int, thread_id: int, conn: Conn) -> None:
+    """Delete a message and everything after it (three-dot menu action)."""
+    try:
+        chat_service.truncate_from(conn, thread_id, message_id)
+    except RedoTargetNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
 @router.post("/{message_id}/edit")
 def edit_message(message_id: int, body: EditRequest, conn: Conn) -> StreamingResponse:
     try:

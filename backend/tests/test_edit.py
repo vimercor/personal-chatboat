@@ -153,3 +153,24 @@ def test_edit_stream_wire_format(client) -> None:
     ]
     payload = json.loads(data_lines[0])
     assert payload["threadId"] == thread_id
+
+
+def test_delete_message_truncates_from_point(client) -> None:
+    thread_id = _setup_thread(client)
+    _post_run(client, thread_id, "one")
+    _post_run(client, thread_id, "two")
+    messages = _messages(client, thread_id)
+    assert len(messages) == 4
+    second_user = messages[2]
+    assert second_user["role"] == "user"
+
+    response = client.delete(
+        f"/api/chat/{second_user['id']}?thread_id={thread_id}"
+    )
+    assert response.status_code == 204
+    remaining = _messages(client, thread_id)
+    assert [m["content"] for m in remaining] == ["one", *(m["content"] for m in messages[1:2])]
+
+    # Unknown message / wrong thread → 404; unknown thread → 404.
+    assert client.delete(f"/api/chat/{second_user['id']}?thread_id={thread_id}").status_code == 404
+    assert client.delete(f"/api/chat/{second_user['id']}?thread_id=999").status_code == 404

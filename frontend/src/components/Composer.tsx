@@ -93,7 +93,7 @@ export function Composer({
       style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
     >
       {/* Full-width band, centered content column matching the chat column. */}
-      <div className="mx-auto w-full max-w-[945px]">
+      <div className="mx-auto w-full">
       {agent && (
         <button
           type="button"

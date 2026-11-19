@@ -1,5 +1,5 @@
-/** One conversation row: role-styled bubble, markdown body, redo/edit actions. */
-import { useState } from 'react'
+/** One conversation row: role-styled bubble, markdown body, redo/edit/fork actions. */
+import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Message } from '../types'
@@ -9,6 +9,10 @@ export interface MessageRowProps {
   onRedo?: () => void
   onEdit?: (content: string) => void
   onFork?: () => void
+  /** Prefills the composer draft (three-dot menu → Reply). */
+  onReply?: (content: string) => void
+  /** Deletes this message and everything after it (three-dot menu). */
+  onDeleteMessage?: () => void
   /** Only the last message in the thread is redoable/editable. */
   canRedo: boolean
   canEdit?: boolean
@@ -21,13 +25,125 @@ const statusNote: Partial<Record<Message['status'], string>> = {
   streaming: '…',
 }
 
-export function MessageRow({ message, onRedo, onEdit, onFork, canRedo, canEdit, canFork }: MessageRowProps) {
-  const isUser = message.role === 'user'
+/** Bare-ellipsis trigger + popover with Copy / Reply / Delete. */
+function MessageMenu({
+  content,
+  streaming,
+  onReply,
+  onDeleteMessage,
+}: {
+  content: string
+  streaming: boolean
+  onReply?: (content: string) => void
+  onDeleteMessage?: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    function onOutside(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onOutside)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onOutside)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(content)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // Clipboard unavailable (permissions/insecure context); menu stays open.
+    }
+  }
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        className="msg-menu-trigger rounded-[var(--radius-sm)] px-[var(--space-1)] leading-none"
+        style={{ color: 'var(--ink-muted)' }}
+        aria-label="Message actions"
+        aria-expanded={open}
+        title="Message actions"
+        onClick={() => setOpen((value) => !value)}
+      >
+        …
+      </button>
+      {open && (
+        <div className="msg-menu-popover" role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            className="msg-menu-item"
+            onClick={() => {
+              void copy()
+            }}
+          >
+            {copied ? 'Copied!' : 'Copy'}
+          </button>
+          {onReply && !streaming && (
+            <button
+              type="button"
+              role="menuitem"
+              className="msg-menu-item"
+              onClick={() => {
+                onReply(content)
+                setOpen(false)
+              }}
+            >
+              Reply
+            </button>
+          )}
+          {onDeleteMessage && !streaming && (
+            <button
+              type="button"
+              role="menuitem"
+              className="msg-menu-item"
+              data-danger="true"
+              onClick={() => {
+                if (window.confirm('Delete this message and everything after it?')) {
+                  onDeleteMessage()
+                  setOpen(false)
+                }
+              }}
+            >
+              Delete
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function MessageRow({
+  message,
+  onRedo,
+  onEdit,
+  onFork,
+  onReply,
+  onDeleteMessage,
+  canRedo,
+  canEdit,
+  canFork,
+}: MessageRowProps) {  const isUser = message.role === 'user'
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(message.content)
   const showRedo = !isUser && canRedo && onRedo !== undefined
   const showEdit = isUser && canEdit === true && onEdit !== undefined
   const showFork = canFork === true && onFork !== undefined && !editing
+  const streaming = message.status === 'streaming'
 
   if (isUser && editing) {
     return (
@@ -74,30 +190,43 @@ export function MessageRow({ message, onRedo, onEdit, onFork, canRedo, canEdit, 
   }
 
   return (
-    <div className="flex flex-col items-start gap-1 group">
-      <div
-        className={
-          'max-w-[85%] rounded-[var(--radius-lg)] px-[var(--space-4)] py-[var(--space-2)] ' +
-          (isUser
-            ? 'self-end bg-[var(--accent-soft)] text-[var(--ink)]'
-            : 'bg-[var(--surface)] border border-[var(--edge)] text-[var(--ink)]')
-        }
-        data-role={message.role}
-        data-status={message.status}
-      >
-        {isUser ? (
-          <p className="whitespace-pre-wrap text-base leading-relaxed">{message.content}</p>
-        ) : (
-          <div className="markdown">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-              {message.content}
-            </ReactMarkdown>
+    <div className="msg-row flex flex-col items-start gap-1 group">
+      <div className="relative max-w-[85%]">
+        <div
+          className={
+            'rounded-[var(--radius-lg)] px-[var(--space-4)] py-[var(--space-2)] ' +
+            (isUser
+              ? 'bg-[var(--accent-soft)] text-[var(--ink)]'
+              : 'bg-[var(--surface)] border border-[var(--edge)] text-[var(--ink)]')
+          }
+          data-role={message.role}
+          data-status={message.status}
+        >
+          {isUser ? (
+            <p className="whitespace-pre-wrap text-base leading-relaxed">{message.content}</p>
+          ) : (
+            <div className="markdown">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {message.content}
+              </ReactMarkdown>
+            </div>
+          )}
+          {message.status !== 'complete' && (
+            <span className="text-xs text-[var(--ink-muted)]">
+              {statusNote[message.status]}
+            </span>
+          )}
+        </div>
+        {/* Three-dot menu pinned to the bubble's top-right corner. */}
+        {!streaming && (
+          <div className="absolute -top-1 right-1">
+            <MessageMenu
+              content={message.content}
+              streaming={streaming}
+              onReply={onReply}
+              onDeleteMessage={onDeleteMessage}
+            />
           </div>
-        )}
-        {message.status !== 'complete' && (
-          <span className="text-xs text-[var(--ink-muted)]">
-            {statusNote[message.status]}
-          </span>
         )}
       </div>
       {showEdit && (

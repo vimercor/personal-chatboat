@@ -162,6 +162,14 @@ export function editMessage(
   )
 }
 
+/** Delete a message and everything after it (three-dot menu → Delete). */
+export async function deleteMessage(messageId: number, threadId: number): Promise<void> {
+  const response = await fetch(`/api/chat/${messageId}?thread_id=${threadId}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) throw new Error(`delete failed: HTTP ${response.status}`)
+}
+
 /** Ask the backend to enhance a prompt. Empty text yields a 400 ApiError. */
 export async function enhancePrompt(text: string): Promise<string> {
   const result = await postJSON<{ text: string }>('/api/enhance', { text })

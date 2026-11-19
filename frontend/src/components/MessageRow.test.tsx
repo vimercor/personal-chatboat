@@ -90,3 +90,58 @@ describe('MessageRow', () => {
     await user.click(screen.getByRole('button', { name: /save & resend/i }))
     expect(onEdit).not.toHaveBeenCalled()
   })
+
+  it('test_three_dot_menu_copy_reply_delete', async () => {
+    const user = userEvent.setup()
+    // Copy: clipboard write is environment-provided; assert the UI feedback.
+    const copyRow = render(
+      <MessageRow message={msg({ content: 'menu body' })} canRedo={false} />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Message actions' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Copy' }))
+    expect(await screen.findByText('Copied!')).toBeTruthy()
+    copyRow.unmount()
+
+    // Reply
+    const onReply = vi.fn()
+    const replyRow = render(
+      <MessageRow
+        message={msg({ content: 'menu body' })}
+        canRedo={false}
+        onReply={onReply}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Message actions' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Reply' }))
+    expect(onReply).toHaveBeenCalledWith('menu body')
+    expect(screen.queryByRole('menu')).toBeNull()
+    replyRow.unmount()
+
+    // Delete (confirm accepted)
+    const onDeleteMessage = vi.fn()
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(
+      <MessageRow
+        message={msg({ content: 'menu body' })}
+        canRedo={false}
+        onDeleteMessage={onDeleteMessage}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Message actions' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    expect(confirmSpy).toHaveBeenCalledOnce()
+    expect(onDeleteMessage).toHaveBeenCalledOnce()
+    confirmSpy.mockRestore()
+  })
+
+  it('test_menu_hidden_while_streaming', () => {
+    render(
+      <MessageRow
+        message={msg({ status: 'streaming', content: 'partial' })}
+        canRedo={false}
+        onReply={vi.fn()}
+        onDeleteMessage={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Message actions' })).toBeNull()
+  })
