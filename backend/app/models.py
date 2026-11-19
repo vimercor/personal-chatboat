@@ -1,4 +1,6 @@
-"""Pydantic models for agent API request and response bodies."""
+"""Pydantic models for agent and thread API request and response bodies."""
+
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -45,3 +47,29 @@ class Agent(BaseModel):
     temperature: float
     created_at: str
     updated_at: str
+
+
+class ThreadCreate(BaseModel):
+    """Body for creating a thread; must reference an existing agent."""
+
+    agent_id: int
+
+
+class Thread(BaseModel):
+    """A conversation thread as stored in SQLite and returned by the API."""
+
+    id: int
+    agent_id: int
+    title: str
+    created_at: str
+
+
+class Message(BaseModel):
+    """A single message in a thread's history."""
+
+    id: int
+    thread_id: int
+    role: str
+    content: str
+    status: Literal["streaming", "complete", "interrupted", "failed"]
+    created_at: str
