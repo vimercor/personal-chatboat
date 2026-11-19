@@ -86,9 +86,9 @@ export function MessageRow({ message, onRedo, onEdit, onFork, canRedo, canEdit, 
         data-status={message.status}
       >
         {isUser ? (
-          <p className="whitespace-pre-wrap">{message.content}</p>
+          <p className="whitespace-pre-wrap text-base leading-relaxed">{message.content}</p>
         ) : (
-          <div className="prose-sm">
+          <div className="markdown">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>
               {message.content}
             </ReactMarkdown>

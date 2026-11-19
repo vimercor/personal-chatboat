@@ -108,7 +108,7 @@ export function Composer({
         </button>
       )}
       <textarea
-        className="w-full resize-none rounded-[var(--radius-md)] border p-[var(--space-2)] text-sm outline-none focus:border-[var(--accent)]"
+        className="w-full resize-none rounded-[var(--radius-md)] border p-[var(--space-2)] text-base outline-none focus:border-[var(--accent)]"
         style={{ borderColor: 'var(--edge)' }}
         rows={3}
         placeholder="Ask anything…"
