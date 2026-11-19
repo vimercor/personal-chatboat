@@ -56,6 +56,44 @@ def list_threads(conn: sqlite3.Connection) -> list[Thread]:
     return [_to_thread(row) for row in rows]
 
 
+class ThreadNotFoundError(Exception):
+    """No thread exists with the requested id."""
+
+
+def rename_thread(conn: sqlite3.Connection, thread_id: int, title: str) -> Thread:
+    """Set a thread's title; rejects blank titles and unknown threads."""
+    cleaned = title.strip()
+    if not cleaned:
+        raise ValueError("Title must not be empty.")
+    row = _get_thread(conn, thread_id)
+    if row is None:
+        raise ThreadNotFoundError(f"Thread {thread_id} does not exist.")
+    conn.execute("UPDATE threads SET title = ? WHERE id = ?", (cleaned, thread_id))
+    conn.commit()
+    updated = _get_thread(conn, thread_id)
+    assert updated is not None
+    return _to_thread(updated)
+
+
+AUTO_TITLE_MAX_CHARS = 40
+
+
+def maybe_autotitle(conn: sqlite3.Connection, thread_id: int, first_user_text: str) -> None:
+    """Set the thread's title from its first user message if still the default.
+
+    Keeps the sidebar readable without manual renames; explicit renames win
+    because we only replace the default title.
+    """
+    row = _get_thread(conn, thread_id)
+    if row is None or row["title"] != DEFAULT_THREAD_TITLE:
+        return
+    cleaned = " ".join(first_user_text.split())
+    title = cleaned[:AUTO_TITLE_MAX_CHARS] + ("…" if len(cleaned) > AUTO_TITLE_MAX_CHARS else "")
+    if title:
+        conn.execute("UPDATE threads SET title = ? WHERE id = ?", (title, thread_id))
+        conn.commit()
+
+
 def get_messages(conn: sqlite3.Connection, thread_id: int) -> list[Message]:
     """Return a thread's messages in chronological (ascending id) order."""
     rows = conn.execute(
@@ -86,3 +124,49 @@ def rewind(conn: sqlite3.Connection, thread_id: int, assistant_message_id: int) 
     )
     conn.commit()
     return user_text
+
+
+class ForkTargetNotFoundError(Exception):
+    """The fork point message does not exist in the source thread."""
+
+
+def fork_thread(
+    conn: sqlite3.Connection, thread_id: int, message_id: int
+) -> Thread:
+    """Create a new thread on the same agent containing messages up to *message_id*.
+
+    Copies every message with ``id <= message_id`` (in order, new row ids) into
+    a fresh thread titled ``"<source title> (fork)"``; the source thread is
+    untouched. A copied ``streaming`` row is persisted as ``interrupted`` —
+    streaming content never continues in a fork.
+    """
+    source = _get_thread(conn, thread_id)
+    if source is None:
+        raise ThreadNotFoundError(f"Thread {thread_id} does not exist.")
+    point = conn.execute(
+        "SELECT 1 FROM messages WHERE id = ? AND thread_id = ?",
+        (message_id, thread_id),
+    ).fetchone()
+    if point is None:
+        raise ForkTargetNotFoundError(
+            f"Message {message_id} does not exist in thread {thread_id}."
+        )
+
+    fork = create_thread(conn, source["agent_id"])
+    new_title = f"{source['title']} (fork)"
+    conn.execute("UPDATE threads SET title = ? WHERE id = ?", (new_title, fork.id))
+    conn.execute(
+        """
+        INSERT INTO messages (thread_id, role, content, status, created_at)
+        SELECT ?, role, content,
+               CASE WHEN status = 'streaming' THEN 'interrupted' ELSE status END,
+               created_at
+        FROM messages WHERE thread_id = ? AND id <= ?
+        ORDER BY id
+        """,
+        (fork.id, thread_id, message_id),
+    )
+    conn.commit()
+    row = _get_thread(conn, fork.id)
+    assert row is not None
+    return _to_thread(row)

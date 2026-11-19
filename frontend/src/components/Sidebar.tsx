@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { Agent, Thread } from '../types'
 
 export interface SidebarProps {
@@ -12,6 +13,8 @@ export interface SidebarProps {
   onNewThread: (agent?: Agent) => void
   onNewAgent: () => void
   onEditAgent: (agent: Agent) => void
+  /** Documented superset: renames a thread; parent refreshes the list. */
+  onRenameThread?: (threadId: number, title: string) => void | Promise<void>
 }
 
 /** Buckets a thread's creation date into the sidebar's date groups. */
@@ -38,6 +41,82 @@ function dateGroup(createdAt: string): string {
 
 const GROUP_ORDER = ['Today', 'Yesterday', 'Previous 7 days', 'Older']
 
+/** One rename-in-place thread row. */
+function ThreadItem({
+  thread,
+  active,
+  onSelectThread,
+  onRenameThread,
+}: {
+  thread: Thread
+  active: boolean
+  onSelectThread: (threadId: number) => void
+  onRenameThread?: (threadId: number, title: string) => void | Promise<void>
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(thread.title)
+
+  if (editing) {
+    return (
+      <li>
+        <input
+          aria-label="Rename thread"
+          className="w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
+          style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--bg)' }}
+          value={draft}
+          autoFocus
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && draft.trim()) {
+              setEditing(false)
+              void onRenameThread?.(thread.id, draft.trim())
+            } else if (event.key === 'Escape') {
+              setDraft(thread.title)
+              setEditing(false)
+            }
+          }}
+          onBlur={() => {
+            if (draft.trim() && draft.trim() !== thread.title) {
+              void onRenameThread?.(thread.id, draft.trim())
+            }
+            setEditing(false)
+          }}
+        />
+      </li>
+    )
+  }
+
+  return (
+    <li className="group flex items-center">
+      <button
+        type="button"
+        className="min-w-0 flex-1 truncate rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+        style={{
+          backgroundColor: active ? 'var(--surface)' : 'transparent',
+          color: active ? 'var(--accent)' : 'var(--ink)',
+        }}
+        onClick={() => onSelectThread(thread.id)}
+      >
+        {thread.title}
+      </button>
+      {onRenameThread && (
+        <button
+          type="button"
+          aria-label={`Rename thread ${thread.title}`}
+          className="ml-1 hidden rounded-[var(--radius-sm)] px-[var(--space-1)] text-xs group-hover:block"
+          style={{ color: 'var(--ink-muted)' }}
+          onClick={() => {
+            setDraft(thread.title)
+            setEditing(true)
+          }}
+        >
+          ✏️
+        </button>
+      )}
+    </li>
+  )
+}
+
 /**
  * App sidebar: date-grouped thread list plus an Agents section that doubles
  * as the agent picker (click an agent to start a new thread with it) and
@@ -51,6 +130,7 @@ export function Sidebar({
   onNewThread,
   onNewAgent,
   onEditAgent,
+  onRenameThread,
 }: SidebarProps) {
   const groups = GROUP_ORDER.map((label) => ({
     label,
@@ -81,24 +161,15 @@ export function Sidebar({
             {group.label}
           </h2>
           <ul>
-            {group.threads.map((t) => {
-              const active = t.id === activeThreadId
-              return (
-                <li key={t.id}>
-                  <button
-                    type="button"
-                    className="w-full truncate rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
-                    style={{
-                      backgroundColor: active ? 'var(--surface)' : 'transparent',
-                      color: active ? 'var(--accent)' : 'var(--ink)',
-                    }}
-                    onClick={() => onSelectThread(t.id)}
-                  >
-                    {t.title}
-                  </button>
-                </li>
-              )
-            })}
+            {group.threads.map((t) => (
+              <ThreadItem
+                key={t.id}
+                thread={t}
+                active={t.id === activeThreadId}
+                onSelectThread={onSelectThread}
+                onRenameThread={onRenameThread}
+              />
+            ))}
           </ul>
         </section>
       ))}

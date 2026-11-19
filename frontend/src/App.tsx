@@ -6,7 +6,7 @@ import {
   listAgents,
   updateAgent,
 } from './api/agents'
-import { createThread, listThreads } from './api/threads'
+import { createThread, forkThread, listThreads, renameThread } from './api/threads'
 import { useChat } from './hooks/useChat'
 import { AgentModal } from './components/AgentModal'
 import { ChatView } from './components/ChatView'
@@ -131,6 +131,25 @@ export default function App() {
     await Promise.all([refreshAgents(), refreshThreads()])
   }, [modal, refreshAgents, refreshThreads])
 
+  const handleRenameThread = useCallback(
+    async (threadId: number, title: string) => {
+      await renameThread(threadId, title)
+      setThreads(await listThreads())
+    },
+    [],
+  )
+
+  const handleForkThread = useCallback(
+    async (messageId: number) => {
+      if (activeThreadId === null) return
+      const fork = await forkThread(activeThreadId, messageId)
+      await chat.load()
+      setThreads(await listThreads())
+      setActiveThreadId(fork.id)
+    },
+    [activeThreadId, chat],
+  )
+
   const chatReady = activeThreadId !== null && activeAgent !== null
 
   return (
@@ -143,10 +162,11 @@ export default function App() {
         onNewThread={(agent) => void handleNewThread(agent)}
         onNewAgent={() => setModal({ agent: null })}
         onEditAgent={(agent) => setModal({ agent })}
+        onRenameThread={handleRenameThread}
       />
       <div className="flex flex-1 flex-col">
         {activeThreadId !== null ? (
-          <ChatView threadId={activeThreadId} chat={chat} />
+          <ChatView threadId={activeThreadId} chat={chat} onForkThread={handleForkThread} />
         ) : (
           <main className="flex flex-1 items-center justify-center bg-[var(--bg)]">
             <p style={{ color: 'var(--ink-faint)' }}>

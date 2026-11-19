@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 
 from app.models import Thread
 from app.providers import openrouter
-from app.services.threads import get_messages, rewind
+from app.services.threads import get_messages, maybe_autotitle, rewind
 
 
 class ThreadNotFoundError(Exception):
@@ -188,6 +188,7 @@ async def stream_run(
 
     provider_messages = _provider_messages(conn, thread_id, agent, user_text)
     _insert_message(conn, thread_id, "user", user_text, "complete")
+    maybe_autotitle(conn, thread_id, user_text)
     yield {**base, "type": "RUN_STARTED"}
 
     message_id = _insert_message(conn, thread_id, "assistant", "", "streaming")

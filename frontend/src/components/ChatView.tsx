@@ -13,9 +13,14 @@ export interface ChatViewProps {
    * second, disconnected hook. Defaults to a private useChat(threadId).
    */
   chat?: UseChatResult
+  /**
+   * Documented superset: forks the thread at a message id (new thread on the
+   * same agent with the conversation prefix); parent switches to the fork.
+   */
+  onForkThread?: (messageId: number) => void | Promise<void>
 }
 
-export function ChatView({ threadId, chat }: ChatViewProps) {
+export function ChatView({ threadId, chat, onForkThread }: ChatViewProps) {
   const owned = useChat(threadId)
   const { messages, redoMessage, editMessage, isStreaming, error } = chat ?? owned
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -30,7 +35,17 @@ export function ChatView({ threadId, chat }: ChatViewProps) {
         {messages.map((message, index) => {
           const isLast = index === messages.length - 1
           const canRedo = message.role === 'assistant' && isLast && !isStreaming
-          const canEdit = message.role === 'user' && isLast && !isStreaming
+          // The last USER message is editable: the backend drops it and
+          // everything after it, then re-runs with the new text.
+          let lastUserIndex = -1
+          for (let i = messages.length - 1; i >= 0; i--) {
+            if (messages[i].role === 'user') {
+              lastUserIndex = i
+              break
+            }
+          }
+          const canEdit = message.role === 'user' && index === lastUserIndex && !isStreaming
+          const canFork = !isStreaming && message.status !== 'streaming'
           return (
             <MessageRow
               key={message.id}
@@ -39,6 +54,8 @@ export function ChatView({ threadId, chat }: ChatViewProps) {
               onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
               canEdit={canEdit}
               onEdit={canEdit ? (content) => void editMessage(message.id, content) : undefined}
+              canFork={canFork}
+              onFork={canFork ? () => void onForkThread?.(message.id) : undefined}
             />
           )
         })}

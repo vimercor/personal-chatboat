@@ -8,9 +8,11 @@ export interface MessageRowProps {
   message: Message
   onRedo?: () => void
   onEdit?: (content: string) => void
+  onFork?: () => void
   /** Only the last message in the thread is redoable/editable. */
   canRedo: boolean
   canEdit?: boolean
+  canFork?: boolean
 }
 
 const statusNote: Partial<Record<Message['status'], string>> = {
@@ -19,12 +21,13 @@ const statusNote: Partial<Record<Message['status'], string>> = {
   streaming: '…',
 }
 
-export function MessageRow({ message, onRedo, onEdit, canRedo, canEdit }: MessageRowProps) {
+export function MessageRow({ message, onRedo, onEdit, onFork, canRedo, canEdit, canFork }: MessageRowProps) {
   const isUser = message.role === 'user'
-  const showRedo = !isUser && canRedo && onRedo !== undefined
-  const showEdit = isUser && canEdit === true && onEdit !== undefined
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(message.content)
+  const showRedo = !isUser && canRedo && onRedo !== undefined
+  const showEdit = isUser && canEdit === true && onEdit !== undefined
+  const showFork = canFork === true && onFork !== undefined && !editing
 
   if (isUser && editing) {
     return (
@@ -105,6 +108,17 @@ export function MessageRow({ message, onRedo, onEdit, canRedo, canEdit }: Messag
           onClick={() => setEditing(true)}
         >
           ✏️ Edit
+        </button>
+      )}
+      {showFork && (
+        <button
+          type="button"
+          aria-label={`Fork conversation from here (${message.role} message)`}
+          title="Fork: new thread continuing from this point"
+          className="text-xs text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:text-[var(--accent)]"
+          onClick={onFork}
+        >
+          ⑂ Fork
         </button>
       )}
       {showRedo && (

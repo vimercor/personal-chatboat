@@ -3,16 +3,33 @@
 import sqlite3
 from typing import Annotated
 
+import pydantic
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.db import get_db
 from app.models import Message, Thread, ThreadCreate
 from app.services import threads as threads_service
-from app.services.threads import AgentNotFoundError
+from app.services.threads import (
+    AgentNotFoundError,
+    ForkTargetNotFoundError,
+    ThreadNotFoundError,
+)
 
 router = APIRouter(prefix="/api/threads", tags=["threads"])
 
 Conn = Annotated[sqlite3.Connection, Depends(get_db)]
+
+
+class ThreadRename(pydantic.BaseModel):
+    """Body for renaming a thread."""
+
+    title: str
+
+
+class ThreadFork(pydantic.BaseModel):
+    """Body for forking a thread at a message; the prefix up to it is copied."""
+
+    message_id: int
 
 
 @router.get("", response_model=list[Thread])
@@ -31,3 +48,25 @@ def create_thread(body: ThreadCreate, conn: Conn) -> Thread:
 @router.get("/{thread_id}/messages", response_model=list[Message])
 def get_messages(thread_id: int, conn: Conn) -> list[Message]:
     return threads_service.get_messages(conn, thread_id)
+
+
+@router.patch("/{thread_id}", response_model=Thread)
+def rename_thread(thread_id: int, body: ThreadRename, conn: Conn) -> Thread:
+    try:
+        return threads_service.rename_thread(conn, thread_id, body.title)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except ThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/{thread_id}/fork", response_model=Thread, status_code=status.HTTP_201_CREATED)
+def fork_thread(thread_id: int, body: ThreadFork, conn: Conn) -> Thread:
+    try:
+        return threads_service.fork_thread(conn, thread_id, body.message_id)
+    except ThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ForkTargetNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
