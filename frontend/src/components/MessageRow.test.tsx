@@ -171,3 +171,23 @@ describe('MessageRow', () => {
       document.querySelector('.msg-role-badge[data-role="assistant"]')?.textContent,
     ).toBe('✦')
   })
+
+  it('test_code_block_renders_toolbar_with_language_and_copy', async () => {
+    const user = userEvent.setup()
+    const md = [
+      'Before the block.',
+      '',
+      '```python',
+      'print("hi")',
+      '```',
+    ].join('\n')
+    render(<MessageRow message={msg({ content: md })} canRedo={false} />)
+    const toolbar = document.querySelector('.codeblock-toolbar')
+    expect(toolbar).toBeTruthy()
+    expect(document.querySelector('.codeblock-lang')?.textContent).toBe('python')
+    await user.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(await screen.findByText('Copied!')).toBeTruthy()
+    // Raw code only: no fences in the rendered pre.
+    expect(document.querySelector('.codeblock pre')?.textContent).toContain('print("hi")')
+    expect(document.querySelector('.codeblock pre')?.textContent).not.toContain('```')
+  })

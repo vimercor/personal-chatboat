@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { ChatView } from './ChatView'
 import type { UseChatResult } from '../hooks/useChat'
 import type { Message } from '../types'
@@ -63,5 +64,19 @@ describe('ChatView', () => {
       />,
     )
     expect(document.querySelectorAll('[data-divider]')).toHaveLength(2)
+  })
+
+  it('test_header_shows_title_and_copy_chat_flashes_feedback', async () => {
+    const user = userEvent.setup()
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Git internals"
+        chat={makeChat([u('q1'), a('r1')])}
+      />,
+    )
+    expect(screen.getByText('Git internals')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: /copy chat/i }))
+    await waitFor(() => expect(screen.getByText('Copied!')).toBeTruthy())
   })
 })

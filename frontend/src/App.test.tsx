@@ -82,7 +82,8 @@ describe('App', () => {
 
     const sidebar = await screen.findByLabelText('Sidebar')
     expect(sidebar).toBeTruthy()
-    expect(screen.getByText('First thread')).toBeTruthy()
+    // Title appears in the sidebar row AND the chat header (getAllByText).
+    expect(screen.getAllByText('First thread').length).toBeGreaterThanOrEqual(1)
     // Chat view renders the seeded message.
     await screen.findByText('Hello from the chat view')
     // Composer is present below the chat view.

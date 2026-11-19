@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Message } from '../types'
+import { CodeBlock } from './CodeBlock'
+import { useCopy } from '../hooks/useCopy'
 
 export interface MessageRowProps {
   message: Message
@@ -41,7 +43,7 @@ function MessageMenu({
 }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
-  const [copied, setCopied] = useState(false)
+  const { copy: doCopy, copied } = useCopy()
 
   useEffect(() => {
     if (!open) return
@@ -60,13 +62,7 @@ function MessageMenu({
   }, [open])
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(content)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1500)
-    } catch {
-      // Clipboard unavailable (permissions/insecure context); menu stays open.
-    }
+    await doCopy(content)
   }
 
   return (
@@ -126,6 +122,27 @@ function MessageMenu({
         </div>
       )}
     </div>
+  )
+}
+
+/** Visible per-message Copy action (independent of the ⋯ menu). */
+function CopyAction({ content }: { content: string }) {
+  const { copy, copied } = useCopy()
+  if (content === '') return null
+  return (
+    <button
+      type="button"
+      aria-label={`Copy message: ${content.slice(0, 40)}`}
+      className={
+        'self-start text-xs transition-colors ' +
+        (copied
+          ? 'text-[var(--accent)]'
+          : 'text-[var(--ink-muted)] hover:text-[var(--accent)] focus-visible:text-[var(--accent)]')
+      }
+      onClick={() => void copy(content)}
+    >
+      {copied ? '✓ Copied' : '📋 Copy'}
+    </button>
   )
 }
 
@@ -218,7 +235,12 @@ export function MessageRow({
               <p className="whitespace-pre-wrap text-base leading-relaxed">{message.content}</p>
             ) : (
               <div className="markdown">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    pre: (props) => <CodeBlock>{props.children}</CodeBlock>,
+                  }}
+                >
                   {message.content}
                 </ReactMarkdown>
               </div>
@@ -242,6 +264,7 @@ export function MessageRow({
           )}
         </div>
       </div>
+      <CopyAction content={message.content} />
       {showEdit && (
         <button
           type="button"

@@ -240,6 +240,7 @@ export default function App() {
             onReply={setDraft}
             onDeleteMessage={handleDeleteMessage}
             agentName={activeAgent?.name}
+            threadTitle={activeThread?.title}
           />
         ) : (
           <main className="flex flex-1 items-center justify-center bg-[var(--bg)]">

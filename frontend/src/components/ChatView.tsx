@@ -1,5 +1,6 @@
 /** Conversation column: loads the thread's messages and streams new turns. */
 import { useEffect, useRef } from 'react'
+import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
 import { MessageRow } from './MessageRow'
@@ -24,6 +25,8 @@ export interface ChatViewProps {
   onDeleteMessage?: (messageId: number) => void | Promise<void>
   /** Active agent's name — powers the assistant role badge's initial. */
   agentName?: string
+  /** Thread title for the header's Copy-chat control. */
+  threadTitle?: string
 }
 
 export function ChatView({
@@ -33,6 +36,7 @@ export function ChatView({
   onReply,
   onDeleteMessage,
   agentName,
+  threadTitle,
 }: ChatViewProps) {
   const owned = useChat(threadId)
   const { messages, redoMessage, editMessage, isStreaming, error } = chat ?? owned
@@ -45,6 +49,7 @@ export function ChatView({
   return (
     <div className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-10)]">
+        {threadTitle && <ChatHeader title={threadTitle} messages={messages} />}
         {messages.map((message, index) => {
           const isLast = index === messages.length - 1
           // Turn divider before each new question (except the first message),
@@ -102,6 +107,34 @@ export function ChatView({
         )}
         <div ref={bottomRef} />
       </div>
+    </div>
+  )
+}
+
+/** Slim header: thread title left, copy-whole-chat right. */
+function ChatHeader({ title, messages }: { title: string; messages: UseChatResult['messages'] }) {
+  const { copy, copied } = useCopy()
+
+  async function copyChat() {
+    const transcript = messages
+      .map((m) => `**${m.role === 'user' ? 'You' : 'Assistant'}:**\n${m.content}`)
+      .join('\n\n')
+    await copy(transcript)
+  }
+
+  return (
+    <div className="chat-header" data-testid="chat-header">
+      <h1 className="truncate text-sm font-medium" style={{ color: 'var(--ink)' }}>
+        {title}
+      </h1>
+      <button
+        type="button"
+        className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+        style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+        onClick={() => void copyChat()}
+      >
+        {copied ? 'Copied!' : '📋 Copy chat'}
+      </button>
     </div>
   )
 }
