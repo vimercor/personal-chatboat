@@ -1,0 +1,150 @@
+import { useState } from 'react'
+import type { KeyboardEvent } from 'react'
+import { enhancePrompt } from '../api/chat'
+import type { Agent } from '../types'
+
+export interface ComposerProps {
+  /** Current draft text, owned by the parent. */
+  draft: string
+  onDraftChange: (text: string) => void
+  onSend: (text: string) => void
+  /** Parent hook fired alongside the internal enhance call (wiring seam). */
+  onEnhance?: () => void
+  agent: Agent | null
+  /** Agent chip click: parent starts a NEW thread with this agent. */
+  onAgentClick: (agent: Agent) => void
+  disabled: boolean
+}
+
+/**
+ * Message composer: textarea, sparkle Enhance button (one-shot rewrite with
+ * undo), the active-agent chip, and Send. Enhance never triggers send.
+ */
+export function Composer({
+  draft,
+  onDraftChange,
+  onSend,
+  onEnhance,
+  agent,
+  onAgentClick,
+  disabled,
+}: ComposerProps) {
+  const [enhancing, setEnhancing] = useState(false)
+  const [original, setOriginal] = useState<string | null>(null)
+  const [enhanceError, setEnhanceError] = useState<string | null>(null)
+
+  function send() {
+    const text = draft.trim()
+    if (!text || disabled) return
+    onSend(text)
+    onDraftChange('')
+    setOriginal(null)
+    setEnhanceError(null)
+  }
+
+  async function handleEnhance() {
+    const text = draft.trim()
+    if (!text || enhancing || disabled) return
+    onEnhance?.()
+    setOriginal(draft)
+    setEnhancing(true)
+    setEnhanceError(null)
+    try {
+      const improved = await enhancePrompt(text)
+      onDraftChange(improved)
+    } catch (error) {
+      setEnhanceError(error instanceof Error ? error.message : 'Enhance failed')
+    } finally {
+      setEnhancing(false)
+    }
+  }
+
+  function handleUndo() {
+    if (original !== null) {
+      onDraftChange(original)
+      setOriginal(null)
+      setEnhanceError(null)
+    }
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      send()
+    }
+  }
+
+  const enhanceDisabled = disabled || enhancing || draft.trim() === ''
+
+  return (
+    <div
+      className="border-t p-[var(--space-3)]"
+      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+    >
+      {agent && (
+        <button
+          type="button"
+          className="mb-[var(--space-2)] rounded-[var(--radius-md)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
+          style={{
+            backgroundColor: 'var(--accent-soft)',
+            color: 'var(--accent)',
+          }}
+          title="Start a new thread with this agent"
+          onClick={() => onAgentClick(agent)}
+        >
+          {agent.name}
+        </button>
+      )}
+      <textarea
+        className="w-full resize-none rounded-[var(--radius-md)] border p-[var(--space-2)] text-sm outline-none focus:border-[var(--accent)]"
+        style={{ borderColor: 'var(--edge)' }}
+        rows={3}
+        placeholder="Ask anything…"
+        value={draft}
+        onChange={(event) => onDraftChange(event.target.value)}
+        onKeyDown={handleKeyDown}
+      />
+      {enhanceError && (
+        <p
+          className="mt-[var(--space-1)] text-xs"
+          style={{ color: 'var(--accent)' }}
+          role="alert"
+        >
+          {enhanceError}
+        </p>
+      )}
+      <div className="mt-[var(--space-2)] flex items-center justify-end gap-[var(--space-2)]">
+        {original !== null && (
+          <button
+            type="button"
+            className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
+            style={{ color: 'var(--ink-muted)' }}
+            onClick={handleUndo}
+          >
+            undo
+          </button>
+        )}
+        <button
+          type="button"
+          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm disabled:cursor-not-allowed disabled:opacity-40"
+          style={{ borderColor: 'var(--edge)', color: 'var(--accent)' }}
+          onClick={() => void handleEnhance()}
+          disabled={enhanceDisabled}
+          aria-label="Enhance prompt"
+          title="Enhance prompt — rewrite the draft before sending"
+        >
+          {enhancing ? 'Enhancing…' : '✦ Enhance'}
+        </button>
+        <button
+          type="button"
+          className="rounded-[var(--radius-sm)] px-[var(--space-3)] py-[var(--space-1)] text-sm font-medium disabled:opacity-50"
+          style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+          onClick={send}
+          disabled={disabled || draft.trim() === ''}
+        >
+          Send
+        </button>
+      </div>
+    </div>
+  )
+}
