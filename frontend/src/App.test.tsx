@@ -1,11 +1,32 @@
 /** Smoke test: the composed app renders sidebar, chat view, and composer together. */
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent, act, cleanup } from '@testing-library/react'
+import { beforeEach } from 'vitest'
 import App from './App'
-import type { Agent, Message, Thread } from './types'
+import type { Agent, ChatEvent, Message, Thread } from './types'
+
+/** Generator that yields events then blocks until the signal aborts, then throws AbortError. */
+function blockingGen(
+  events: ChatEvent[],
+  signal: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return (async function* () {
+    for (const ev of events) yield ev
+    await new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () =>
+        reject(new DOMException('Aborted', 'AbortError')),
+      )
+    })
+    yield { type: 'RUN_FINISHED' } // unreachable
+  })()
+}
 
 // jsdom has no scrollIntoView (ChatView auto-scrolls on message changes).
 Element.prototype.scrollIntoView = vi.fn()
+// renderHook + act need the act environment flag under React 19; without it
+// streaming state updates from un-awaited promises are processed unpredictably.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
+  true
 
 vi.mock('./api/agents', () => ({
   listAgents: vi.fn(),
@@ -48,6 +69,8 @@ const message: Message = {
 }
 
 describe('App', () => {
+  beforeEach(cleanup)
+
   it('renders sidebar, chat view, and composer together', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads, getMessages } = await import('./api/threads')
@@ -68,5 +91,53 @@ describe('App', () => {
     await waitFor(() => {
       expect(vi.mocked(getMessages)).toHaveBeenCalled()
     })
+  })
+
+  it('shows a Stop button while streaming that aborts to an interrupted partial', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { streamChat } = await import('./api/chat')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    vi.mocked(streamChat).mockImplementation(
+      (_tid: number, _text: string, signal?: AbortSignal) =>
+        blockingGen(
+          [
+            { type: 'RUN_STARTED', runId: 'r1' },
+            { type: 'TEXT_MESSAGE_START', messageId: 'a1' },
+            { type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial reply' },
+          ],
+          signal as AbortSignal,
+        ),
+    )
+
+    render(<App />)
+
+    const textarea = await screen.findByPlaceholderText('Ask anything…')
+    // No stop affordance before streaming starts.
+    expect(screen.queryByRole('button', { name: /stop/i })).toBeNull()
+
+    // After abort, refetch returns the backend-persisted interrupted partial.
+    vi.mocked(getMessages).mockResolvedValue([
+      { ...message, id: 101, role: 'user', content: 'hello' },
+      { ...message, id: 102, content: 'Partial reply', status: 'interrupted' },
+    ])
+
+    // Send via the composer: type then click Send.
+    fireEvent.change(textarea, { target: { value: 'hello' } })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+    await screen.findByText('hello') // optimistic user row
+    console.log('DOM', document.body.innerHTML.slice(0, 4000))
+
+    // Stop appears only while streaming.
+    const stop = screen.getByRole('button', { name: /stop/i })
+    act(() => stop.click())
+    await screen.findByText(/Partial reply/)
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /stop/i })).toBeNull()
+    })
+    // Refetched persisted rows replaced the optimistic ones.
+    expect(vi.mocked(getMessages)).toHaveBeenCalledWith(10)
   })
 })

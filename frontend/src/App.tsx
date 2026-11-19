@@ -96,6 +96,10 @@ export default function App() {
     setActiveThreadId(threadId)
   }, [])
 
+  const handleAbort = useCallback(() => {
+    chat.abort()
+  }, [chat])
+
   const handleSend = useCallback(
     (text: string) => {
       if (activeThreadId === null) return
@@ -149,6 +153,19 @@ export default function App() {
               Start a new thread to begin chatting
             </p>
           </main>
+        )}
+        {/* Stop affordance: visible only while a stream is in flight. */}
+        {chat.isStreaming && (
+          <div className="flex justify-end px-[var(--space-3)] pt-[var(--space-2)]">
+            <button
+              type="button"
+              className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+              style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+              onClick={handleAbort}
+            >
+              Stop
+            </button>
+          </div>
         )}
         <Composer
           draft={draft}
