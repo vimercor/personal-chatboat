@@ -44,3 +44,49 @@ describe('MessageRow', () => {
     expect(screen.queryByRole('button', { name: /redo/i })).toBeNull()
   })
 })
+
+  it('test_edit_button_opens_inline_editor_and_resends', async () => {
+    const onEdit = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <MessageRow message={msg({ role: 'user', content: 'original text' })} canRedo={false} canEdit onEdit={onEdit} />,
+    )
+    await user.click(screen.getByRole('button', { name: /edit message/i }))
+    const editor = screen.getByLabelText('Edit message') as HTMLTextAreaElement
+    expect(editor.value).toBe('original text')
+    await user.clear(editor)
+    await user.type(editor, 'revised text')
+    await user.click(screen.getByRole('button', { name: /save & resend/i }))
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith('revised text')
+    // Editor closed, bubble shows original (list updates after refetch).
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('test_edit_cancel_discards_changes', async () => {
+    const onEdit = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <MessageRow message={msg({ role: 'user', content: 'keep me' })} canRedo={false} canEdit onEdit={onEdit} />,
+    )
+    await user.click(screen.getByRole('button', { name: /edit message/i }))
+    await user.type(screen.getByLabelText('Edit message'), ' more')
+    await user.click(screen.getByRole('button', { name: /cancel/i }))
+    expect(onEdit).not.toHaveBeenCalled()
+    expect(screen.getByText('keep me')).toBeTruthy()
+  })
+
+  it('test_edit_save_disabled_when_empty', async () => {
+    const onEdit = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <MessageRow message={msg({ role: 'user', content: 'hello' })} canRedo={false} canEdit onEdit={onEdit} />,
+    )
+    await user.click(screen.getByRole('button', { name: /edit message/i }))
+    const editor = screen.getByLabelText('Edit message') as HTMLTextAreaElement
+    await user.clear(editor)
+    expect(
+      (screen.getByRole('button', { name: /save & resend/i }) as HTMLButtonElement).disabled,
+    ).toBe(true)
+    await user.click(screen.getByRole('button', { name: /save & resend/i }))
+    expect(onEdit).not.toHaveBeenCalled()
+  })

@@ -35,6 +35,13 @@ class RedoRequest(pydantic.BaseModel):
     thread_id: int
 
 
+class EditRequest(pydantic.BaseModel):
+    """Body for editing a user message and re-running the reply."""
+
+    thread_id: int
+    content: str
+
+
 def _sse(event: dict) -> str:
     """Format one event as ``event: <TYPE>\\ndata: <json>\\n\\n``."""
     payload = {k: v for k, v in event.items() if k != "type"}
@@ -74,8 +81,33 @@ def redo_reply(assistant_message_id: int, body: RedoRequest, conn: Conn) -> Stre
     )
 
 
+@router.post("/{message_id}/edit")
+def edit_message(message_id: int, body: EditRequest, conn: Conn) -> StreamingResponse:
+    try:
+        chat_service.resolve_edit_target(conn, body.thread_id, message_id)
+        chat_service.validate_run(conn, body.thread_id, body.content)
+    except RedoTargetNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except EmptyMessageError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except ThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    return StreamingResponse(
+        _edit_stream(conn, body.thread_id, message_id, body.content),
+        media_type="text/event-stream",
+    )
+
+
 async def _redo_stream(
     conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
 ) -> AsyncIterator[str]:
     async for event in chat_service.regenerate(conn, thread_id, assistant_message_id):
+        yield _sse(event)
+
+
+async def _edit_stream(
+    conn: sqlite3.Connection, thread_id: int, message_id: int, content: str
+) -> AsyncIterator[str]:
+    async for event in chat_service.edit_and_regenerate(conn, thread_id, message_id, content):
         yield _sse(event)

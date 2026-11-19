@@ -17,7 +17,7 @@ export interface ChatViewProps {
 
 export function ChatView({ threadId, chat }: ChatViewProps) {
   const owned = useChat(threadId)
-  const { messages, redoMessage, isStreaming, error } = chat ?? owned
+  const { messages, redoMessage, editMessage, isStreaming, error } = chat ?? owned
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -30,12 +30,15 @@ export function ChatView({ threadId, chat }: ChatViewProps) {
         {messages.map((message, index) => {
           const isLast = index === messages.length - 1
           const canRedo = message.role === 'assistant' && isLast && !isStreaming
+          const canEdit = message.role === 'user' && isLast && !isStreaming
           return (
             <MessageRow
               key={message.id}
               message={message}
               canRedo={canRedo}
               onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
+              canEdit={canEdit}
+              onEdit={canEdit ? (content) => void editMessage(message.id, content) : undefined}
             />
           )
         })}

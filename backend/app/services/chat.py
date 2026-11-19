@@ -115,6 +115,21 @@ def resolve_redo_target(
         )
 
 
+def resolve_edit_target(
+    conn: sqlite3.Connection, thread_id: int, message_id: int
+) -> None:
+    """Raise :class:`RedoTargetNotFoundError` unless the target is a user
+    message in the thread."""
+    row = conn.execute(
+        "SELECT 1 FROM messages WHERE id = ? AND thread_id = ? AND role = 'user'",
+        (message_id, thread_id),
+    ).fetchone()
+    if row is None:
+        raise RedoTargetNotFoundError(
+            f"User message {message_id} does not exist in thread {thread_id}."
+        )
+
+
 async def regenerate(
     conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
 ) -> AsyncIterator[dict]:
@@ -138,6 +153,25 @@ async def regenerate(
         conn.execute("DELETE FROM messages WHERE id = ?", (preceding["id"],))
         conn.commit()
     async for event in stream_run(conn, thread_id, user_text):
+        yield event
+
+
+async def edit_and_regenerate(
+    conn: sqlite3.Connection, thread_id: int, message_id: int, new_text: str
+) -> AsyncIterator[dict]:
+    """Replace the user message's text, drop it and everything after, and re-run.
+
+    Editing replaces the tail of the conversation (no branches): the target user
+    message and all later messages are deleted, then ``stream_run`` re-inserts
+    the user message with *new_text* and streams a fresh reply.
+    """
+    resolve_edit_target(conn, thread_id, message_id)
+    validate_run(conn, thread_id, new_text)
+    conn.execute(
+        "DELETE FROM messages WHERE thread_id = ? AND id >= ?", (thread_id, message_id)
+    )
+    conn.commit()
+    async for event in stream_run(conn, thread_id, new_text):
         yield event
 
 

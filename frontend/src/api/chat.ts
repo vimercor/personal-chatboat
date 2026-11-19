@@ -145,6 +145,23 @@ export function redo(
   return streamSSE(`/api/chat/${messageId}/redo`, { thread_id: threadId }, signal)
 }
 
+/**
+ * Edit a user message: replaces its text, drops it and everything after, and
+ * re-runs the reply. Refetch messages afterwards (new row ids).
+ */
+export function editMessage(
+  messageId: number,
+  content: string,
+  threadId: number,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return streamSSE(
+    `/api/chat/${messageId}/edit`,
+    { thread_id: threadId, content },
+    signal,
+  )
+}
+
 /** Ask the backend to enhance a prompt. Empty text yields a 400 ApiError. */
 export async function enhancePrompt(text: string): Promise<string> {
   const result = await postJSON<{ text: string }>('/api/enhance', { text })

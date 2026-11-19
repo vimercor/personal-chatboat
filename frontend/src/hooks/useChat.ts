@@ -1,6 +1,6 @@
-/** useChat: owns the message list, the streaming send/redo loop, and abort. */
+/** useChat: owns the message list, the streaming send/redo/edit loop, and abort. */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { streamChat, redo } from '../api/chat'
+import { streamChat, redo, editMessage as editMessageApi } from '../api/chat'
 import { getMessages } from '../api/threads'
 import type { ChatEvent, Message } from '../types'
 
@@ -8,6 +8,7 @@ export interface UseChatResult {
   messages: Message[]
   send: (text: string) => Promise<void>
   redoMessage: (messageId: number) => Promise<void>
+  editMessage: (messageId: number, content: string) => Promise<void>
   abort: () => void
   isStreaming: boolean
   error: string | null
@@ -195,9 +196,26 @@ export function useChat(threadId: number): UseChatResult {
     [finalize, isStreaming, redo, runStream, threadId],
   )
 
+  const editMessage = useCallback(
+    async (messageId: number, content: string) => {
+      if (isStreaming) return
+      setError(null)
+      setIsStreaming(true)
+      const controller = new AbortController()
+      controllerRef.current = controller
+      await runStream(
+        editMessageApi(messageId, content, threadId, controller.signal),
+        -1,
+        threadId,
+      )
+      await finalize(threadId)
+    },
+    [finalize, isStreaming, runStream, threadId],
+  )
+
   const abort = useCallback(() => {
     controllerRef.current?.abort()
   }, [])
 
-  return { messages, send, redoMessage, abort, isStreaming, error, load }
+  return { messages, send, redoMessage, editMessage, abort, isStreaming, error, load }
 }

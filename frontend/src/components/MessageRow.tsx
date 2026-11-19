@@ -1,4 +1,5 @@
-/** One conversation row: role-styled bubble, markdown body, hover redo icon. */
+/** One conversation row: role-styled bubble, markdown body, redo/edit actions. */
+import { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Message } from '../types'
@@ -6,8 +7,10 @@ import type { Message } from '../types'
 export interface MessageRowProps {
   message: Message
   onRedo?: () => void
-  /** Only the last assistant message in the thread is redoable. */
+  onEdit?: (content: string) => void
+  /** Only the last message in the thread is redoable/editable. */
   canRedo: boolean
+  canEdit?: boolean
 }
 
 const statusNote: Partial<Record<Message['status'], string>> = {
@@ -16,9 +19,57 @@ const statusNote: Partial<Record<Message['status'], string>> = {
   streaming: '…',
 }
 
-export function MessageRow({ message, onRedo, canRedo }: MessageRowProps) {
+export function MessageRow({ message, onRedo, onEdit, canRedo, canEdit }: MessageRowProps) {
   const isUser = message.role === 'user'
   const showRedo = !isUser && canRedo && onRedo !== undefined
+  const showEdit = isUser && canEdit === true && onEdit !== undefined
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(message.content)
+
+  if (isUser && editing) {
+    return (
+      <div
+        className="flex w-full max-w-[85%] flex-col gap-2 self-end rounded-[var(--radius-lg)] border border-[var(--edge)] bg-[var(--surface)] px-[var(--space-4)] py-[var(--space-2)]"
+        data-role={message.role}
+        data-status="editing"
+      >
+        <textarea
+          aria-label="Edit message"
+          className="w-full resize-y rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
+          style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--bg)' }}
+          value={draft}
+          rows={3}
+          autoFocus
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <div className="flex justify-end gap-2 text-xs">
+          <button
+            type="button"
+            className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-[var(--ink-muted)]"
+            onClick={() => {
+              setDraft(message.content)
+              setEditing(false)
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] font-medium disabled:opacity-50"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+            disabled={!draft.trim()}
+            onClick={() => {
+              setEditing(false)
+              onEdit?.(draft.trim())
+            }}
+          >
+            Save &amp; resend
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="flex flex-col items-start gap-1 group">
       <div
@@ -46,6 +97,16 @@ export function MessageRow({ message, onRedo, canRedo }: MessageRowProps) {
           </span>
         )}
       </div>
+      {showEdit && (
+        <button
+          type="button"
+          aria-label="Edit message"
+          className="self-end text-xs text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:text-[var(--accent)]"
+          onClick={() => setEditing(true)}
+        >
+          ✏️ Edit
+        </button>
+      )}
       {showRedo && (
         <button
           type="button"
