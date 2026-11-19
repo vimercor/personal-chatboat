@@ -239,6 +239,7 @@ export default function App() {
             onForkThread={handleForkThread}
             onReply={setDraft}
             onDeleteMessage={handleDeleteMessage}
+            agentName={activeAgent?.name}
           />
         ) : (
           <main className="flex flex-1 items-center justify-center bg-[var(--bg)]">

@@ -6,6 +6,8 @@ import type { Message } from '../types'
 
 export interface MessageRowProps {
   message: Message
+  /** Agent display name; used for the assistant role badge's initial. */
+  agentName?: string
   onRedo?: () => void
   onEdit?: (content: string) => void
   onFork?: () => void
@@ -129,6 +131,7 @@ function MessageMenu({
 
 export function MessageRow({
   message,
+  agentName,
   onRedo,
   onEdit,
   onFork,
@@ -189,45 +192,55 @@ export function MessageRow({
     )
   }
 
+  const badgeText = isUser ? 'You' : (agentName?.trim()?.charAt(0).toUpperCase() || '✦')
+
   return (
-    <div className="msg-row flex flex-col items-start gap-1 group">
-      <div className="relative max-w-[85%]">
-        <div
-          className={
-            'rounded-[var(--radius-lg)] px-[var(--space-4)] py-[var(--space-2)] ' +
-            (isUser
-              ? 'bg-[var(--accent-soft)] text-[var(--ink)]'
-              : 'bg-[var(--surface)] border border-[var(--edge)] text-[var(--ink)]')
-          }
+    <div className={'msg-row flex flex-col gap-1 group ' + (isUser ? 'items-end' : 'items-start')}>
+      <div className={'flex max-w-[85%] items-start gap-[var(--space-2)] ' + (isUser ? 'flex-row-reverse' : '')}>
+        {/* Role badge: scannable sign while scrolling (survives grayscale). */}
+        <span
+          className="msg-role-badge"
           data-role={message.role}
-          data-status={message.status}
+          aria-hidden="true"
         >
-          {isUser ? (
-            <p className="whitespace-pre-wrap text-base leading-relaxed">{message.content}</p>
-          ) : (
-            <div className="markdown">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {message.content}
-              </ReactMarkdown>
+          {badgeText}
+        </span>
+        <div className="relative">
+          <div
+            className={
+              'msg-bubble rounded-[var(--radius-lg)] px-[var(--space-4)] py-[var(--space-2)] ' +
+              (isUser ? 'msg-bubble-user' : 'msg-bubble-assistant')
+            }
+            data-role={message.role}
+            data-status={message.status}
+          >
+            {isUser ? (
+              <p className="whitespace-pre-wrap text-base leading-relaxed">{message.content}</p>
+            ) : (
+              <div className="markdown">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {message.content}
+                </ReactMarkdown>
+              </div>
+            )}
+            {message.status !== 'complete' && (
+              <span className="text-xs text-[var(--ink-muted)]">
+                {statusNote[message.status]}
+              </span>
+            )}
+          </div>
+          {/* Three-dot menu pinned to the bubble's top-right corner. */}
+          {!streaming && (
+            <div className="absolute -top-1 right-1">
+              <MessageMenu
+                content={message.content}
+                streaming={streaming}
+                onReply={onReply}
+                onDeleteMessage={onDeleteMessage}
+              />
             </div>
           )}
-          {message.status !== 'complete' && (
-            <span className="text-xs text-[var(--ink-muted)]">
-              {statusNote[message.status]}
-            </span>
-          )}
         </div>
-        {/* Three-dot menu pinned to the bubble's top-right corner. */}
-        {!streaming && (
-          <div className="absolute -top-1 right-1">
-            <MessageMenu
-              content={message.content}
-              streaming={streaming}
-              onReply={onReply}
-              onDeleteMessage={onDeleteMessage}
-            />
-          </div>
-        )}
       </div>
       {showEdit && (
         <button

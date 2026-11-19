@@ -22,9 +22,18 @@ export interface ChatViewProps {
   onReply?: (content: string) => void
   /** Deletes a message and everything after it; parent refreshes the list. */
   onDeleteMessage?: (messageId: number) => void | Promise<void>
+  /** Active agent's name — powers the assistant role badge's initial. */
+  agentName?: string
 }
 
-export function ChatView({ threadId, chat, onForkThread, onReply, onDeleteMessage }: ChatViewProps) {
+export function ChatView({
+  threadId,
+  chat,
+  onForkThread,
+  onReply,
+  onDeleteMessage,
+  agentName,
+}: ChatViewProps) {
   const owned = useChat(threadId)
   const { messages, redoMessage, editMessage, isStreaming, error } = chat ?? owned
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -68,6 +77,7 @@ export function ChatView({ threadId, chat, onForkThread, onReply, onDeleteMessag
               )}
               <MessageRow
                 message={message}
+                agentName={agentName}
                 canRedo={canRedo}
                 onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
                 canEdit={canEdit}

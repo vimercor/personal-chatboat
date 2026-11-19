@@ -145,3 +145,29 @@ describe('MessageRow', () => {
     )
     expect(screen.queryByRole('button', { name: 'Message actions' })).toBeNull()
   })
+
+  it('test_role_badge_shows_you_and_agent_initial_with_rail', () => {
+    const { rerender } = render(
+      <MessageRow message={msg({ role: 'user', content: 'mine' })} canRedo={false} />,
+    )
+    const userBadge = document.querySelector('.msg-role-badge[data-role="user"]')
+    expect(userBadge?.textContent).toBe('You')
+    expect(document.querySelector('.msg-bubble-user')).toBeTruthy()
+
+    rerender(
+      <MessageRow
+        message={msg({ role: 'assistant', content: 'reply' })}
+        agentName="Critic"
+        canRedo={false}
+      />,
+    )
+    const assistantBadge = document.querySelector('.msg-role-badge[data-role="assistant"]')
+    expect(assistantBadge?.textContent).toBe('C')
+    expect(document.querySelector('.msg-bubble-assistant')).toBeTruthy()
+
+    // No agent name → fallback sign.
+    rerender(<MessageRow message={msg({ role: 'assistant', content: 'reply' })} canRedo={false} />)
+    expect(
+      document.querySelector('.msg-role-badge[data-role="assistant"]')?.textContent,
+    ).toBe('✦')
+  })

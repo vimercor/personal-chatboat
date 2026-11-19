@@ -141,6 +141,73 @@ body {
 }
 
 /*
+ * Role distinction: side badge + edge rail so rows are scannable while
+ * scrolling, independent of bubble color.
+ */
+.msg-role-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-top: var(--space-1);
+  border-radius: 9999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+
+.msg-role-badge[data-role='user'] {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.msg-role-badge[data-role='assistant'] {
+  background-color: var(--surface);
+  color: var(--ink-muted);
+  border: 1px solid var(--edge);
+}
+
+.msg-bubble {
+  position: relative;
+}
+
+/* Vertical rail hugging the bubble's outer edge. */
+.msg-bubble::before {
+  content: '';
+  position: absolute;
+  top: var(--space-1);
+  bottom: var(--space-1);
+  width: 3px;
+  border-radius: 9999px;
+}
+
+.msg-bubble-user::before {
+  right: 0;
+  background-color: var(--accent);
+}
+
+.msg-bubble-assistant::before {
+  left: 0;
+  background-color: var(--ink-faint);
+}
+
+.msg-bubble-assistant {
+  background-color: var(--surface);
+  border: 1px solid var(--edge);
+  color: var(--ink);
+}
+
+.msg-bubble-user {
+  background-color: var(--accent-soft);
+  color: var(--ink);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/*
  * Message three-dot menu. Touch devices (no hover) always show the trigger;
  * hover-capable pointers reveal it on row hover or keyboard focus.
  */
