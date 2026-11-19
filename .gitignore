@@ -1,7 +1,12 @@
 .superpowers/
 backend/.venv/
 backend/__pycache__/
+backend/**/__pycache__/
 backend/.pytest_cache/
+backend/.ruff_cache/
+backend/*.sqlite3
+backend/*.sqlite3-wal
+backend/*.sqlite3-shm
 frontend/node_modules/
 frontend/dist/
 .env

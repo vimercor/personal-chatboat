@@ -1,0 +1,103 @@
+"""SQLite access: schema creation, default-agent seed, and the FastAPI dependency."""
+
+import sqlite3
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+from app.config import settings
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS agents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    system_prompt TEXT NOT NULL,
+    model TEXT NOT NULL,
+    temperature REAL NOT NULL DEFAULT 0.7,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS threads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id INTEGER NOT NULL REFERENCES agents(id),
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id INTEGER NOT NULL REFERENCES threads(id),
+    role TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (
+        status IN ('streaming', 'complete', 'interrupted', 'failed')
+    ),
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_threads_agent ON threads(agent_id);
+CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id);
+"""
+
+DEFAULT_AGENT_NAME = "Assistant"
+DEFAULT_AGENT_SYSTEM_PROMPT = "You are a helpful assistant. Be clear, concise, and kind."
+DEFAULT_AGENT_TEMPERATURE = 0.7
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def init_db(path: Path) -> None:
+    """Create the schema and seed the default agent on first launch. Idempotent."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, check_same_thread=False)
+    try:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(SCHEMA)
+
+        # Seed only when empty: a user-deleted default agent stays deleted.
+        if conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0] == 0:
+            now = _utc_now()
+            conn.execute(
+                """
+                INSERT INTO agents
+                    (name, system_prompt, model, temperature, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    DEFAULT_AGENT_NAME,
+                    DEFAULT_AGENT_SYSTEM_PROMPT,
+                    settings.default_model,
+                    DEFAULT_AGENT_TEMPERATURE,
+                    now,
+                    now,
+                ),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+_db_path: Path | None = None
+
+
+def set_db_path(path: Path) -> None:
+    """Point the request-scoped connection dependency at *path*."""
+    global _db_path
+    _db_path = path
+
+
+def get_db() -> Iterator[sqlite3.Connection]:
+    """FastAPI dependency yielding a connection for one request."""
+    path = _db_path or settings.database_path
+    init_db(path)  # idempotent; also covers a deleted/recreated DB file
+    conn = sqlite3.connect(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        yield conn
+    finally:
+        conn.close()

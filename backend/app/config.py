@@ -1,0 +1,68 @@
+"""Application settings read from OPENROUTER_*/DEFAULT_MODEL/ENHANCE_MODEL env vars."""
+
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Repo-root .env (backend/app/config.py -> two parents up).
+DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+DEFAULT_MODEL_ID = "openai/gpt-4o-mini"
+ENHANCE_MODEL_ID = "openai/gpt-4o-mini"
+DEFAULT_DATABASE_PATH = "./app.sqlite3"
+
+# OpenRouter IDs are "provider/model". The model part may contain slashes,
+# dots, colons and dashes; it just must not be empty or contain whitespace.
+_MODEL_ID_RE = re.compile(r"[^\s/]+/\S+")
+
+
+def is_valid_model_id(value: str) -> bool:
+    """Return True when *value* is an OpenRouter-style ``provider/model`` ID."""
+    return bool(_MODEL_ID_RE.fullmatch(value.strip()))
+
+
+def validate_model_id(value: str, *, field: str) -> str:
+    """Return *value* if it is a valid model ID, otherwise raise ValueError."""
+    normalized = value.strip()
+    if not is_valid_model_id(normalized):
+        raise ValueError(f"{field} must be a 'provider/model' model ID, got {value!r}")
+    return normalized
+
+
+def _env(name: str, default: str | None = None) -> str | None:
+    value = os.environ.get(name)
+    return value if value not in (None, "") else default
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Runtime configuration for the backend."""
+
+    openrouter_api_key: str = ""
+    default_model: str = DEFAULT_MODEL_ID
+    enhance_model: str = ENHANCE_MODEL_ID
+    database_path: Path = Path(DEFAULT_DATABASE_PATH)
+
+    @classmethod
+    def from_env(cls, env_file: Path | None = DEFAULT_ENV_FILE) -> "Settings":
+        """Load settings, with real environment variables taking precedence."""
+        if env_file is not None:
+            load_dotenv(env_file)
+        return cls(
+            openrouter_api_key=_env("OPENROUTER_API_KEY") or "",
+            default_model=validate_model_id(
+                _env("DEFAULT_MODEL") or DEFAULT_MODEL_ID, field="DEFAULT_MODEL"
+            ),
+            enhance_model=validate_model_id(
+                _env("ENHANCE_MODEL") or ENHANCE_MODEL_ID, field="ENHANCE_MODEL"
+            ),
+            database_path=Path(_env("DATABASE_PATH") or DEFAULT_DATABASE_PATH),
+        )
+
+
+# Shared settings object for the app. Tests can construct isolated Settings
+# instances via Settings.from_env() / Settings(...) when they need overrides.
+settings = Settings.from_env()
