@@ -1,0 +1,208 @@
+/** Tests for useChat: streaming appends, abort → interrupted, inline RUN_ERROR, redo refetch. */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { renderHook, act, waitFor, cleanup } from '@testing-library/react'
+import { useChat } from './useChat'
+import { streamChat, redo } from '../api/chat'
+import { getMessages } from '../api/threads'
+import type { ChatEvent, Message } from '../types'
+
+// renderHook + act need the act environment flag under React 19.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
+  true
+
+vi.mock('../api/chat', () => ({
+  streamChat: vi.fn(),
+  redo: vi.fn(),
+}))
+vi.mock('../api/threads', () => ({
+  getMessages: vi.fn(),
+}))
+
+function msg(partial: Partial<Message> = {}): Message {
+  return {
+    id: 1,
+    thread_id: 1,
+    role: 'assistant',
+    content: '',
+    status: 'complete',
+    created_at: '2026-01-01T00:00:00Z',
+    ...partial,
+  }
+}
+
+function gen(events: ChatEvent[] | Promise<ChatEvent>[]): AsyncGenerator<ChatEvent> {
+  return (async function* () {
+    for (const ev of await Promise.resolve(events)) yield ev
+  })()
+}
+
+/** Generator that yields events then blocks until the signal aborts, then throws AbortError. */
+function blockingGen(
+  events: ChatEvent[],
+  signal: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return (async function* () {
+    for (const ev of events) yield ev
+    await new Promise<never>((_, reject) => {
+      if (signal.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'))
+        return
+      }
+      signal.addEventListener('abort', () =>
+        reject(new DOMException('Aborted', 'AbortError')),
+      )
+    })
+    yield { type: 'RUN_FINISHED' } // unreachable
+  })()
+}
+
+const STREAM_OK: ChatEvent[] = [
+  { type: 'RUN_STARTED', runId: 'r1' },
+  { type: 'TEXT_MESSAGE_START', messageId: 'a1' },
+  { type: 'TEXT_MESSAGE_CONTENT', delta: 'Hello' },
+  { type: 'TEXT_MESSAGE_CONTENT', delta: ' world' },
+  { type: 'TEXT_MESSAGE_END', messageId: 'a1' },
+  { type: 'RUN_FINISHED', runId: 'r1' },
+]
+
+const FINAL_MESSAGES: Message[] = [
+  msg({ id: 11, role: 'user', content: 'hi there' }),
+  msg({ id: 12, role: 'assistant', content: 'Hello world' }),
+]
+
+beforeEach(() => {
+  cleanup()
+  vi.mocked(streamChat).mockReset()
+  vi.mocked(redo).mockReset()
+  vi.mocked(getMessages).mockReset()
+  vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
+})
+
+describe('useChat', () => {
+  it('test_stream_appends_and_finalizes_message', async () => {
+    vi.mocked(streamChat).mockImplementation(() => gen(STREAM_OK))
+
+    const { result } = renderHook(() => useChat(1))
+
+    // load() on mount fetches persisted messages
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.send('hi there')
+    })
+
+    // Optimistic user row plus the streamed assistant row, finalized complete
+    const messages = result.current.messages
+    expect(messages[0].role).toBe('user')
+    expect(messages[0].content).toBe('hi there')
+    const assistant = messages[messages.length - 1]
+    expect(assistant.role).toBe('assistant')
+    expect(assistant.content).toBe('Hello world')
+    expect(assistant.status).toBe('complete')
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.error).toBeNull()
+    expect(streamChat).toHaveBeenCalledWith(1, 'hi there', expect.anything())
+    // Refetch after the stream finishes gives real persisted rows
+    expect(getMessages).toHaveBeenCalledWith(1)
+    expect(messages[messages.length - 1].id).toBe(12)
+  })
+
+  it('test_abort_marks_interrupted', async () => {
+    const controller = new AbortController()
+    vi.mocked(streamChat).mockImplementation(
+      (_tid: number, _text: string, signal?: AbortSignal) => {
+        Object.defineProperty(controller, 'signal', { value: signal })
+        return blockingGen(
+          [
+            { type: 'RUN_STARTED', runId: 'r1' },
+            { type: 'TEXT_MESSAGE_START', messageId: 'a1' },
+            { type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial reply' },
+          ],
+          signal as AbortSignal,
+        )
+      },
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    // After abort, refetch returns the backend-persisted interrupted partial.
+    vi.mocked(getMessages).mockResolvedValue([
+      msg({ id: 11, role: 'user', content: 'hi there' }),
+      msg({ id: 12, content: 'Partial reply', status: 'interrupted' }),
+    ])
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi there')
+    })
+    await waitFor(() =>
+      expect(
+        result.current.messages[result.current.messages.length - 1].content,
+      ).toBe('Partial reply'),
+    )
+    act(() => result.current.abort())
+    await act(async () => {
+      await pending
+    })
+
+    const assistant = result.current.messages[result.current.messages.length - 1]
+    expect(assistant.status).toBe('interrupted')
+    expect(assistant.content).toBe('Partial reply')
+    expect(result.current.isStreaming).toBe(false)
+    expect(getMessages).toHaveBeenCalledWith(1)
+  })
+
+  it('test_provider_error_sets_inline_error', async () => {
+    vi.mocked(streamChat).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        { type: 'TEXT_MESSAGE_START', messageId: 'a1' },
+        { type: 'TEXT_MESSAGE_CONTENT', delta: 'half a' },
+        { type: 'RUN_ERROR', message: 'provider down' },
+      ]),
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    // Refetch after RUN_ERROR returns the persisted failed row.
+    vi.mocked(getMessages).mockResolvedValue([
+      msg({ id: 11, role: 'user', content: 'hi there' }),
+      msg({ id: 12, content: 'half a', status: 'failed' }),
+    ])
+
+    await act(async () => {
+      await result.current.send('hi there')
+    })
+
+    expect(result.current.error).toBe('provider down')
+    expect(result.current.isStreaming).toBe(false)
+    // Partial row keeps a failed status — never rendered as complete
+    const assistant = result.current.messages[result.current.messages.length - 1]
+    expect(assistant.status).toBe('failed')
+    expect(assistant.content).toBe('half a')
+  })
+
+  it('test_redo_refetches_messages', async () => {
+    vi.mocked(streamChat).mockImplementation(() => gen(STREAM_OK))
+    vi.mocked(redo).mockImplementation(() => gen(STREAM_OK))
+    // Mount load → persisted pre-redo rows; refetch after redo → NEW row ids.
+    vi.mocked(getMessages).mockResolvedValueOnce(FINAL_MESSAGES).mockResolvedValue([
+      msg({ id: 11, role: 'user', content: 'hi again' }),
+      msg({ id: 99, role: 'assistant', content: 'Hello world' }),
+    ])
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.redoMessage(12)
+    })
+
+    expect(redo).toHaveBeenCalledWith(12, 1, expect.anything())
+    // Binding ruling: replayed user message gets a NEW row id → refetch after redo
+    expect(getMessages).toHaveBeenCalledWith(1)
+    expect(result.current.messages.map((m) => m.id)).toEqual([11, 99])
+  })
+})

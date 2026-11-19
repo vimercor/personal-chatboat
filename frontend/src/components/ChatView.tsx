@@ -1,0 +1,47 @@
+/** Conversation column: loads the thread's messages and streams new turns. */
+import { useEffect, useRef } from 'react'
+import { useChat } from '../hooks/useChat'
+import { MessageRow } from './MessageRow'
+
+export interface ChatViewProps {
+  threadId: number
+}
+
+export function ChatView({ threadId }: ChatViewProps) {
+  const { messages, redoMessage, isStreaming, error } =
+    useChat(threadId)
+  const bottomRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages])
+
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
+      <div className="flex flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)]">
+        {messages.map((message, index) => {
+          const isLast = index === messages.length - 1
+          const canRedo = message.role === 'assistant' && isLast && !isStreaming
+          return (
+            <MessageRow
+              key={message.id}
+              message={message}
+              canRedo={canRedo}
+              onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
+            />
+          )
+        })}
+        {error && (
+          <div
+            role="alert"
+            className="rounded-[var(--radius-md)] border border-[var(--edge)] bg-[var(--accent-soft)] px-[var(--space-3)] py-[var(--space-2)] text-sm text-[var(--accent)]"
+          >
+            {error}
+          </div>
+        )}
+        <div ref={bottomRef} />
+      </div>
+    </div>
+  )
+}
+
