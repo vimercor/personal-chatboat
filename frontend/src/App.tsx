@@ -233,7 +233,7 @@ export default function App() {
         )}
         {/* Stop affordance: visible only while a stream is in flight. */}
         {chat.isStreaming && (
-          <div className="flex w-full justify-end px-[var(--space-3)] pt-[var(--space-2)]">
+          <div className="mx-auto flex w-full max-w-[900px] justify-end px-[var(--space-3)] pt-[var(--space-2)]">
             <button
               type="button"
               className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
@@ -244,14 +244,16 @@ export default function App() {
             </button>
           </div>
         )}
-        <Composer
-          draft={draft}
-          onDraftChange={setDraft}
-          onSend={handleSend}
-          agent={activeAgent}
-          onAgentClick={(agent) => void handleNewThread(agent)}
-          disabled={!chatReady || chat.isStreaming}
-        />
+        <div className="mx-auto w-full max-w-[900px]">
+          <Composer
+            draft={draft}
+            onDraftChange={setDraft}
+            onSend={handleSend}
+            agent={activeAgent}
+            onAgentClick={(agent) => void handleNewThread(agent)}
+            disabled={!chatReady || chat.isStreaming}
+          />
+        </div>
       </div>
       {modal && (
         <AgentModal
