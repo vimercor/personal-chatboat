@@ -1,15 +1,18 @@
 """Minimal FastAPI application: health route and app-wide settings."""
 
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
 from app.api.agents import router as agents_router
+from app.api.chat import router as chat_router
 from app.api.enhance import router as enhance_router
 from app.api.threads import router as threads_router
 from app.config import Settings
 from app.db import init_db, set_db_path
+from app.services.chat import mark_stale_streaming_interrupted
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -19,6 +22,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         init_db(settings.database_path)
         set_db_path(settings.database_path)
+        conn = sqlite3.connect(settings.database_path, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            mark_stale_streaming_interrupted(conn)
+        finally:
+            conn.close()
         yield
 
     app = FastAPI(title="Personal Chatbot", lifespan=lifespan)
@@ -31,6 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(agents_router)
     app.include_router(threads_router)
     app.include_router(enhance_router)
+    app.include_router(chat_router)
 
     return app
 
