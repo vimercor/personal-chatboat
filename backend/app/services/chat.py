@@ -7,6 +7,7 @@ content as ``interrupted``; provider failure marks it ``failed`` and emits
 ``RUN_ERROR``. A partial row can never end up ``complete``.
 """
 
+import asyncio
 import sqlite3
 import uuid
 from collections.abc import AsyncIterator
@@ -175,8 +176,13 @@ async def stream_run(
     except openrouter.ProviderError as exc:
         _update_message(conn, message_id, content, "failed")
         yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
-    except BaseException:
-        # CancelledError and any other unwind: keep the partial content, never
-        # complete. Do not yield during GeneratorExit cleanup.
+    except (GeneratorExit, asyncio.CancelledError):
+        # Client abort unwind: keep the partial content, never complete. Do
+        # not yield during GeneratorExit cleanup.
         _update_message(conn, message_id, content, "interrupted")
+        raise
+    except Exception as exc:
+        # Unexpected bug mid-stream: mark failed and surface RUN_ERROR.
+        _update_message(conn, message_id, content, "failed")
+        yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
         raise

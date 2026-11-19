@@ -78,6 +78,11 @@ async def _error_fake(messages: list[dict[str, str]], model: str) -> AsyncIterat
     raise openrouter.ProviderError("upstream exploded")
 
 
+async def _buggy_fake(messages: list[dict[str, str]], model: str) -> AsyncIterator[str]:
+    yield "partial "
+    raise AttributeError("'NoneType' object has no attribute 'foo'")
+
+
 def _collect(gen) -> list[dict]:
     async def run() -> list[dict]:
         return [event async for event in gen]
@@ -163,6 +168,34 @@ def test_provider_error_emits_run_error_and_no_complete_message(
     assistant = _assistant_row(conn, thread_id)
     assert assistant.status == "failed"
     assert assistant.content == "partial "
+
+
+def test_unexpected_exception_emits_run_error_and_failed_row(
+    conn: sqlite3.Connection, thread_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_stream(monkeypatch, _buggy_fake)
+
+    def run() -> list[dict]:
+        events: list[dict] = []
+
+        async def inner() -> list[dict]:
+            async for event in stream_run(conn, thread_id, "hi there"):
+                events.append(event)
+            return events
+
+        try:
+            asyncio.run(inner())
+        except AttributeError:
+            pass
+        return events
+
+    events = run()
+
+    assistant = _assistant_row(conn, thread_id)
+    assert assistant.status == "failed"
+
+    assert events[-1]["type"] == "RUN_ERROR"
+    assert "NoneType" in events[-1]["message"]
 
 
 def test_stale_streaming_marked_interrupted_on_startup(

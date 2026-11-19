@@ -101,6 +101,7 @@ export function Composer({
             color: 'var(--accent)',
           }}
           title="Start a new thread with this agent"
+          aria-label={`Start a new thread with ${agent.name}`}
           onClick={() => onAgentClick(agent)}
         >
           {agent.name}
@@ -111,6 +112,7 @@ export function Composer({
         style={{ borderColor: 'var(--edge)' }}
         rows={3}
         placeholder="Ask anything…"
+        aria-label="Message draft"
         value={draft}
         onChange={(event) => onDraftChange(event.target.value)}
         onKeyDown={handleKeyDown}
@@ -141,7 +143,6 @@ export function Composer({
           style={{ borderColor: 'var(--edge)', color: 'var(--accent)' }}
           onClick={() => void handleEnhance()}
           disabled={enhanceDisabled}
-          aria-label="Enhance prompt"
           title="Enhance prompt — rewrite the draft before sending"
         >
           {enhancing ? 'Enhancing…' : '✦ Enhance'}

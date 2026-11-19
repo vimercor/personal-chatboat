@@ -128,7 +128,6 @@ describe('App', () => {
     fireEvent.change(textarea, { target: { value: 'hello' } })
     fireEvent.click(screen.getByRole('button', { name: /send/i }))
     await screen.findByText('hello') // optimistic user row
-    console.log('DOM', document.body.innerHTML.slice(0, 4000))
 
     // Stop appears only while streaming.
     const stop = screen.getByRole('button', { name: /stop/i })

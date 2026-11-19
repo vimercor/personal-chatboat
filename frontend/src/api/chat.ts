@@ -13,7 +13,8 @@ const KNOWN_EVENTS = new Set([
 
 /**
  * Parse one SSE event block (the text between blank lines) into a ChatEvent.
- * Returns null for empty blocks or event types we don't recognize.
+ * Lines are split on LF; returns null for empty blocks or event types we
+ * don't recognize.
  */
 export function parseSSEBlock(block: string): ChatEvent | null {
   let eventType = ''
@@ -49,7 +50,8 @@ export function parseSSEBlock(block: string): ChatEvent | null {
 /**
  * Pure chunk parser over the SSE byte stream. Feed it every decoded chunk in
  * order; it buffers partial events across chunk boundaries and yields complete
- * events. Handles CRLF and multi-line data fields.
+ * events. Splits on LF-only boundaries (no CRLF handling) and supports
+ * multi-line data fields.
  */
 export function createSSEParser(): {
   push: (chunk: string) => ChatEvent[]
