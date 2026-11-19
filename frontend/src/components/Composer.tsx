@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { enhancePrompt } from '../api/chat'
 import type { Agent } from '../types'
@@ -32,6 +32,9 @@ export function Composer({
   const [enhancing, setEnhancing] = useState(false)
   const [original, setOriginal] = useState<string | null>(null)
   const [enhanceError, setEnhanceError] = useState<string | null>(null)
+  /** Latest draft, so the async enhance resolution can detect mid-flight edits. */
+  const draftRef = useRef(draft)
+  draftRef.current = draft
 
   function send() {
     const text = draft.trim()
@@ -46,12 +49,20 @@ export function Composer({
     const text = draft.trim()
     if (!text || enhancing || disabled) return
     onEnhance?.()
-    setOriginal(draft)
+    const originalDraft = draft
+    setOriginal(originalDraft)
     setEnhancing(true)
     setEnhanceError(null)
     try {
       const improved = await enhancePrompt(text)
-      onDraftChange(improved)
+      // The user may have kept typing while the request was in flight. Only
+      // apply the rewrite if the draft is unchanged; otherwise drop it rather
+      // than clobbering newer edits.
+      if (draftRef.current.trim() === originalDraft.trim()) {
+        onDraftChange(improved)
+      } else {
+        setEnhanceError('Draft changed while enhancing — enhance not applied')
+      }
     } catch (error) {
       setEnhanceError(error instanceof Error ? error.message : 'Enhance failed')
     } finally {

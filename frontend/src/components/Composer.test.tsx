@@ -106,6 +106,37 @@ describe('Composer', () => {
     expect(props.onDraftChange).toHaveBeenLastCalledWith('original words')
   })
 
+  it('test_enhance_skipped_when_draft_changed_mid_flight', async () => {
+    let resolveEnhance: (value: string) => void = () => undefined
+    vi.mocked(enhancePrompt).mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveEnhance = resolve
+        }),
+    )
+    const props = {
+      draft: 'draft A',
+      onDraftChange: vi.fn(),
+      onSend: vi.fn(),
+      onEnhance: vi.fn(),
+      agent,
+      onAgentClick: vi.fn(),
+      disabled: false,
+    }
+    const { rerender } = render(<Composer {...props} />)
+    await userEvent.click(screen.getByRole('button', { name: /enhance/i }))
+    await waitFor(() => expect(enhancePrompt).toHaveBeenCalled())
+    // User keeps typing while the enhance request is pending.
+    rerender(<Composer {...props} draft="draft A plus the user's new edits" />)
+    resolveEnhance('Rewritten draft A')
+    await waitFor(() =>
+      expect(
+        screen.getByText('Draft changed while enhancing — enhance not applied'),
+      ).toBeTruthy(),
+    )
+    expect(props.onDraftChange).not.toHaveBeenCalledWith('Rewritten draft A')
+  })
+
   it('test_send_calls_on_send', async () => {
     const props = setup({ draft: 'hello there' })
     await userEvent.click(screen.getByRole('button', { name: /send/i }))
