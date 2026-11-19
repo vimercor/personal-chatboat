@@ -169,21 +169,58 @@ export default function App() {
   )
 
   const chatReady = activeThreadId !== null && activeAgent !== null
+  // Responsive sidebar: permanently visible from md up; a slide-in drawer with
+  // backdrop below md, toggled from the ☰ button.
+  const [sidebarOpen, setSidebarOpen] = useState(false)
 
   return (
     <div className="flex h-screen">
-      <Sidebar
-        threads={threads}
-        activeThreadId={activeThreadId}
-        agents={agents}
-        onSelectThread={handleSelectThread}
-        onNewThread={(agent) => void handleNewThread(agent)}
-        onNewAgent={() => setModal({ agent: null })}
-        onEditAgent={(agent) => setModal({ agent })}
-        onRenameThread={handleRenameThread}
-        onDeleteThread={handleDeleteThread}
-        onDeleteAgent={handleDeleteAgentSidebar}
-      />
+      {/* Mobile sidebar toggle — hidden from md up. */}
+      <button
+        type="button"
+        aria-label="Toggle sidebar"
+        className="fixed top-[var(--space-2)] left-[var(--space-2)] z-50 rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-sm md:hidden"
+        style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+        onClick={() => setSidebarOpen((open) => !open)}
+      >
+        ☰
+      </button>
+      {/* Backdrop for the mobile drawer. */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-30 md:hidden"
+          style={{ backgroundColor: 'rgba(0,0,0,0.35)' }}
+          onClick={() => setSidebarOpen(false)}
+          role="presentation"
+        />
+      )}
+      <div
+        className={
+          'h-full shrink-0 ' +
+          (sidebarOpen
+            ? 'fixed inset-y-0 left-0 z-40 shadow-lg md:static md:shadow-none'
+            : 'hidden md:block')
+        }
+      >
+        <Sidebar
+          threads={threads}
+          activeThreadId={activeThreadId}
+          agents={agents}
+          onSelectThread={(threadId) => {
+            handleSelectThread(threadId)
+            setSidebarOpen(false)
+          }}
+          onNewThread={(agent) => {
+            void handleNewThread(agent)
+            setSidebarOpen(false)
+          }}
+          onNewAgent={() => setModal({ agent: null })}
+          onEditAgent={(agent) => setModal({ agent })}
+          onRenameThread={handleRenameThread}
+          onDeleteThread={handleDeleteThread}
+          onDeleteAgent={handleDeleteAgentSidebar}
+        />
+      </div>
       <div className="flex flex-1 flex-col">
         {activeThreadId !== null ? (
           <ChatView threadId={activeThreadId} chat={chat} onForkThread={handleForkThread} />
@@ -196,7 +233,7 @@ export default function App() {
         )}
         {/* Stop affordance: visible only while a stream is in flight. */}
         {chat.isStreaming && (
-          <div className="flex justify-end px-[var(--space-3)] pt-[var(--space-2)]">
+          <div className="mx-auto flex w-full max-w-[760px] justify-end px-[var(--space-3)] pt-[var(--space-2)]">
             <button
               type="button"
               className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
@@ -207,14 +244,16 @@ export default function App() {
             </button>
           </div>
         )}
-        <Composer
-          draft={draft}
-          onDraftChange={setDraft}
-          onSend={handleSend}
-          agent={activeAgent}
-          onAgentClick={(agent) => void handleNewThread(agent)}
-          disabled={!chatReady || chat.isStreaming}
-        />
+        <div className="mx-auto w-full max-w-[760px]">
+          <Composer
+            draft={draft}
+            onDraftChange={setDraft}
+            onSend={handleSend}
+            agent={activeAgent}
+            onAgentClick={(agent) => void handleNewThread(agent)}
+            disabled={!chatReady || chat.isStreaming}
+          />
+        </div>
       </div>
       {modal && (
         <AgentModal

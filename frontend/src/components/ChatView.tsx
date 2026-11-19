@@ -31,7 +31,7 @@ export function ChatView({ threadId, chat, onForkThread }: ChatViewProps) {
 
   return (
     <div className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
-      <div className="flex flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)]">
+      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-10)]">
         {messages.map((message, index) => {
           const isLast = index === messages.length - 1
           // Turn divider before each new question (except the first message),
