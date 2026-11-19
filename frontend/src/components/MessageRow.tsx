@@ -51,7 +51,7 @@ export function MessageRow({ message, onRedo, canRedo }: MessageRowProps) {
           type="button"
           aria-label="Redo response"
           onClick={onRedo}
-          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity text-xs text-[var(--ink-muted)] hover:text-[var(--accent)]"
+          className="text-xs text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:text-[var(--accent)]"
         >
           ↻ Redo
         </button>

@@ -19,8 +19,23 @@ class ProviderError(Exception):
     """Raised when the OpenRouter API is unreachable, misconfigured, or fails."""
 
 
-def _chat_url() -> str:
-    return f"{OPENROUTER_BASE_URL}/chat/completions"
+def _base_url(override: str | None = None) -> str:
+    return (override if override is not None else settings.provider_base_url).rstrip("/")
+
+
+def _model_on_wire(model: str, base_url: str) -> str:
+    """Send ``provider/model`` IDs verbatim to OpenRouter; strip the prefix elsewhere.
+
+    OpenRouter routes on the full ``provider/model`` ID, but other
+    OpenAI-compatible providers expect the bare model name.
+    """
+    if base_url.rstrip("/") == OPENROUTER_BASE_URL:
+        return model
+    return model.split("/", 1)[1] if "/" in model else model
+
+
+def _chat_url(base_url: str | None = None) -> str:
+    return f"{_base_url(base_url)}/chat/completions"
 
 
 def _headers(api_key: str) -> dict[str, str]:
@@ -36,22 +51,25 @@ async def stream_chat(
     *,
     client: httpx.AsyncClient | None = None,
     api_key: str | None = None,
+    base_url: str | None = None,
 ) -> AsyncIterator[str]:
     """Yield content deltas from OpenRouter's streaming chat completions API.
 
-    ``client`` and ``api_key`` are injectable for tests; production callers pass
-    neither. Raises :class:`ProviderError` on missing credentials or HTTP errors.
+    ``client``, ``api_key`` and ``base_url`` are injectable for tests; production
+    callers pass none of them. Raises :class:`ProviderError` on missing
+    credentials or HTTP errors.
     """
     resolved_key = settings.openrouter_api_key if api_key is None else api_key
     if not resolved_key:
         raise ProviderError("OpenRouter API key is missing; set OPENROUTER_API_KEY")
 
-    payload = {"model": model, "messages": messages, "stream": True}
+    wire_model = _model_on_wire(model, _base_url(base_url))
+    payload = {"model": wire_model, "messages": messages, "stream": True}
     owns_client = client is None
     http = client or httpx.AsyncClient(timeout=httpx.Timeout(60.0))
     try:
         async with http.stream(
-            "POST", _chat_url(), json=payload, headers=_headers(resolved_key)
+            "POST", _chat_url(base_url), json=payload, headers=_headers(resolved_key)
         ) as response:
             if response.status_code >= 400:
                 body = (await response.aread()).decode(errors="replace")
@@ -85,19 +103,23 @@ def _delta_from_sse_line(line: str) -> str:
     return delta or ""
 
 
-def enhance_text(text: str, model: str) -> str:
+def enhance_text(text: str, model: str, *, base_url: str | None = None) -> str:
     """One-shot (non-streaming) completion that rewrites *text* via OpenRouter."""
     if not settings.openrouter_api_key:
         raise ProviderError("OpenRouter API key is missing; set OPENROUTER_API_KEY")
 
+    resolved_base = _base_url(base_url)
     payload = {
-        "model": model,
+        "model": _model_on_wire(model, resolved_base),
         "messages": [{"role": "user", "content": ENHANCE_INSTRUCTION + text}],
         "stream": False,
     }
     try:
         response = httpx.post(
-            _chat_url(), json=payload, headers=_headers(settings.openrouter_api_key)
+            _chat_url(base_url),
+            json=payload,
+            headers=_headers(settings.openrouter_api_key),
+            timeout=httpx.Timeout(60.0),
         )
     except httpx.HTTPError as exc:
         raise ProviderError(f"OpenRouter request failed: {exc}") from exc

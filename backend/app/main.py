@@ -41,6 +41,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(threads_router)
     app.include_router(enhance_router)
     app.include_router(chat_router)
+    from app.api.models import router as models_router
+
+    app.include_router(models_router)
 
     return app
 

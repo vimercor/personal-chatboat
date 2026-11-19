@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Agent } from '../types'
 import { ApiError } from '../api/client'
+import { listModels } from '../api/models'
+import type { ModelOption } from '../api/models'
 
 export interface AgentModalProps {
   /** Existing agent to edit, or null to create a new one. */
@@ -37,10 +39,34 @@ export function AgentModal({
   )
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [models, setModels] = useState<ModelOption[] | null>(null)
+
+  // Load the provider's model catalog once; null = unavailable, fall back to text input.
+  useEffect(() => {
+    let cancelled = false
+    listModels()
+      .then((options) => {
+        if (!cancelled) setModels(options.length > 0 ? options : null)
+      })
+      .catch(() => {
+        if (!cancelled) setModels(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     if (busy) return
+    if (!name.trim()) {
+      setError('Name is required.')
+      return
+    }
+    if (!model.trim()) {
+      setError('Model is required — pick one from the list or type a provider/model ID.')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
@@ -128,13 +154,32 @@ export function AgentModal({
           </label>
           <label className="mb-[var(--space-2)] block text-sm">
             Model
-            <input
-              className="mt-[var(--space-1)] w-full rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
-              style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--bg)' }}
-              placeholder="provider/model"
-              value={model}
-              onChange={(event) => setModel(event.target.value)}
-            />
+            {models ? (
+              <select
+                className="mt-[var(--space-1)] w-full rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--bg)' }}
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+              >
+                {!model && <option value="">Choose a model…</option>}
+                {!models.some((m) => m.id === model) && model && (
+                  <option value={model}>{model}</option>
+                )}
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.id})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                className="mt-[var(--space-1)] w-full rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
+                style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--bg)' }}
+                placeholder="provider/model"
+                value={model}
+                onChange={(event) => setModel(event.target.value)}
+              />
+            )}
           </label>
           <label className="mb-[var(--space-2)] block text-sm">
             Temperature

@@ -5,9 +5,21 @@ import json
 import httpx
 import pytest
 
-from app.providers.openrouter import ProviderError, stream_chat
+import app.providers.openrouter as openrouter_module
+from app.config import Settings
+from app.providers.openrouter import OPENROUTER_BASE_URL, ProviderError, stream_chat
 
 pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture(autouse=True)
+def _pin_openrouter_base(monkeypatch):
+    """Provider tests are hermetic: ignore any ambient PROVIDER_BASE_URL (.env)."""
+    monkeypatch.setattr(
+        openrouter_module,
+        "settings",
+        Settings(provider_base_url=OPENROUTER_BASE_URL),
+    )
 
 
 def _sse_response(deltas: list[str], status_code: int = 200) -> httpx.Response:
@@ -95,3 +107,52 @@ async def test_stream_chat_http_error_raises() -> None:
                 api_key="key-123",
             ):
                 pass
+
+
+async def test_stream_chat_custom_base_url_strips_model_prefix() -> None:
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["model"] = json.loads(request.content)["model"]
+        return _sse_response(["ok"])
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as client:
+        chunks = [
+            chunk
+            async for chunk in stream_chat(
+                [{"role": "user", "content": "hi"}],
+                "deepseek/deepseek-v4-pro",
+                client=client,
+                api_key="key-123",
+                base_url="https://api.deepseek.com",
+            )
+        ]
+    assert chunks == ["ok"]
+    assert seen["url"] == "https://api.deepseek.com/chat/completions"
+    assert seen["model"] == "deepseek-v4-pro"
+
+
+async def test_stream_chat_default_base_url_keeps_full_model_id(
+    fake_transport: httpx.MockTransport,
+) -> None:
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["model"] = json.loads(request.content)["model"]
+        return _sse_response(["ok"])
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(transport=transport) as client:
+        async for _ in stream_chat(
+            [{"role": "user", "content": "hi"}],
+            "openai/gpt-4o-mini",
+            client=client,
+            api_key="key-123",
+            base_url="https://openrouter.ai/api/v1",
+        ):
+            pass
+    assert seen["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert seen["model"] == "openai/gpt-4o-mini"

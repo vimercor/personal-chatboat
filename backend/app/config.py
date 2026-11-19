@@ -13,6 +13,9 @@ DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 DEFAULT_MODEL_ID = "openai/gpt-4o-mini"
 ENHANCE_MODEL_ID = "openai/gpt-4o-mini"
 DEFAULT_DATABASE_PATH = "./app.sqlite3"
+# OpenAI-compatible chat-completions base URL. Point PROVIDER_BASE_URL at another
+# provider (e.g. https://api.deepseek.com) to reuse the same key/header contract.
+DEFAULT_PROVIDER_BASE_URL = "https://openrouter.ai/api/v1"
 
 # OpenRouter IDs are "provider/model". The model part may contain slashes,
 # dots, colons and dashes; it just must not be empty or contain whitespace.
@@ -42,6 +45,7 @@ class Settings:
     """Runtime configuration for the backend."""
 
     openrouter_api_key: str = ""
+    provider_base_url: str = DEFAULT_PROVIDER_BASE_URL
     default_model: str = DEFAULT_MODEL_ID
     enhance_model: str = ENHANCE_MODEL_ID
     database_path: Path = Path(DEFAULT_DATABASE_PATH)
@@ -53,6 +57,7 @@ class Settings:
             load_dotenv(env_file)
         return cls(
             openrouter_api_key=_env("OPENROUTER_API_KEY") or "",
+            provider_base_url=(_env("PROVIDER_BASE_URL") or DEFAULT_PROVIDER_BASE_URL).rstrip("/"),
             default_model=validate_model_id(
                 _env("DEFAULT_MODEL") or DEFAULT_MODEL_ID, field="DEFAULT_MODEL"
             ),

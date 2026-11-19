@@ -73,4 +73,43 @@ describe('AgentModal', () => {
     )
     expect(screen.queryByRole('button', { name: /delete/i })).toBeNull()
   })
+
+  it('test_model_select_lists_provider_models_and_keeps_current', async () => {
+    const modelsMod = await import('../api/models')
+    vi.spyOn(modelsMod, 'listModels').mockResolvedValue([
+      { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek-V4-Pro' },
+      { id: 'deepseek/deepseek-flash', name: 'DeepSeek-V4.1-Flash' },
+    ])
+    setup() // editing `agent`, whose model (openai/gpt-4o-mini) is NOT in the catalog
+    const select = (await screen.findByRole('combobox', {
+      name: /model/i,
+    })) as HTMLSelectElement
+    await waitFor(() => expect(select.value).toBe('openai/gpt-4o-mini'))
+    // Current model preserved as an option; catalog entries present.
+    const options = Array.from(select.options).map((o) => o.value)
+    expect(options).toContain('openai/gpt-4o-mini')
+    expect(options).toContain('deepseek/deepseek-v4-pro')
+    vi.restoreAllMocks()
+  })
+
+  it('test_model_catalog_failure_falls_back_to_text_input', async () => {
+    const modelsMod = await import('../api/models')
+    vi.spyOn(modelsMod, 'listModels').mockRejectedValue(new Error('down'))
+    setup({}, { withAgent: false })
+    await waitFor(() => {
+      const field = screen.getByLabelText(/model/i) as HTMLInputElement
+      expect(field.tagName).toBe('INPUT')
+      expect(field.placeholder).toBe('provider/model')
+    })
+    vi.restoreAllMocks()
+  })
+
+  it('test_empty_model_blocked_client_side_without_post', async () => {
+    const props = setup({}, { withAgent: false })
+    await userEvent.type(screen.getByLabelText(/name/i), 'NoModel')
+    await userEvent.type(screen.getByLabelText(/system prompt/i), 'x')
+    await userEvent.click(screen.getByRole('button', { name: /save/i }))
+    expect(await screen.findByText(/model is required/i)).toBeTruthy()
+    expect(props.onSave).not.toHaveBeenCalled()
+  })
 })

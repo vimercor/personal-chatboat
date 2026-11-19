@@ -21,6 +21,19 @@ async function errorDetail(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { detail?: unknown }
     if (typeof body?.detail === 'string') return body.detail
+    if (Array.isArray(body?.detail)) {
+      // FastAPI 422 validation errors: [{loc, msg, ...}] — render one sentence.
+      const parts = (body.detail as Array<{ msg?: string; loc?: unknown[] }>).map(
+        (item) => {
+          const field = Array.isArray(item.loc)
+            ? String(item.loc[item.loc.length - 1])
+            : 'input'
+          const msg = (item.msg ?? 'invalid value').replace(/^value error,\s*/i, '')
+          return `${field}: ${msg}`
+        },
+      )
+      return parts.join('; ')
+    }
     if (body?.detail != null) return JSON.stringify(body.detail)
   } catch {
     // non-JSON body; fall through to generic message
