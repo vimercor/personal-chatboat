@@ -21,6 +21,32 @@ export interface OpenCodeConfig {
   agents: string[]
 }
 
+export interface OpenCodeModel {
+  id: string
+  name: string
+  providerID: string
+  modelID: string
+  status?: string
+}
+
+export interface OpenCodeCommand {
+  name: string
+  description?: string | null
+}
+
+export interface OpenCodeSkill {
+  id: string
+  name: string
+  description?: string | null
+}
+
+export interface OpenCodeSession {
+  thread_id: number
+  agent: string
+  workspace: string
+  model: string | null
+}
+
 export interface OpenCodeState {
   tool_calls: ToolCall[]
   permissions: PermissionRequest[]
@@ -39,6 +65,60 @@ export function createOpenCodeThread(
 
 export function getOpenCodeConfig(): Promise<OpenCodeConfig> {
   return getJSON<OpenCodeConfig>('/api/opencode/config')
+}
+
+export function getOpenCodeModels(): Promise<{ models: OpenCodeModel[] }> {
+  return getJSON<{ models: OpenCodeModel[] }>('/api/opencode/models')
+}
+
+export function getOpenCodeCommands(): Promise<{ commands: OpenCodeCommand[] }> {
+  return getJSON<{ commands: OpenCodeCommand[] }>('/api/opencode/commands')
+}
+
+export function getOpenCodeSkills(): Promise<{ skills: OpenCodeSkill[] }> {
+  return getJSON<{ skills: OpenCodeSkill[] }>('/api/opencode/skills')
+}
+
+export function getOpenCodeSession(threadId: number): Promise<OpenCodeSession> {
+  return getJSON<OpenCodeSession>(`/api/opencode/threads/${threadId}/session`)
+}
+
+export function switchOpenCodeModel(threadId: number, model: string): Promise<void> {
+  return postVoid(`/api/opencode/threads/${threadId}/model`, { model })
+}
+
+export function runOpenCodeCommand(
+  threadId: number,
+  name: string,
+  text = '',
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return streamSSE(
+    `/api/opencode/chat/${threadId}/command`,
+    { name, text },
+    signal,
+  )
+}
+
+export function runOpenCodeSkill(
+  threadId: number,
+  skillId: string,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return streamSSE(
+    `/api/opencode/chat/${threadId}/skill`,
+    { skill_id: skillId },
+    signal,
+  )
+}
+
+export function deleteOpenCodeMessage(
+  threadId: number,
+  messageId: number,
+): Promise<void> {
+  return postVoid(`/api/opencode/chat/${threadId}/delete`, {
+    message_id: messageId,
+  })
 }
 
 export function streamOpenCodeChat(

@@ -1,8 +1,20 @@
 /** Conversation column: loads the thread's messages and streams new turns. */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
+import {
+  getOpenCodeCommands,
+  getOpenCodeModels,
+  getOpenCodeSession,
+  getOpenCodeSkills,
+  switchOpenCodeModel,
+} from '../api/opencode'
+import type {
+  OpenCodeCommand,
+  OpenCodeModel,
+  OpenCodeSkill,
+} from '../api/opencode'
 import type { PermissionDecision, PermissionRequest, ToolCall, Usage } from '../types'
 import { MessageRow } from './MessageRow'
 
@@ -37,7 +49,6 @@ export function ChatView({
   chat,
   onForkThread,
   onReply,
-  onDeleteMessage,
   agentName,
   threadTitle,
   engine,
@@ -51,11 +62,14 @@ export function ChatView({
     replyPermission,
     redoMessage,
     editMessage,
+    runCommand,
+    runSkill,
+    deleteMessage,
     isStreaming,
     error,
   } = chat ?? owned
-  // OpenCode sessions are managed server-side; local redo/edit/fork/delete
-  // would desync its transcript, so those actions stay hidden.
+  // OpenCode sessions are managed server-side; message edits/reverts go through
+  // the OpenCode revert API rather than local row manipulation.
   const isOpenCode = engine === 'opencode'
   const bottomRef = useRef<HTMLDivElement>(null)
 
@@ -67,6 +81,14 @@ export function ChatView({
     <div className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-10)]">
         {threadTitle && <ChatHeader title={threadTitle} messages={messages} />}
+        {isOpenCode && (
+          <OpenCodeToolbar
+            threadId={threadId}
+            disabled={isStreaming}
+            onRunCommand={(name) => void runCommand(name)}
+            onRunSkill={(skillId) => void runSkill(skillId)}
+          />
+        )}
         {messages.map((message, index) => {
           const isLast = index === messages.length - 1
           // Turn divider before each new question (except the first message),
@@ -108,8 +130,8 @@ export function ChatView({
                 onFork={canFork ? () => void onForkThread?.(message.id) : undefined}
                 onReply={onReply}
                 onDeleteMessage={
-                  !isOpenCode && onDeleteMessage
-                    ? () => void onDeleteMessage(message.id)
+                  message.status !== 'streaming'
+                    ? () => void deleteMessage(message.id)
                     : undefined
                 }
               />
@@ -262,6 +284,122 @@ function UsageLine({ usage }: { usage: Usage }) {
     <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
       {parts.join(' · ')}
     </p>
+  )
+}
+
+/** OpenCode-only controls: model picker, slash commands, and skills. */
+function OpenCodeToolbar({
+  threadId,
+  disabled,
+  onRunCommand,
+  onRunSkill,
+}: {
+  threadId: number
+  disabled: boolean
+  onRunCommand: (name: string) => void
+  onRunSkill: (skillId: string) => void
+}) {
+  const [models, setModels] = useState<OpenCodeModel[]>([])
+  const [commands, setCommands] = useState<OpenCodeCommand[]>([])
+  const [skills, setSkills] = useState<OpenCodeSkill[]>([])
+  const [model, setModel] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void Promise.all([
+      getOpenCodeModels(),
+      getOpenCodeCommands(),
+      getOpenCodeSkills(),
+      getOpenCodeSession(threadId),
+    ])
+      .then(([modelList, commandList, skillList, session]) => {
+        if (cancelled) return
+        setModels(modelList.models)
+        setCommands(commandList.commands)
+        setSkills(skillList.skills)
+        setModel(session.model ?? '')
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'OpenCode controls unavailable')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [threadId])
+
+  async function handleModelChange(next: string) {
+    setModel(next)
+    setError(null)
+    try {
+      await switchOpenCodeModel(threadId, next)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not switch model')
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-[var(--space-2)] text-xs">
+      <label className="flex items-center gap-1" style={{ color: 'var(--ink-muted)' }}>
+        Model
+        <select
+          aria-label="OpenCode model"
+          className="max-w-[240px] rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
+          style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+          value={model}
+          disabled={disabled}
+          onChange={(event) => void handleModelChange(event.target.value)}
+        >
+          <option value="">Default</option>
+          {models.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.name} ({item.providerID})
+            </option>
+          ))}
+        </select>
+      </label>
+      <select
+        aria-label="Run OpenCode command"
+        className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
+        style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+        value=""
+        disabled={disabled || commands.length === 0}
+        onChange={(event) => {
+          if (event.target.value) onRunCommand(event.target.value)
+        }}
+      >
+        <option value="">Command…</option>
+        {commands.map((command) => (
+          <option key={command.name} value={command.name}>
+            /{command.name}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="Use OpenCode skill"
+        className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
+        style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+        value=""
+        disabled={disabled || skills.length === 0}
+        onChange={(event) => {
+          if (event.target.value) onRunSkill(event.target.value)
+        }}
+      >
+        <option value="">Skill…</option>
+        {skills.map((skill) => (
+          <option key={skill.id} value={skill.id}>
+            {skill.name}
+          </option>
+        ))}
+      </select>
+      {error && (
+        <span role="alert" style={{ color: 'var(--accent)' }}>
+          {error}
+        </span>
+      )}
+    </div>
   )
 }
 

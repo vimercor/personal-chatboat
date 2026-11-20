@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS opencode_threads (
     session_id TEXT NOT NULL UNIQUE,
     agent TEXT NOT NULL,
     workspace TEXT NOT NULL,
+    model TEXT,
     created_at TEXT NOT NULL
 );
 
@@ -109,6 +110,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(agents)")}
     if "system" not in columns:
         conn.execute("ALTER TABLE agents ADD COLUMN system INTEGER NOT NULL DEFAULT 0")
+    opencode_columns = {row[1] for row in conn.execute("PRAGMA table_info(opencode_threads)")}
+    if "model" not in opencode_columns:
+        conn.execute("ALTER TABLE opencode_threads ADD COLUMN model TEXT")
 
 
 def init_db(path: Path) -> None:

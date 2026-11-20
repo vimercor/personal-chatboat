@@ -1,11 +1,14 @@
 /** useChat: owns the message list, the streaming send/redo/edit loop, and abort. */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { streamChat, redo, editMessage as editMessageApi } from '../api/chat'
+import { deleteMessage as deleteMessageApi, streamChat, redo, editMessage as editMessageApi } from '../api/chat'
 import {
+  deleteOpenCodeMessage,
   editOpenCode,
   getOpenCodeState,
   redoOpenCode,
   replyPermission as replyPermissionApi,
+  runOpenCodeCommand,
+  runOpenCodeSkill,
   streamOpenCodeChat,
 } from '../api/opencode'
 import { getMessages } from '../api/threads'
@@ -26,6 +29,9 @@ export interface UseChatResult {
   send: (text: string) => Promise<void>
   redoMessage: (messageId: number) => Promise<void>
   editMessage: (messageId: number, content: string) => Promise<void>
+  runCommand: (name: string, text?: string) => Promise<void>
+  runSkill: (skillId: string) => Promise<void>
+  deleteMessage: (messageId: number) => Promise<void>
   replyPermission: (requestId: string, decision: PermissionDecision) => Promise<void>
   abort: () => void
   isStreaming: boolean
@@ -318,6 +324,70 @@ export function useChat(
     [engine, finalize, isStreaming, runStream, threadId],
   )
 
+  const runCommand = useCallback(
+    async (name: string, text = '') => {
+      if (isStreaming) return
+      setError(null)
+      setIsStreaming(true)
+      const controller = new AbortController()
+      controllerRef.current = controller
+      const display = `/${name} ${text}`.trim()
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() - 1,
+          thread_id: threadId,
+          role: 'user',
+          content: display,
+          status: 'complete',
+          created_at: new Date().toISOString(),
+        },
+      ])
+      await runStream(
+        runOpenCodeCommand(threadId, name, text, controller.signal),
+        threadId,
+      )
+      await finalize(threadId)
+    },
+    [finalize, isStreaming, runStream, threadId],
+  )
+
+  const runSkill = useCallback(
+    async (skillId: string) => {
+      if (isStreaming) return
+      setError(null)
+      setIsStreaming(true)
+      const controller = new AbortController()
+      controllerRef.current = controller
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() - 1,
+          thread_id: threadId,
+          role: 'user',
+          content: `Skill: ${skillId}`,
+          status: 'complete',
+          created_at: new Date().toISOString(),
+        },
+      ])
+      await runStream(runOpenCodeSkill(threadId, skillId, controller.signal), threadId)
+      await finalize(threadId)
+    },
+    [finalize, isStreaming, runStream, threadId],
+  )
+
+  const deleteMessage = useCallback(
+    async (messageId: number) => {
+      if (engine === 'opencode') {
+        await deleteOpenCodeMessage(threadId, messageId)
+      } else {
+        await deleteMessageApi(messageId, threadId)
+      }
+      await load()
+    },
+    [engine, load, threadId],
+  )
+
   const replyPermission = useCallback(
     async (requestId: string, decision: PermissionDecision) => {
       setPermissions((prev) =>
@@ -355,6 +425,9 @@ export function useChat(
     send,
     redoMessage,
     editMessage,
+    runCommand,
+    runSkill,
+    deleteMessage,
     replyPermission,
     abort,
     isStreaming,

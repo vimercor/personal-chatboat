@@ -224,6 +224,54 @@ async def set_model(session_id: str, model: dict[str, Any]) -> None:
     await _request("POST", f"/api/session/{session_id}/model", json_body={"model": model})
 
 
+def _data_list(result: Any) -> list[dict[str, Any]]:
+    """Unwrap the ``{"data": [...]}`` envelope used by list endpoints."""
+    items = result.get("data", []) if isinstance(result, dict) else result
+    return items if isinstance(items, list) else []
+
+
+async def list_models() -> list[dict[str, Any]]:
+    """Return the server's chat model catalog."""
+    return _data_list(await _request("GET", "/api/model"))
+
+
+async def list_commands() -> list[dict[str, Any]]:
+    """Return registered slash commands."""
+    return _data_list(await _request("GET", "/api/command"))
+
+
+async def list_skills() -> list[dict[str, Any]]:
+    """Return registered skills."""
+    return _data_list(await _request("GET", "/api/skill"))
+
+
+async def session_info(session_id: str) -> dict[str, Any]:
+    """Return a session's info object (agent, model, outcome, ...)."""
+    result = await _request("GET", f"/api/session/{session_id}")
+    session = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(session, dict):
+        raise OpenCodeError("OpenCode session info returned no data")
+    return session
+
+
+async def send_command(session_id: str, name: str, text: str) -> None:
+    """Run a slash command in a session."""
+    await _request(
+        "POST",
+        f"/api/session/{session_id}/command",
+        json_body={"name": name, "text": text},
+    )
+
+
+async def invoke_skill(session_id: str, skill_id: str) -> None:
+    """Activate a skill in a session, appending it and resuming execution."""
+    await _request(
+        "POST",
+        f"/api/experimental/session/{session_id}/skill",
+        json_body={"id": skill_id},
+    )
+
+
 async def _iter_events(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
     """Parse OpenCode's SSE payloads. The event type lives in the JSON body."""
     async for line in response.aiter_lines():

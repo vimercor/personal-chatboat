@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from app.config import settings
 from app.models import Thread
@@ -35,6 +36,17 @@ class AgentNotAllowedError(Exception):
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _model_ref(model: Any) -> str | None:
+    """Format a ``Model.Ref``/``Model.Info`` as ``provider/model``."""
+    if not isinstance(model, dict):
+        return None
+    provider = model.get("providerID")
+    model_id = model.get("id") or model.get("modelID")
+    if provider and model_id:
+        return f"{provider}/{model_id}"
+    return None
 
 
 def _resolve_workspace(workspace: str | None) -> Path:
@@ -119,6 +131,7 @@ async def create_opencode_thread(
     session_id = session.get("id")
     if not session_id:
         raise opencode.OpenCodeError("OpenCode did not return a session id")
+    model_ref = _model_ref(session.get("model"))
 
     agent_id = _ensure_system_agent(conn)
     now = _utc_now()
@@ -131,10 +144,10 @@ async def create_opencode_thread(
         conn.execute(
             """
             INSERT INTO opencode_threads
-                (thread_id, session_id, agent, workspace, created_at)
-            VALUES (?, ?, ?, ?, ?)
+                (thread_id, session_id, agent, workspace, model, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (thread_id, session_id, agent_name, workspace_path, now),
+            (thread_id, session_id, agent_name, workspace_path, model_ref, now),
         )
         conn.commit()
     except Exception:

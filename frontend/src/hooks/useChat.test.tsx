@@ -4,7 +4,14 @@ import { renderHook, act, waitFor, cleanup } from '@testing-library/react'
 import { useChat } from './useChat'
 import { streamChat, redo } from '../api/chat'
 import { getMessages } from '../api/threads'
-import { getOpenCodeState, redoOpenCode, replyPermission } from '../api/opencode'
+import {
+  deleteOpenCodeMessage,
+  getOpenCodeState,
+  redoOpenCode,
+  replyPermission,
+  runOpenCodeCommand,
+  runOpenCodeSkill,
+} from '../api/opencode'
 import type { ChatEvent, Message } from '../types'
 
 // renderHook + act need the act environment flag under React 19.
@@ -14,6 +21,8 @@ import type { ChatEvent, Message } from '../types'
 vi.mock('../api/chat', () => ({
   streamChat: vi.fn(),
   redo: vi.fn(),
+  editMessage: vi.fn(),
+  deleteMessage: vi.fn(),
 }))
 vi.mock('../api/threads', () => ({
   getMessages: vi.fn(),
@@ -22,6 +31,9 @@ vi.mock('../api/opencode', () => ({
   streamOpenCodeChat: vi.fn(),
   redoOpenCode: vi.fn(),
   editOpenCode: vi.fn(),
+  runOpenCodeCommand: vi.fn(),
+  runOpenCodeSkill: vi.fn(),
+  deleteOpenCodeMessage: vi.fn(),
   replyPermission: vi.fn(),
   getOpenCodeState: vi.fn(),
 }))
@@ -118,6 +130,9 @@ beforeEach(() => {
   vi.mocked(redo).mockReset()
   vi.mocked(replyPermission).mockReset()
   vi.mocked(getOpenCodeState).mockReset()
+  vi.mocked(runOpenCodeCommand).mockReset()
+  vi.mocked(runOpenCodeSkill).mockReset()
+  vi.mocked(deleteOpenCodeMessage).mockReset()
   vi.mocked(getMessages).mockReset()
   vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
 })
@@ -487,5 +502,66 @@ describe('useChat', () => {
 
     expect(redoOpenCode).toHaveBeenCalledWith(1, 12, expect.anything())
     expect(redo).not.toHaveBeenCalled()
+  })
+
+  it('test_opencode_command_streams_and_routes_to_command_endpoint', async () => {
+    vi.mocked(runOpenCodeCommand).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        { type: 'TEXT_MESSAGE_START', messageId: 601 },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 601, delta: 'done' },
+        { type: 'TEXT_MESSAGE_END', messageId: 601 },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+    vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
+
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.runCommand('init', 'project')
+    })
+
+    expect(runOpenCodeCommand).toHaveBeenCalledWith(
+      1,
+      'init',
+      'project',
+      expect.anything(),
+    )
+    expect(result.current.isStreaming).toBe(false)
+  })
+
+  it('test_opencode_skill_routes_to_skill_endpoint', async () => {
+    vi.mocked(runOpenCodeSkill).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+    vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
+
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.runSkill('review')
+    })
+
+    expect(runOpenCodeSkill).toHaveBeenCalledWith(1, 'review', expect.anything())
+  })
+
+  it('test_opencode_delete_routes_to_delete_endpoint', async () => {
+    vi.mocked(deleteOpenCodeMessage).mockResolvedValue(undefined)
+    vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
+
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.deleteMessage(12)
+    })
+
+    expect(deleteOpenCodeMessage).toHaveBeenCalledWith(1, 12)
   })
 })

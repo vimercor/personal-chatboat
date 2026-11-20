@@ -70,6 +70,39 @@ class OpenCodeAgentRequest(pydantic.BaseModel):
     agent: str
 
 
+class OpenCodeModelRequest(pydantic.BaseModel):
+    """Switch the active model for an OpenCode session."""
+
+    model: str
+
+
+class OpenCodeCommandRequest(pydantic.BaseModel):
+    """Run a registered slash command in an OpenCode session."""
+
+    name: str
+    text: str = ""
+
+
+class OpenCodeSkillRequest(pydantic.BaseModel):
+    """Activate a registered skill in an OpenCode session."""
+
+    skill_id: str
+
+
+class OpenCodeDeleteRequest(pydantic.BaseModel):
+    """Delete a local message and everything after it."""
+
+    message_id: int
+
+
+def _split_model(model: str) -> tuple[str, str]:
+    """Split ``provider/model`` into ``(providerID, modelID)``."""
+    provider, sep, model_id = model.partition("/")
+    if not sep or not provider or not model_id:
+        raise ValueError("model must be formatted as provider/model")
+    return provider, model_id
+
+
 @router.get("/config")
 async def opencode_config() -> dict:
     """Expose the sandbox root and supported agents to the thread-creation UI."""
@@ -88,6 +121,70 @@ async def server_info() -> dict:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
+
+
+@router.get("/models")
+async def list_models() -> dict:
+    """List the server's chat models as ``provider/model`` ids."""
+    try:
+        models = await opencode.list_models()
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    return {
+        "models": [
+            {
+                "id": f"{item.get('providerID')}/{item.get('modelID') or item.get('id')}",
+                "name": item.get("name") or item.get("modelID") or item.get("id"),
+                "providerID": item.get("providerID"),
+                "modelID": item.get("modelID") or item.get("id"),
+                "status": item.get("status"),
+            }
+            for item in models
+            if item.get("providerID") and (item.get("modelID") or item.get("id"))
+        ]
+    }
+
+
+@router.get("/commands")
+async def list_commands() -> dict:
+    """List registered slash commands."""
+    try:
+        commands = await opencode.list_commands()
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    return {
+        "commands": [
+            {"name": item.get("name"), "description": item.get("description")}
+            for item in commands
+            if item.get("name")
+        ]
+    }
+
+
+@router.get("/skills")
+async def list_skills() -> dict:
+    """List registered skills."""
+    try:
+        skills = await opencode.list_skills()
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    return {
+        "skills": [
+            {
+                "id": item.get("id"),
+                "name": item.get("name"),
+                "description": item.get("description"),
+            }
+            for item in skills
+            if item.get("id")
+        ]
+    }
 
 
 @router.post("/threads", response_model=Thread, status_code=status.HTTP_201_CREATED)
@@ -232,3 +329,115 @@ async def switch_agent(thread_id: int, body: OpenCodeAgentRequest, conn: Conn) -
         "UPDATE opencode_threads SET agent = ? WHERE thread_id = ?", (agent, thread_id)
     )
     conn.commit()
+
+
+@router.get("/threads/{thread_id}/session")
+async def get_session(thread_id: int, conn: Conn) -> dict:
+    """Return the local mapping plus the live remote agent/model."""
+    try:
+        mapping = opencode_threads_service.validate_chat(conn, thread_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    model = mapping["model"]
+    try:
+        info = await opencode.session_info(str(mapping["session_id"]))
+        model = opencode_threads_service._model_ref(info.get("model")) or model
+    except opencode.OpenCodeError:
+        # The local mapping is still useful when the server is unreachable.
+        pass
+    return {
+        "thread_id": thread_id,
+        "agent": mapping["agent"],
+        "workspace": mapping["workspace"],
+        "model": model,
+    }
+
+
+@router.post("/threads/{thread_id}/model", status_code=status.HTTP_204_NO_CONTENT)
+async def switch_model(thread_id: int, body: OpenCodeModelRequest, conn: Conn) -> None:
+    """Switch the active model for an OpenCode session."""
+    try:
+        mapping = opencode_threads_service.validate_chat(conn, thread_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    try:
+        provider, model_id = _split_model(body.model)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    try:
+        await opencode.set_model(
+            str(mapping["session_id"]), {"id": model_id, "providerID": provider}
+        )
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    conn.execute(
+        "UPDATE opencode_threads SET model = ? WHERE thread_id = ?",
+        (body.model, thread_id),
+    )
+    conn.commit()
+
+
+@router.post("/chat/{thread_id}/command")
+async def run_command(
+    thread_id: int, body: OpenCodeCommandRequest, conn: Conn
+) -> StreamingResponse:
+    """Run a slash command and stream its events."""
+    try:
+        opencode_chat.validate_chat(conn, thread_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="name is required")
+    display = f"/{name} {body.text}".strip()
+
+    async def stream() -> AsyncIterator[str]:
+        async for event in opencode_chat.stream_run(
+            conn, thread_id, display, command=name, command_text=body.text
+        ):
+            yield sse_event(event)
+
+    return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+@router.post("/chat/{thread_id}/skill")
+async def run_skill(
+    thread_id: int, body: OpenCodeSkillRequest, conn: Conn
+) -> StreamingResponse:
+    """Activate a skill and stream its events."""
+    try:
+        opencode_chat.validate_chat(conn, thread_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    skill_id = body.skill_id.strip()
+    if not skill_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="skill_id is required"
+        )
+
+    async def stream() -> AsyncIterator[str]:
+        async for event in opencode_chat.stream_run(
+            conn, thread_id, f"Skill: {skill_id}", skill_id=skill_id
+        ):
+            yield sse_event(event)
+
+    return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+@router.post("/chat/{thread_id}/delete", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_message(
+    thread_id: int, body: OpenCodeDeleteRequest, conn: Conn
+) -> None:
+    """Delete an OpenCode message and everything after it, remotely and locally."""
+    try:
+        await opencode_chat.delete_from(conn, thread_id, body.message_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RevertTargetError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc

@@ -69,6 +69,9 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
         "reverts": [],
         "forks": [],
         "agents": [],
+        "models": [],
+        "commands": [],
+        "skills": [],
         "transcripts": {},
     }
 
@@ -109,6 +112,39 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
     async def fake_set_agent(session_id: str, agent: str):
         recorded["agents"].append((session_id, agent))
 
+    async def fake_set_model(session_id: str, model: dict):
+        recorded["models"].append((session_id, model))
+
+    async def fake_list_models():
+        return [
+            {
+                "id": "gpt-test",
+                "modelID": "gpt-test",
+                "providerID": "openai",
+                "name": "GPT Test",
+                "status": "active",
+            }
+        ]
+
+    async def fake_list_commands():
+        return [{"name": "init", "description": "Initialize"}]
+
+    async def fake_list_skills():
+        return [{"id": "review", "name": "Review", "description": "Review code"}]
+
+    async def fake_session_info(session_id: str):
+        return {
+            "id": session_id,
+            "agent": "plan",
+            "model": {"id": "gpt-test", "providerID": "openai"},
+        }
+
+    async def fake_send_command(session_id: str, name: str, text: str):
+        recorded["commands"].append((session_id, name, text))
+
+    async def fake_invoke_skill(session_id: str, skill_id: str):
+        recorded["skills"].append((session_id, skill_id))
+
     monkeypatch.setattr(opencode, "info", fake_info)
     monkeypatch.setattr(opencode, "create_session", fake_create_session)
     monkeypatch.setattr(opencode, "delete_session", fake_delete_session)
@@ -120,6 +156,13 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
     monkeypatch.setattr(opencode, "revert_commit", fake_revert_commit)
     monkeypatch.setattr(opencode, "fork_session", fake_fork_session)
     monkeypatch.setattr(opencode, "set_agent", fake_set_agent)
+    monkeypatch.setattr(opencode, "set_model", fake_set_model)
+    monkeypatch.setattr(opencode, "list_models", fake_list_models)
+    monkeypatch.setattr(opencode, "list_commands", fake_list_commands)
+    monkeypatch.setattr(opencode, "list_skills", fake_list_skills)
+    monkeypatch.setattr(opencode, "session_info", fake_session_info)
+    monkeypatch.setattr(opencode, "send_command", fake_send_command)
+    monkeypatch.setattr(opencode, "invoke_skill", fake_invoke_skill)
     return recorded
 
 
@@ -722,3 +765,118 @@ def test_switch_agent_updates_session_and_mapping(
         "SELECT agent FROM opencode_threads WHERE thread_id = ?", (thread["id"],)
     ).fetchone()
     assert row["agent"] == "build"
+
+
+def test_list_models_commands_and_skills(client: TestClient, calls: dict) -> None:
+    models = client.get("/api/opencode/models")
+    assert models.status_code == 200
+    assert models.json()["models"] == [
+        {
+            "id": "openai/gpt-test",
+            "providerID": "openai",
+            "modelID": "gpt-test",
+            "name": "GPT Test",
+            "status": "active",
+        }
+    ]
+    commands = client.get("/api/opencode/commands")
+    assert commands.status_code == 200
+    assert commands.json()["commands"] == [
+        {"name": "init", "description": "Initialize"}
+    ]
+    skills = client.get("/api/opencode/skills")
+    assert skills.status_code == 200
+    assert skills.json()["skills"] == [
+        {"id": "review", "name": "Review", "description": "Review code"}
+    ]
+
+
+def test_session_returns_live_model_and_switch_persists(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    session = client.get(f"/api/opencode/threads/{thread['id']}/session")
+    assert session.status_code == 200
+    assert session.json()["model"] == "openai/gpt-test"
+
+    response = client.post(
+        f"/api/opencode/threads/{thread['id']}/model",
+        json={"model": "openai/gpt-test"},
+    )
+    assert response.status_code == 204
+    assert calls["models"] == [("ses_test", {"id": "gpt-test", "providerID": "openai"})]
+    row = conn.execute(
+        "SELECT model FROM opencode_threads WHERE thread_id = ?", (thread["id"],)
+    ).fetchone()
+    assert row["model"] == "openai/gpt-test"
+
+
+def test_command_streams_and_runs_registered_command(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Done"))
+    )
+    with client.stream(
+        "POST",
+        f"/api/opencode/chat/{thread['id']}/command",
+        json={"name": "init", "text": "project"},
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+    assert "event: RUN_FINISHED" in body
+    assert calls["commands"] == [("ses_test", "init", "project")]
+    assert calls["prompts"] == []
+
+
+def test_skill_streams_and_invokes_skill(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Done"))
+    )
+    with client.stream(
+        "POST",
+        f"/api/opencode/chat/{thread['id']}/skill",
+        json={"skill_id": "review"},
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+    assert "event: RUN_FINISHED" in body
+    assert calls["skills"] == [("ses_test", "review")]
+    assert calls["prompts"] == []
+
+
+def test_delete_message_reverts_remotely_and_removes_local_rows(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    calls["transcripts"]["ses_test"] = [
+        {"type": "assistant", "id": "msg_a1"},
+        {"type": "user", "id": "msg_u1"},
+    ]
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Hi!"))
+    )
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        "".join(response.iter_text())
+
+    assistant_id = conn.execute(
+        "SELECT id FROM messages WHERE thread_id = ? AND role = 'assistant'",
+        (thread["id"],),
+    ).fetchone()[0]
+    response = client.post(
+        f"/api/opencode/chat/{thread['id']}/delete",
+        json={"message_id": assistant_id},
+    )
+    assert response.status_code == 204
+    assert ("stage", "ses_test", "msg_a1") in calls["reverts"]
+    assert ("commit", "ses_test") in calls["reverts"]
+    rows = conn.execute(
+        "SELECT role FROM messages WHERE thread_id = ?", (thread["id"],)
+    ).fetchall()
+    assert [r["role"] for r in rows] == ["user"]

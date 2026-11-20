@@ -12,7 +12,7 @@ from app.models import Thread
 from app.providers import opencode
 from app.services import opencode_state
 from app.services.chat import _insert_message, _update_message
-from app.services.opencode_threads import validate_chat
+from app.services.opencode_threads import _model_ref, validate_chat
 from app.services.threads import maybe_autotitle
 
 # Interrupts are scheduled on the event loop so a client disconnect cannot
@@ -119,11 +119,15 @@ async def stream_run(
     user_text: str,
     *,
     existing_user_id: int | None = None,
+    command: str | None = None,
+    command_text: str | None = None,
+    skill_id: str | None = None,
 ) -> AsyncIterator[dict]:
     """Yield app SSE events while an OpenCode session answers *user_text*.
 
     When *existing_user_id* is given, the user row already exists (a redo
-    replay) and is reused instead of inserting a new one.
+    replay) and is reused instead of inserting a new one. *command* runs a
+    slash command instead of a plain prompt; *skill_id* activates a skill.
     """
     mapping = validate_run(conn, thread_id, user_text)
     session_id = str(mapping["session_id"])
@@ -174,7 +178,14 @@ async def stream_run(
     try:
         async with opencode.event_stream() as events:
             await _wait_connected(events)
-            await opencode.prompt(session_id, user_text)
+            if skill_id:
+                await opencode.invoke_skill(session_id, skill_id)
+            elif command:
+                await opencode.send_command(
+                    session_id, command, command_text if command_text is not None else user_text
+                )
+            else:
+                await opencode.prompt(session_id, user_text)
             async for event in events:
                 event_type = event.get("type")
                 data = event.get("data") or {}
@@ -458,6 +469,28 @@ def _preceding_user(
     ).fetchone()
 
 
+async def delete_from(
+    conn: sqlite3.Connection, thread_id: int, message_id: int
+) -> None:
+    """Delete a local message and everything after it, remotely and locally."""
+    validate_chat(conn, thread_id)
+    row = conn.execute(
+        "SELECT id FROM messages WHERE id = ? AND thread_id = ?",
+        (message_id, thread_id),
+    ).fetchone()
+    if row is None:
+        raise RevertTargetError("Delete target does not exist in this thread.")
+    remote_id = opencode_state.get_remote_message_id(conn, message_id)
+    if remote_id is None:
+        raise RevertTargetError("Message has no remote OpenCode mapping.")
+    await _revert_remote(conn, thread_id, remote_id)
+    conn.execute(
+        "DELETE FROM messages WHERE thread_id = ? AND id >= ?", (thread_id, message_id)
+    )
+    opencode_state.delete_mappings_from(conn, thread_id, message_id)
+    conn.commit()
+
+
 async def regenerate(
     conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
 ) -> AsyncIterator[dict]:
@@ -549,14 +582,15 @@ async def fork(conn: sqlite3.Connection, thread_id: int, message_id: int) -> Thr
         conn.execute(
             """
             INSERT INTO opencode_threads
-                (thread_id, session_id, agent, workspace, created_at)
-            VALUES (?, ?, ?, ?, ?)
+                (thread_id, session_id, agent, workspace, model, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
                 new_thread_id,
                 new_session_id,
                 str(mapping["agent"]),
                 str(mapping["workspace"]),
+                _model_ref(forked.get("model")),
                 now,
             ),
         )

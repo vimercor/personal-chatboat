@@ -5,6 +5,28 @@ import { ChatView } from './ChatView'
 import type { UseChatResult } from '../hooks/useChat'
 import type { Message } from '../types'
 
+vi.mock('../api/threads', () => ({
+  getMessages: vi.fn().mockResolvedValue([]),
+}))
+
+vi.mock('../api/opencode', () => ({
+  getOpenCodeModels: vi.fn().mockResolvedValue({ models: [] }),
+  getOpenCodeCommands: vi.fn().mockResolvedValue({ commands: [] }),
+  getOpenCodeSkills: vi.fn().mockResolvedValue({ skills: [] }),
+  getOpenCodeSession: vi.fn().mockResolvedValue({
+    thread_id: 9,
+    agent: 'plan',
+    workspace: '/tmp',
+    model: null,
+  }),
+  switchOpenCodeModel: vi.fn().mockResolvedValue(undefined),
+  getOpenCodeState: vi.fn().mockResolvedValue({
+    tool_calls: [],
+    permissions: [],
+    usage: null,
+  }),
+}))
+
 let nextId = 1
 function m(role: 'user' | 'assistant', content: string): Message {
   return {
@@ -31,6 +53,9 @@ function makeChat(
     send: vi.fn().mockResolvedValue(undefined),
     redoMessage: vi.fn().mockResolvedValue(undefined),
     editMessage: vi.fn().mockResolvedValue(undefined),
+    runCommand: vi.fn().mockResolvedValue(undefined),
+    runSkill: vi.fn().mockResolvedValue(undefined),
+    deleteMessage: vi.fn().mockResolvedValue(undefined),
     replyPermission: vi.fn().mockResolvedValue(undefined),
     abort: vi.fn(),
     isStreaming: false,
@@ -84,7 +109,7 @@ describe('ChatView', () => {
     await waitFor(() => expect(screen.getByText('Copied!')).toBeTruthy())
   })
 
-  it('test_opencode_engine_shows_redo_edit_fork_but_hides_delete', async () => {
+  it('test_opencode_engine_shows_redo_edit_fork_and_delete', async () => {
     const user = userEvent.setup()
     render(
       <ChatView
@@ -95,7 +120,7 @@ describe('ChatView', () => {
         onDeleteMessage={vi.fn()}
       />,
     )
-    // Redo/Edit/Fork now work against the OpenCode session.
+    // Redo/Edit/Fork/Delete now work against the OpenCode session.
     expect(screen.getByRole('button', { name: 'Redo response' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Edit message' })).toBeTruthy()
     expect(
@@ -104,8 +129,7 @@ describe('ChatView', () => {
 
     const triggers = screen.getAllByRole('button', { name: 'Message actions' })
     await user.click(triggers[triggers.length - 1])
-    // Message delete is still local-only and stays suppressed for OpenCode.
-    expect(screen.queryByRole('menuitem', { name: 'Delete' })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeTruthy()
   })
 
   it('test_opencode_usage_is_rendered', () => {
