@@ -356,6 +356,21 @@ def test_delete_thread_cleans_up_remote_session(
         ).fetchone()[0]
         == 0
     )
+    # The hidden system agent is removed once no OpenCode threads remain.
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM agents WHERE name = 'OpenCode' AND system = 1"
+        ).fetchone()[0]
+        == 0
+    )
+
+
+def test_delete_missing_thread_returns_404_without_remote_call(
+    client: TestClient, calls: dict
+) -> None:
+    response = client.delete("/api/threads/9999")
+    assert response.status_code == 404
+    assert calls["deleted"] == []
 
 
 def test_chat_rejects_non_opencode_thread(

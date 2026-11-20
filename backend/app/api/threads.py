@@ -70,11 +70,13 @@ def get_opencode_state(thread_id: int, conn: Conn) -> dict:
 @router.delete("/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_thread(thread_id: int, conn: Conn) -> None:
     """Delete a thread, its messages, and any mapped OpenCode session."""
-    await opencode_threads_service.delete_opencode_session(conn, thread_id)
     try:
-        threads_service.delete_thread(conn, thread_id)
+        threads_service.get_thread(conn, thread_id)
     except ThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    await opencode_threads_service.delete_opencode_session(conn, thread_id)
+    threads_service.delete_thread(conn, thread_id)
+    opencode_threads_service.cleanup_system_agent(conn)
 
 
 @router.patch("/{thread_id}", response_model=Thread)

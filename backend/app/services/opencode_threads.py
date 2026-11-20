@@ -158,3 +158,12 @@ async def delete_opencode_session(conn: sqlite3.Connection, thread_id: int) -> N
     except opencode.OpenCodeError:
         # The local thread still goes away; a leaked remote session is harmless.
         pass
+
+
+def cleanup_system_agent(conn: sqlite3.Connection) -> None:
+    """Drop the hidden OpenCode agent once no OpenCode threads remain."""
+    remaining = conn.execute("SELECT COUNT(*) FROM opencode_threads").fetchone()[0]
+    if remaining:
+        return
+    conn.execute("DELETE FROM agents WHERE name = ? AND system = 1", (SYSTEM_AGENT_NAME,))
+    conn.commit()
