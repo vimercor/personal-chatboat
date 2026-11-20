@@ -1,5 +1,11 @@
 /** OpenCode-backed thread creation, chat streaming, and permission replies. */
-import type { ChatEvent, PermissionDecision, Thread } from '../types'
+import type {
+  ChatEvent,
+  PermissionDecision,
+  PermissionRequest,
+  Thread,
+  ToolCall,
+} from '../types'
 import { getJSON, postJSON, postVoid } from './client'
 import { streamSSE } from './chat'
 
@@ -12,6 +18,15 @@ export interface OpenCodeThreadInput {
 export interface OpenCodeConfig {
   workspace: string
   agents: string[]
+}
+
+export interface OpenCodeState {
+  tool_calls: ToolCall[]
+  permissions: PermissionRequest[]
+}
+
+export function getOpenCodeState(threadId: number): Promise<OpenCodeState> {
+  return getJSON<OpenCodeState>(`/api/threads/${threadId}/opencode`)
 }
 
 export function createOpenCodeThread(

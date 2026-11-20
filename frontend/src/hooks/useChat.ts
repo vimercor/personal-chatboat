@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { streamChat, redo, editMessage as editMessageApi } from '../api/chat'
 import {
+  getOpenCodeState,
   replyPermission as replyPermissionApi,
   streamOpenCodeChat,
 } from '../api/opencode'
@@ -67,15 +68,22 @@ export function useChat(
   const load = useCallback(async () => {
     const seq = ++loadSeqRef.current
     try {
-      const rows = await getMessages(threadId)
+      const [rows, state] = await Promise.all([
+        getMessages(threadId),
+        engine === 'opencode' ? getOpenCodeState(threadId) : Promise.resolve(null),
+      ])
       // Skip if a newer load started or the thread switched mid-flight.
       if (seq === loadSeqRef.current && threadIdRef.current === threadId) {
         setMessages(rows)
+        if (state) {
+          setToolCalls(state.tool_calls)
+          setPermissions(state.permissions)
+        }
       }
     } catch {
       // Keep whatever rows we have; the API layer surfaces typed errors.
     }
-  }, [threadId])
+  }, [engine, threadId])
 
   useEffect(() => {
     void load()

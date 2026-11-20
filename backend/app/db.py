@@ -45,8 +45,38 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS opencode_tool_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    tool_call_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('running', 'success', 'failed')),
+    input TEXT,
+    output TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (thread_id, tool_call_id)
+);
+
+CREATE TABLE IF NOT EXISTS opencode_permissions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    request_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    resources TEXT,
+    message TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'resolved')),
+    decision TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (thread_id, request_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_threads_agent ON threads(agent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id);
+CREATE INDEX IF NOT EXISTS idx_tool_calls_thread ON opencode_tool_calls(thread_id);
+CREATE INDEX IF NOT EXISTS idx_permissions_thread ON opencode_permissions(thread_id);
 """
 
 DEFAULT_AGENT_NAME = "Assistant"

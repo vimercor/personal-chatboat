@@ -4,7 +4,7 @@ import { renderHook, act, waitFor, cleanup } from '@testing-library/react'
 import { useChat } from './useChat'
 import { streamChat, redo } from '../api/chat'
 import { getMessages } from '../api/threads'
-import { replyPermission } from '../api/opencode'
+import { getOpenCodeState, replyPermission } from '../api/opencode'
 import type { ChatEvent, Message } from '../types'
 
 // renderHook + act need the act environment flag under React 19.
@@ -21,6 +21,7 @@ vi.mock('../api/threads', () => ({
 vi.mock('../api/opencode', () => ({
   streamOpenCodeChat: vi.fn(),
   replyPermission: vi.fn(),
+  getOpenCodeState: vi.fn(),
 }))
 
 function msg(partial: Partial<Message> = {}): Message {
@@ -114,6 +115,7 @@ beforeEach(() => {
   vi.mocked(streamChat).mockReset()
   vi.mocked(redo).mockReset()
   vi.mocked(replyPermission).mockReset()
+  vi.mocked(getOpenCodeState).mockReset()
   vi.mocked(getMessages).mockReset()
   vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
 })
@@ -331,6 +333,25 @@ describe('useChat', () => {
     const assistants = result.current.messages.filter((m) => m.role === 'assistant')
     expect(assistants.map((m) => m.content)).toEqual(['phase1 ok', 'second'])
     expect(assistants.every((m) => m.status === 'complete')).toBe(true)
+  })
+
+  it('test_opencode_engine_loads_persisted_state', async () => {
+    vi.mocked(getOpenCodeState).mockResolvedValue({
+      tool_calls: [
+        { id: 'call_1', name: 'shell', status: 'success', input: {}, output: 'hi' },
+      ],
+      permissions: [
+        { id: 'per_1', action: 'shell', resources: [], status: 'resolved', decision: 'once' },
+      ],
+    })
+    vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
+
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.toolCalls).toHaveLength(1))
+
+    expect(getOpenCodeState).toHaveBeenCalledWith(1)
+    expect(result.current.toolCalls[0].name).toBe('shell')
+    expect(result.current.permissions[0].decision).toBe('once')
   })
 
   it('test_permission_and_tool_events_are_tracked', async () => {

@@ -1,0 +1,170 @@
+"""Persisted OpenCode tool calls and permission requests.
+
+The live SSE stream drives the UI, but these rows keep cards visible after a
+refresh or a thread switch. JSON columns hold arbitrary tool input/output.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, datetime
+from typing import Any
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _dumps(value: Any) -> str | None:
+    return None if value is None else json.dumps(value)
+
+
+def _loads(value: str | None) -> Any:
+    if not value:
+        return None
+    try:
+        return json.loads(value)
+    except ValueError:
+        return value
+
+
+def upsert_tool_call(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    tool_call_id: str,
+    name: str,
+    status: str,
+    *,
+    input: Any = None,
+    output: Any = None,
+    error: Any = None,
+) -> None:
+    """Insert or update one tool call, preserving prior input/output."""
+    now = _utc_now()
+    conn.execute(
+        """
+        INSERT INTO opencode_tool_calls
+            (thread_id, tool_call_id, name, status, input, output, error,
+             created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(thread_id, tool_call_id) DO UPDATE SET
+            name = excluded.name,
+            status = excluded.status,
+            input = COALESCE(excluded.input, opencode_tool_calls.input),
+            output = COALESCE(excluded.output, opencode_tool_calls.output),
+            error = COALESCE(excluded.error, opencode_tool_calls.error),
+            updated_at = excluded.updated_at
+        """,
+        (
+            thread_id,
+            tool_call_id,
+            name,
+            status,
+            _dumps(input),
+            _dumps(output),
+            _dumps(error),
+            now,
+            now,
+        ),
+    )
+    conn.commit()
+
+
+def list_tool_calls(conn: sqlite3.Connection, thread_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT tool_call_id, name, status, input, output, error
+        FROM opencode_tool_calls WHERE thread_id = ? ORDER BY id
+        """,
+        (thread_id,),
+    ).fetchall()
+    return [
+        {
+            "id": row["tool_call_id"],
+            "name": row["name"],
+            "status": row["status"],
+            "input": _loads(row["input"]),
+            "output": _loads(row["output"]),
+            "error": _loads(row["error"]),
+        }
+        for row in rows
+    ]
+
+
+def upsert_permission(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    request_id: str,
+    action: str,
+    resources: Any,
+    message: str | None,
+    status: str,
+    *,
+    decision: str | None = None,
+) -> None:
+    """Insert or update one permission request."""
+    now = _utc_now()
+    conn.execute(
+        """
+        INSERT INTO opencode_permissions
+            (thread_id, request_id, action, resources, message, status, decision,
+             created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(thread_id, request_id) DO UPDATE SET
+            action = excluded.action,
+            resources = COALESCE(excluded.resources, opencode_permissions.resources),
+            message = COALESCE(excluded.message, opencode_permissions.message),
+            status = excluded.status,
+            decision = COALESCE(excluded.decision, opencode_permissions.decision),
+            updated_at = excluded.updated_at
+        """,
+        (
+            thread_id,
+            request_id,
+            action,
+            _dumps(resources),
+            message,
+            status,
+            decision,
+            now,
+            now,
+        ),
+    )
+    conn.commit()
+
+
+def resolve_permission(
+    conn: sqlite3.Connection, thread_id: int, request_id: str, decision: str
+) -> None:
+    """Mark a permission request resolved without requiring its original payload."""
+    conn.execute(
+        """
+        UPDATE opencode_permissions
+        SET status = 'resolved', decision = ?, updated_at = ?
+        WHERE thread_id = ? AND request_id = ?
+        """,
+        (decision, _utc_now(), thread_id, request_id),
+    )
+    conn.commit()
+
+
+def list_permissions(conn: sqlite3.Connection, thread_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT request_id, action, resources, message, status, decision
+        FROM opencode_permissions WHERE thread_id = ? ORDER BY id
+        """,
+        (thread_id,),
+    ).fetchall()
+    return [
+        {
+            "id": row["request_id"],
+            "action": row["action"],
+            "resources": _loads(row["resources"]) or [],
+            "message": row["message"],
+            "status": row["status"],
+            "decision": row["decision"],
+        }
+        for row in rows
+    ]

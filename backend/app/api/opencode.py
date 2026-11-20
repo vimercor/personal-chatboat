@@ -16,7 +16,7 @@ from app.config import settings
 from app.db import get_db
 from app.models import OpenCodeThreadCreate, Thread
 from app.providers import opencode
-from app.services import opencode_chat
+from app.services import opencode_chat, opencode_state
 from app.services import opencode_threads as opencode_threads_service
 from app.services.opencode_chat import EmptyMessageError
 from app.services.opencode_threads import (
@@ -99,6 +99,7 @@ async def reply_permission(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
+    opencode_state.resolve_permission(conn, thread_id, body.request_id, body.decision)
 
 
 async def _event_stream(

@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from app.providers import opencode
+from app.services import opencode_state
 from app.services.chat import _insert_message, _update_message
 from app.services.opencode_threads import validate_chat
 from app.services.threads import maybe_autotitle
@@ -132,11 +133,20 @@ async def stream_run(
                     tool_id = data.get("id")
                     if not tool_id:
                         continue
+                    name = tool_names.get(str(tool_id), "tool")
+                    opencode_state.upsert_tool_call(
+                        conn,
+                        thread_id,
+                        str(tool_id),
+                        name,
+                        "running",
+                        input=data.get("input"),
+                    )
                     yield {
                         **base,
                         "type": "TOOL_CALL_START",
                         "toolCallId": str(tool_id),
-                        "name": tool_names.get(str(tool_id), "tool"),
+                        "name": name,
                         "input": data.get("input"),
                     }
                     continue
@@ -145,6 +155,14 @@ async def stream_run(
                     tool_id = data.get("id")
                     if not tool_id:
                         continue
+                    opencode_state.upsert_tool_call(
+                        conn,
+                        thread_id,
+                        str(tool_id),
+                        tool_names.get(str(tool_id), "tool"),
+                        "success",
+                        output=data.get("content"),
+                    )
                     yield {
                         **base,
                         "type": "TOOL_CALL_END",
@@ -158,6 +176,14 @@ async def stream_run(
                     tool_id = data.get("id")
                     if not tool_id:
                         continue
+                    opencode_state.upsert_tool_call(
+                        conn,
+                        thread_id,
+                        str(tool_id),
+                        tool_names.get(str(tool_id), "tool"),
+                        "failed",
+                        error=data.get("error"),
+                    )
                     yield {
                         **base,
                         "type": "TOOL_CALL_END",
@@ -171,6 +197,15 @@ async def stream_run(
                     # Surface the request; the UI answers through the API.
                     request_id = data.get("id")
                     if request_id:
+                        opencode_state.upsert_permission(
+                            conn,
+                            thread_id,
+                            str(request_id),
+                            str(data.get("action") or "tool"),
+                            data.get("resources") or [],
+                            data.get("message"),
+                            "pending",
+                        )
                         yield {
                             **base,
                             "type": "PERMISSION_REQUEST",
@@ -184,6 +219,9 @@ async def stream_run(
                 if event_type == "permission.replied":
                     request_id = data.get("requestID")
                     if request_id:
+                        opencode_state.resolve_permission(
+                            conn, thread_id, str(request_id), str(data.get("reply") or "")
+                        )
                         yield {
                             **base,
                             "type": "PERMISSION_RESOLVED",

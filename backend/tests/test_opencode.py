@@ -247,6 +247,18 @@ def test_permission_request_is_surfaced_and_replied(
     assert reply.status_code == 204
     assert calls["permissions"] == [("ses_test", "per_1", "once")]
 
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["permissions"] == [
+        {
+            "id": "per_1",
+            "action": "bash",
+            "resources": ["rm -rf /"],
+            "message": "Allow shell?",
+            "status": "resolved",
+            "decision": "once",
+        }
+    ]
+
 
 def test_tool_call_events_are_forwarded(
     client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
@@ -283,6 +295,24 @@ def test_tool_call_events_are_forwarded(
     assert "event: TOOL_CALL_END" in body
     assert "shell" in body
     assert "call_1" in body
+
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["tool_calls"] == [
+        {
+            "id": "call_1",
+            "name": "shell",
+            "status": "success",
+            "input": {"command": "echo hi"},
+            "output": "hi",
+            "error": None,
+        }
+    ]
+
+
+def test_opencode_state_rejects_plain_thread(client: TestClient) -> None:
+    thread = client.post("/api/threads", json={"agent_id": 1}).json()
+    response = client.get(f"/api/threads/{thread['id']}/opencode")
+    assert response.status_code == 404
 
 
 def test_config_exposes_workspace_and_agents(client: TestClient) -> None:
