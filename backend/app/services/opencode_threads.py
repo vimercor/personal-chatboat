@@ -15,13 +15,48 @@ SYSTEM_AGENT_NAME = "OpenCode"
 SYSTEM_AGENT_PROMPT = "Remote OpenCode agent; the real system prompt lives in OpenCode."
 SYSTEM_AGENT_MODEL = "opencode/agent"
 
+# Primary OpenCode agents this app exposes. ``plan`` is read-only; every other
+# agent gets an explicit ``ask`` ruleset so tools cannot run silently.
+ALLOWED_AGENTS = frozenset({"plan", "build"})
+ASK_RULESET = [{"action": "*", "resource": "*", "effect": "ask"}]
+
 
 class OpenCodeThreadNotFoundError(Exception):
     """No OpenCode session is mapped to the requested thread."""
 
 
+class WorkspaceNotAllowedError(Exception):
+    """The requested workspace escapes the configured OpenCode root."""
+
+
+class AgentNotAllowedError(Exception):
+    """The requested OpenCode agent is not in the supported allowlist."""
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _resolve_workspace(workspace: str | None) -> Path:
+    """Resolve *workspace* and require it to stay under the configured root."""
+    root = Path(settings.opencode_workspace).resolve()
+    candidate = Path(workspace).resolve() if workspace else root
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        raise WorkspaceNotAllowedError(
+            f"workspace must be inside {root}, got {candidate}"
+        ) from None
+    return candidate
+
+
+def _resolve_agent(agent: str | None) -> str:
+    """Normalize and validate the requested OpenCode agent name."""
+    name = (agent or "plan").strip().lower() or "plan"
+    if name not in ALLOWED_AGENTS:
+        allowed = ", ".join(sorted(ALLOWED_AGENTS))
+        raise AgentNotAllowedError(f"agent must be one of: {allowed}; got {name!r}")
+    return name
 
 
 def _ensure_system_agent(conn: sqlite3.Connection) -> int:
@@ -70,13 +105,16 @@ async def create_opencode_thread(
     workspace: str | None = None,
 ) -> Thread:
     """Create a remote OpenCode session and its local thread mapping."""
-    agent_name = (agent or "plan").strip() or "plan"
-    workspace_path = str(Path(workspace or settings.opencode_workspace).resolve())
+    agent_name = _resolve_agent(agent)
+    workspace_path = str(_resolve_workspace(workspace))
     Path(workspace_path).mkdir(parents=True, exist_ok=True)
     clean_title = (title or "OpenCode chat").strip() or "OpenCode chat"
 
     session = await opencode.create_session(
-        title=clean_title, workspace=workspace_path, agent=agent_name
+        title=clean_title,
+        workspace=workspace_path,
+        agent=agent_name,
+        permissions=[] if agent_name == "plan" else ASK_RULESET,
     )
     session_id = session.get("id")
     if not session_id:

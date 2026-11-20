@@ -71,25 +71,21 @@ export function useChat(
 
   /** Drive one stream (send or redo), mutating the optimistic rows in place. */
   const runStream = useCallback(
-    async (
-      stream: AsyncGenerator<ChatEvent>,
-      fallbackRow: number,
-      streamThreadId: number,
-    ) => {
-      // Index of the assistant row being streamed; -1 until TEXT_MESSAGE_START.
-      let assistantRow = fallbackRow
+    async (stream: AsyncGenerator<ChatEvent>, streamThreadId: number) => {
+      // A run may produce several assistant rows (OpenCode multi-block or
+      // multi-message turns). Rows are keyed by the backend's messageId, so
+      // repeated starts are idempotent and each block updates its own row.
       try {
         for await (const event of stream) {
           // Stale stream (thread switched): stop touching state entirely.
           if (threadIdRef.current !== streamThreadId) break
           if (event.type === 'TEXT_MESSAGE_START') {
             setMessages((prev) => {
-              if (assistantRow >= 0) return prev
-              assistantRow = prev.length
+              if (prev.some((message) => message.id === event.messageId)) return prev
               return [
                 ...prev,
                 {
-                  id: Date.now(),
+                  id: event.messageId,
                   thread_id: threadId,
                   role: 'assistant',
                   content: '',
@@ -99,21 +95,29 @@ export function useChat(
               ]
             })
           } else if (event.type === 'TEXT_MESSAGE_CONTENT') {
-            setMessages((prev) => {
-              if (assistantRow < 0) return prev
-              const next = [...prev]
-              const row = { ...next[assistantRow] }
-              row.content += event.delta
-              next[assistantRow] = row
-              return next
-            })
+            setMessages((prev) =>
+              prev.map((message) =>
+                message.id === event.messageId
+                  ? { ...message, content: message.content + event.delta }
+                  : message,
+              ),
+            )
+          } else if (event.type === 'TEXT_MESSAGE_REPLACE') {
+            setMessages((prev) =>
+              prev.map((message) =>
+                message.id === event.messageId
+                  ? { ...message, content: event.text }
+                  : message,
+              ),
+            )
           } else if (event.type === 'TEXT_MESSAGE_END') {
-            setMessages((prev) => {
-              if (assistantRow < 0) return prev
-              const next = [...prev]
-              next[assistantRow] = { ...next[assistantRow], status: 'complete' }
-              return next
-            })
+            setMessages((prev) =>
+              prev.map((message) =>
+                message.id === event.messageId
+                  ? { ...message, status: 'complete' }
+                  : message,
+              ),
+            )
           } else if (event.type === 'RUN_ERROR') {
             setError(event.message)
             setMessages((prev) => {
@@ -185,7 +189,7 @@ export function useChat(
         engine === 'opencode'
           ? streamOpenCodeChat(threadId, text, controller.signal)
           : streamChat(threadId, text, controller.signal)
-      await runStream(stream, -1, threadId)
+      await runStream(stream, threadId)
       await finalize(threadId)
     },
     [engine, finalize, isStreaming, runStream, threadId],
@@ -198,7 +202,7 @@ export function useChat(
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
-      await runStream(redo(messageId, threadId, controller.signal), -1, threadId)
+      await runStream(redo(messageId, threadId, controller.signal), threadId)
       await finalize(threadId)
     },
     [finalize, isStreaming, redo, runStream, threadId],
@@ -213,7 +217,6 @@ export function useChat(
       controllerRef.current = controller
       await runStream(
         editMessageApi(messageId, content, threadId, controller.signal),
-        -1,
         threadId,
       )
       await finalize(threadId)

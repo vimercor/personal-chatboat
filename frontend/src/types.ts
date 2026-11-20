@@ -34,8 +34,9 @@ export interface Message {
 /** AG-UI-style SSE events emitted by /api/chat and its redo endpoint. */
 export type ChatEvent =
   | { type: 'RUN_STARTED'; runId: string; threadId?: number }
-  | { type: 'TEXT_MESSAGE_START'; messageId: string }
-  | { type: 'TEXT_MESSAGE_CONTENT'; delta: string }
-  | { type: 'TEXT_MESSAGE_END'; messageId: string }
+  | { type: 'TEXT_MESSAGE_START'; messageId: number }
+  | { type: 'TEXT_MESSAGE_CONTENT'; messageId: number; delta: string }
+  | { type: 'TEXT_MESSAGE_REPLACE'; messageId: number; text: string }
+  | { type: 'TEXT_MESSAGE_END'; messageId: number }
   | { type: 'RUN_FINISHED'; runId?: string }
   | { type: 'RUN_ERROR'; message: string }

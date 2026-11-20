@@ -11,6 +11,8 @@ import app.providers.opencode as opencode
 from app.config import Settings
 from app.db import get_db, init_db
 from app.main import create_app
+from app.services import opencode_chat
+from app.services import opencode_threads as opencode_threads_service
 
 
 class FakeEventStream:
@@ -71,7 +73,9 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
 
     async def fake_create_session(**kwargs):
         recorded["created"].append(kwargs)
-        return {"id": "ses_test", "agent": kwargs.get("agent")}
+        n = len(recorded["created"])
+        session_id = "ses_test" if n == 1 else f"ses_test_{n}"
+        return {"id": session_id, "agent": kwargs.get("agent")}
 
     async def fake_delete_session(session_id: str):
         recorded["deleted"].append(session_id)
@@ -267,3 +271,153 @@ def test_chat_rejects_non_opencode_thread(
         "/api/opencode/chat", json={"thread_id": thread_id, "text": "hello"}
     )
     assert chat.status_code == 404
+
+
+def _text_event(
+    kind: str, message_id: str, ordinal: int, **payload: object
+) -> dict:
+    return {
+        "type": kind,
+        "data": {
+            "sessionID": "ses_test",
+            "assistantMessageID": message_id,
+            "ordinal": ordinal,
+            **payload,
+        },
+    }
+
+
+def test_multi_block_transcript_keeps_each_message(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two remote assistant messages must become two local rows, in order."""
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        _text_event("session.text.started", "msg_1", 0),
+        _text_event("session.text.delta", "msg_1", 0, delta="phase"),
+        _text_event("session.text.ended", "msg_1", 0, text="phase1 ok"),
+        _text_event("session.text.started", "msg_2", 0),
+        _text_event("session.text.delta", "msg_2", 0, delta="I'm in Plan mode"),
+        _text_event("session.text.ended", "msg_2", 0, text="I'm in Plan mode"),
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    # The correction event replaces the partial block text.
+    assert "event: TEXT_MESSAGE_REPLACE" in body
+    assert body.count("event: TEXT_MESSAGE_START") == 2
+    assert body.count("event: TEXT_MESSAGE_END") == 2
+
+    rows = conn.execute(
+        "SELECT role, content, status FROM messages WHERE thread_id = ? ORDER BY id",
+        (thread["id"],),
+    ).fetchall()
+    assert [(r["role"], r["content"], r["status"]) for r in rows] == [
+        ("user", "hello", "complete"),
+        ("assistant", "phase1 ok", "complete"),
+        ("assistant", "I'm in Plan mode", "complete"),
+    ]
+
+
+class _BlockingEventStream:
+    """Yields a couple of events, then blocks until the generator is closed."""
+
+    async def __aenter__(self):
+        async def gen():
+            yield {"type": "server.connected", "data": {}}
+            yield _text_event("session.text.delta", "msg_1", 0, delta="partial")
+            await asyncio.Event().wait()
+
+        return gen()
+
+    async def __aexit__(self, *args) -> bool:
+        return False
+
+
+def test_abort_stops_remote_run(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing the stream must still reach OpenCode's interrupt endpoint."""
+    thread = _create_thread(client)
+    monkeypatch.setattr(opencode, "event_stream", lambda: _BlockingEventStream())
+
+    async def exercise() -> None:
+        stream = opencode_chat.stream_run(conn, thread["id"], "hello")
+        assert (await stream.__anext__())["type"] == "RUN_STARTED"
+        assert (await stream.__anext__())["type"] == "TEXT_MESSAGE_START"
+        assert (await stream.__anext__())["type"] == "TEXT_MESSAGE_CONTENT"
+        await stream.aclose()
+        # Let the detached interrupt task run to completion.
+        for _ in range(10):
+            if calls["interrupts"]:
+                break
+            await asyncio.sleep(0)
+
+    asyncio.run(exercise())
+
+    assert calls["interrupts"] == ["ses_test"]
+    row = conn.execute(
+        "SELECT content, status FROM messages WHERE thread_id = ? AND role = 'assistant'",
+        (thread["id"],),
+    ).fetchone()
+    assert row["content"] == "partial"
+    assert row["status"] == "interrupted"
+
+
+def test_list_agents_hides_system_agent(
+    client: TestClient, calls: dict
+) -> None:
+    _create_thread(client)
+    agents = client.get("/api/agents").json()
+    assert [agent["name"] for agent in agents] == ["Assistant"]
+
+
+def test_workspace_outside_root_is_rejected(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    monkeypatch.setattr(
+        opencode_threads_service,
+        "settings",
+        Settings(opencode_workspace=str(root)),
+    )
+    response = client.post(
+        "/api/opencode/threads",
+        json={"agent": "plan", "workspace": str(tmp_path / "outside")},
+    )
+    assert response.status_code == 400
+    assert "workspace" in response.json()["detail"]
+    assert calls["created"] == []
+
+
+def test_unknown_agent_is_rejected(
+    client: TestClient, calls: dict
+) -> None:
+    response = client.post(
+        "/api/opencode/threads", json={"agent": "yolo", "workspace": None}
+    )
+    assert response.status_code == 400
+    assert "agent" in response.json()["detail"]
+    assert calls["created"] == []
+
+
+def test_build_agent_gets_explicit_ask_ruleset(
+    client: TestClient, calls: dict
+) -> None:
+    _create_thread(client, title="Build it")
+    # _create_thread hardcodes plan; create a build thread directly.
+    response = client.post(
+        "/api/opencode/threads", json={"title": "Build it", "agent": "build"}
+    )
+    assert response.status_code == 201, response.text
+    build_call = calls["created"][-1]
+    assert build_call["agent"] == "build"
+    assert build_call["permissions"] == opencode_threads_service.ASK_RULESET

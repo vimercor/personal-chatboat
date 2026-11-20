@@ -32,9 +32,13 @@ def _to_agent(row: sqlite3.Row) -> Agent:
 
 
 def list_agents(conn: sqlite3.Connection) -> list[Agent]:
-    """Return all agents, oldest first (the seeded default comes first)."""
+    """Return user-visible agents, oldest first (the seeded default comes first).
+
+    System agents (the hidden OpenCode owner) are internal plumbing and must
+    not appear in the agent picker.
+    """
     rows = conn.execute(
-        f"SELECT {_AGENT_COLUMNS} FROM agents ORDER BY id"
+        f"SELECT {_AGENT_COLUMNS} FROM agents WHERE system = 0 ORDER BY id"
     ).fetchall()
     return [_to_agent(row) for row in rows]
 

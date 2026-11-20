@@ -106,8 +106,8 @@ describe('App', () => {
         blockingGen(
           [
             { type: 'RUN_STARTED', runId: 'r1' },
-            { type: 'TEXT_MESSAGE_START', messageId: 'a1' },
-            { type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial reply' },
+            { type: 'TEXT_MESSAGE_START', messageId: 101 },
+            { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'Partial reply' },
           ],
           signal as AbortSignal,
         ),

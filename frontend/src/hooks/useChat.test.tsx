@@ -92,10 +92,10 @@ function manualGen(): {
 
 const STREAM_OK: ChatEvent[] = [
   { type: 'RUN_STARTED', runId: 'r1' },
-  { type: 'TEXT_MESSAGE_START', messageId: 'a1' },
-  { type: 'TEXT_MESSAGE_CONTENT', delta: 'Hello' },
-  { type: 'TEXT_MESSAGE_CONTENT', delta: ' world' },
-  { type: 'TEXT_MESSAGE_END', messageId: 'a1' },
+  { type: 'TEXT_MESSAGE_START', messageId: 101 },
+  { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'Hello' },
+  { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: ' world' },
+  { type: 'TEXT_MESSAGE_END', messageId: 101 },
   { type: 'RUN_FINISHED', runId: 'r1' },
 ]
 
@@ -149,8 +149,8 @@ describe('useChat', () => {
         return blockingGen(
           [
             { type: 'RUN_STARTED', runId: 'r1' },
-            { type: 'TEXT_MESSAGE_START', messageId: 'a1' },
-            { type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial reply' },
+            { type: 'TEXT_MESSAGE_START', messageId: 101 },
+            { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'Partial reply' },
           ],
           signal as AbortSignal,
         )
@@ -191,8 +191,8 @@ describe('useChat', () => {
     vi.mocked(streamChat).mockImplementation(() =>
       gen([
         { type: 'RUN_STARTED', runId: 'r1' },
-        { type: 'TEXT_MESSAGE_START', messageId: 'a1' },
-        { type: 'TEXT_MESSAGE_CONTENT', delta: 'half a' },
+        { type: 'TEXT_MESSAGE_START', messageId: 101 },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'half a' },
         { type: 'RUN_ERROR', message: 'provider down' },
       ]),
     )
@@ -260,8 +260,8 @@ describe('useChat', () => {
     act(() => {
       pending = result.current.send('hi there')
     })
-    manual.push({ type: 'TEXT_MESSAGE_START', messageId: 'a1' })
-    manual.push({ type: 'TEXT_MESSAGE_CONTENT', delta: 'streaming...' })
+    manual.push({ type: 'TEXT_MESSAGE_START', messageId: 101 })
+    manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'streaming...' })
     await waitFor(() =>
       expect(
         result.current.messages[result.current.messages.length - 1].content,
@@ -278,8 +278,8 @@ describe('useChat', () => {
     )
 
     // Stale stream keeps emitting — none of it may touch thread 2's state.
-    manual.push({ type: 'TEXT_MESSAGE_CONTENT', delta: 'STALE DELTA' })
-    manual.push({ type: 'TEXT_MESSAGE_END', messageId: 'a1' })
+    manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'STALE DELTA' })
+    manual.push({ type: 'TEXT_MESSAGE_END', messageId: 101 })
     manual.finish()
     await act(async () => {
       await pending
@@ -291,6 +291,40 @@ describe('useChat', () => {
     ).toBe(false)
     expect(result.current.isStreaming).toBe(false)
     expect(result.current.error).toBeNull()
+  })
+
+  it('test_multiple_assistant_rows_and_replace_event', async () => {
+    vi.mocked(streamChat).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        { type: 'TEXT_MESSAGE_START', messageId: 101 },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'phase' },
+        { type: 'TEXT_MESSAGE_REPLACE', messageId: 101, text: 'phase1 ok' },
+        { type: 'TEXT_MESSAGE_END', messageId: 101 },
+        { type: 'TEXT_MESSAGE_START', messageId: 102 },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 102, delta: 'second' },
+        { type: 'TEXT_MESSAGE_END', messageId: 102 },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+    vi.mocked(getMessages)
+      .mockResolvedValueOnce(FINAL_MESSAGES)
+      .mockResolvedValue([
+        msg({ id: 11, role: 'user', content: 'hi there' }),
+        msg({ id: 101, content: 'phase1 ok' }),
+        msg({ id: 102, content: 'second' }),
+      ])
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.send('hi there')
+    })
+
+    const assistants = result.current.messages.filter((m) => m.role === 'assistant')
+    expect(assistants.map((m) => m.content)).toEqual(['phase1 ok', 'second'])
+    expect(assistants.every((m) => m.status === 'complete')).toBe(true)
   })
 
   it('test_finalize_refetch_pending_does_not_clobber_newer_state', async () => {
@@ -317,9 +351,9 @@ describe('useChat', () => {
     act(() => {
       pending = result.current.send('hi there')
     })
-    manual.push({ type: 'TEXT_MESSAGE_START', messageId: 'a1' })
-    manual.push({ type: 'TEXT_MESSAGE_CONTENT', delta: 'reply' })
-    manual.push({ type: 'TEXT_MESSAGE_END', messageId: 'a1' })
+    manual.push({ type: 'TEXT_MESSAGE_START', messageId: 101 })
+    manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'reply' })
+    manual.push({ type: 'TEXT_MESSAGE_END', messageId: 101 })
     manual.finish()
     await waitFor(() =>
       expect(

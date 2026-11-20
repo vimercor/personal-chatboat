@@ -17,7 +17,11 @@ from app.providers import opencode
 from app.services import opencode_chat
 from app.services import opencode_threads as opencode_threads_service
 from app.services.opencode_chat import EmptyMessageError
-from app.services.opencode_threads import OpenCodeThreadNotFoundError
+from app.services.opencode_threads import (
+    AgentNotAllowedError,
+    OpenCodeThreadNotFoundError,
+    WorkspaceNotAllowedError,
+)
 
 router = APIRouter(prefix="/api/opencode", tags=["opencode"])
 
@@ -49,6 +53,10 @@ async def create_thread(body: OpenCodeThreadCreate, conn: Conn) -> Thread:
         return await opencode_threads_service.create_opencode_thread(
             conn, title=body.title, agent=body.agent, workspace=body.workspace
         )
+    except (WorkspaceNotAllowedError, AgentNotAllowedError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
     except opencode.OpenCodeError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)

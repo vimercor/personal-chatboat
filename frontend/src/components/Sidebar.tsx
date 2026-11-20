@@ -11,6 +11,8 @@ export interface SidebarProps {
    * with an agent, it starts a NEW thread attached to that chosen agent.
    */
   onNewThread: (agent?: Agent) => void
+  /** Starts a new OpenCode-backed thread (remote session). */
+  onNewOpenCodeThread?: () => void
   onNewAgent: () => void
   onEditAgent: (agent: Agent) => void
   /** Documented superset: renames a thread; parent refreshes the list. */
@@ -152,6 +154,7 @@ export function Sidebar({
   agents,
   onSelectThread,
   onNewThread,
+  onNewOpenCodeThread,
   onNewAgent,
   onEditAgent,
   onRenameThread,
@@ -172,12 +175,22 @@ export function Sidebar({
     >
       <button
         type="button"
-        className="mb-[var(--space-3)] rounded-[var(--radius-md)] px-[var(--space-2)] py-[var(--space-2)] text-sm font-medium"
+        className="mb-[var(--space-2)] rounded-[var(--radius-md)] px-[var(--space-2)] py-[var(--space-2)] text-sm font-medium"
         style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
         onClick={() => onNewThread()}
       >
         + New thread
       </button>
+      {onNewOpenCodeThread && (
+        <button
+          type="button"
+          className="mb-[var(--space-3)] rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-2)] text-sm"
+          style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+          onClick={onNewOpenCodeThread}
+        >
+          + OpenCode thread
+        </button>
+      )}
 
       {groups.map((group) => (
         <section key={group.label} className="mb-[var(--space-3)]">

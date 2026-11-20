@@ -7,6 +7,7 @@ import {
   updateAgent,
 } from './api/agents'
 import { createThread, deleteThread, forkThread, listThreads, renameThread } from './api/threads'
+import { createOpenCodeThread } from './api/opencode'
 import { deleteMessage } from './api/chat'
 import { useChat } from './hooks/useChat'
 import { AgentModal } from './components/AgentModal'
@@ -94,6 +95,16 @@ export default function App() {
     [agents, refreshThreads],
   )
 
+  const handleNewOpenCodeThread = useCallback(async () => {
+    try {
+      const thread = await createOpenCodeThread({})
+      await refreshThreads()
+      setActiveThreadId(thread.id)
+    } catch {
+      // OpenCode server unavailable; keep the current view.
+    }
+  }, [refreshThreads])
+
   const handleSelectThread = useCallback((threadId: number) => {
     setActiveThreadId(threadId)
   }, [])
@@ -179,7 +190,11 @@ export default function App() {
     [activeThreadId, chat],
   )
 
-  const chatReady = activeThreadId !== null && activeAgent !== null
+  // OpenCode threads are owned by a hidden system agent that is filtered from
+  // the agent list, so they are ready without a visible agent.
+  const chatReady =
+    activeThreadId !== null && (engine === 'opencode' || activeAgent !== null)
+  const agentName = activeAgent?.name ?? (engine === 'opencode' ? 'OpenCode' : undefined)
   // Responsive sidebar: permanently visible from md up; a slide-in drawer with
   // backdrop below md, toggled from the ☰ button.
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -225,6 +240,10 @@ export default function App() {
             void handleNewThread(agent)
             setSidebarOpen(false)
           }}
+          onNewOpenCodeThread={() => {
+            void handleNewOpenCodeThread()
+            setSidebarOpen(false)
+          }}
           onNewAgent={() => setModal({ agent: null })}
           onEditAgent={(agent) => setModal({ agent })}
           onRenameThread={handleRenameThread}
@@ -240,7 +259,7 @@ export default function App() {
             onForkThread={handleForkThread}
             onReply={setDraft}
             onDeleteMessage={handleDeleteMessage}
-            agentName={activeAgent?.name}
+            agentName={agentName}
             threadTitle={activeThread?.title}
             engine={engine}
           />
