@@ -10,7 +10,7 @@ from typing import Any
 
 from app.models import Thread
 from app.providers import opencode
-from app.services import opencode_state
+from app.services import opencode_bus, opencode_state
 from app.services.chat import _insert_message, _update_message
 from app.services.opencode_threads import _model_ref, validate_chat
 from app.services.threads import maybe_autotitle
@@ -39,14 +39,6 @@ def validate_run(conn: sqlite3.Connection, thread_id: int, text: str) -> sqlite3
     if not text.strip():
         raise EmptyMessageError("text is required")
     return validate_chat(conn, thread_id)
-
-
-async def _wait_connected(events: AsyncIterator[dict]) -> None:
-    """Consume the stream's opening ``server.connected`` event."""
-    async for event in events:
-        if event.get("type") == "server.connected":
-            return
-    raise opencode.OpenCodeError("OpenCode event stream closed before connecting")
 
 
 def _spawn_interrupt(session_id: str) -> None:
@@ -176,8 +168,7 @@ async def stream_run(
     yield {**base, "type": "RUN_STARTED"}
 
     try:
-        async with opencode.event_stream() as events:
-            await _wait_connected(events)
+        async with opencode_bus.subscribe(session_id) as events:
             if skill_id:
                 await opencode.invoke_skill(session_id, skill_id)
             elif command:

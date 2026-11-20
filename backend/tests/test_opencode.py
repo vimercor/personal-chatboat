@@ -880,3 +880,43 @@ def test_delete_message_reverts_remotely_and_removes_local_rows(
         "SELECT role FROM messages WHERE thread_id = ?", (thread["id"],)
     ).fetchall()
     assert [r["role"] for r in rows] == ["user"]
+
+
+def test_event_bus_shares_one_global_subscription(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services.opencode_bus import EventBus
+
+    opened = 0
+    queue: asyncio.Queue[dict | None] = asyncio.Queue()
+
+    class BlockingStream:
+        async def __aenter__(self):
+            async def gen():
+                yield {"type": "server.connected", "data": {}}
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        return
+                    yield item
+
+            return gen()
+
+        async def __aexit__(self, *args) -> bool:
+            return False
+
+    def fake_event_stream():
+        nonlocal opened
+        opened += 1
+        return BlockingStream()
+
+    monkeypatch.setattr(opencode, "event_stream", fake_event_stream)
+
+    async def scenario() -> None:
+        bus = EventBus()
+        async with bus.subscribe("ses_a") as first, bus.subscribe("ses_b") as second:
+            assert opened == 1
+            await queue.put({"type": "session.text.delta", "data": {"sessionID": "ses_a"}})
+            await queue.put({"type": "session.text.delta", "data": {"sessionID": "ses_b"}})
+            assert (await anext(first))["data"]["sessionID"] == "ses_a"
+            assert (await anext(second))["data"]["sessionID"] == "ses_b"
+
+    asyncio.run(scenario())
