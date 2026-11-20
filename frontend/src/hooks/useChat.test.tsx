@@ -4,6 +4,7 @@ import { renderHook, act, waitFor, cleanup } from '@testing-library/react'
 import { useChat } from './useChat'
 import { streamChat, redo } from '../api/chat'
 import { getMessages } from '../api/threads'
+import { replyPermission } from '../api/opencode'
 import type { ChatEvent, Message } from '../types'
 
 // renderHook + act need the act environment flag under React 19.
@@ -16,6 +17,10 @@ vi.mock('../api/chat', () => ({
 }))
 vi.mock('../api/threads', () => ({
   getMessages: vi.fn(),
+}))
+vi.mock('../api/opencode', () => ({
+  streamOpenCodeChat: vi.fn(),
+  replyPermission: vi.fn(),
 }))
 
 function msg(partial: Partial<Message> = {}): Message {
@@ -108,6 +113,7 @@ beforeEach(() => {
   cleanup()
   vi.mocked(streamChat).mockReset()
   vi.mocked(redo).mockReset()
+  vi.mocked(replyPermission).mockReset()
   vi.mocked(getMessages).mockReset()
   vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
 })
@@ -325,6 +331,55 @@ describe('useChat', () => {
     const assistants = result.current.messages.filter((m) => m.role === 'assistant')
     expect(assistants.map((m) => m.content)).toEqual(['phase1 ok', 'second'])
     expect(assistants.every((m) => m.status === 'complete')).toBe(true)
+  })
+
+  it('test_permission_and_tool_events_are_tracked', async () => {
+    vi.mocked(replyPermission).mockResolvedValue(undefined)
+    vi.mocked(streamChat).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        {
+          type: 'PERMISSION_REQUEST',
+          requestId: 'per_1',
+          action: 'shell',
+          resources: ['echo hi'],
+          message: 'Allow shell?',
+        },
+        {
+          type: 'TOOL_CALL_START',
+          toolCallId: 'call_1',
+          name: 'shell',
+          input: { command: 'echo hi' },
+        },
+        {
+          type: 'TOOL_CALL_END',
+          toolCallId: 'call_1',
+          status: 'success',
+          output: 'hi',
+        },
+        { type: 'PERMISSION_RESOLVED', requestId: 'per_1', decision: 'once' },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.send('hi there')
+    })
+
+    expect(result.current.permissions).toHaveLength(1)
+    expect(result.current.permissions[0].status).toBe('resolved')
+    expect(result.current.permissions[0].decision).toBe('once')
+    expect(result.current.toolCalls).toHaveLength(1)
+    expect(result.current.toolCalls[0].name).toBe('shell')
+    expect(result.current.toolCalls[0].status).toBe('success')
+
+    await act(async () => {
+      await result.current.replyPermission('per_1', 'once')
+    })
+    expect(replyPermission).toHaveBeenCalledWith(1, 'per_1', 'once')
   })
 
   it('test_finalize_refetch_pending_does_not_clobber_newer_state', async () => {

@@ -31,6 +31,28 @@ export interface Message {
   created_at: string
 }
 
+export type ToolCallStatus = 'running' | 'success' | 'failed'
+
+export interface ToolCall {
+  id: string
+  name: string
+  input?: unknown
+  status: ToolCallStatus
+  output?: unknown
+  error?: unknown
+}
+
+export type PermissionDecision = 'once' | 'always' | 'reject'
+
+export interface PermissionRequest {
+  id: string
+  action: string
+  resources: string[]
+  message?: string | null
+  status: 'pending' | 'resolved'
+  decision?: PermissionDecision
+}
+
 /** AG-UI-style SSE events emitted by /api/chat and its redo endpoint. */
 export type ChatEvent =
   | { type: 'RUN_STARTED'; runId: string; threadId?: number }
@@ -38,5 +60,26 @@ export type ChatEvent =
   | { type: 'TEXT_MESSAGE_CONTENT'; messageId: number; delta: string }
   | { type: 'TEXT_MESSAGE_REPLACE'; messageId: number; text: string }
   | { type: 'TEXT_MESSAGE_END'; messageId: number }
+  | {
+      type: 'TOOL_CALL_START'
+      toolCallId: string
+      name: string
+      input?: unknown
+    }
+  | {
+      type: 'TOOL_CALL_END'
+      toolCallId: string
+      status: 'success' | 'failed'
+      output?: unknown
+      error?: unknown
+    }
+  | {
+      type: 'PERMISSION_REQUEST'
+      requestId: string
+      action: string
+      resources: string[]
+      message?: string | null
+    }
+  | { type: 'PERMISSION_RESOLVED'; requestId: string; decision: string }
   | { type: 'RUN_FINISHED'; runId?: string }
   | { type: 'RUN_ERROR'; message: string }

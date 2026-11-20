@@ -212,7 +212,7 @@ def test_chat_streams_and_persists_reply(
     ]
 
 
-def test_permission_is_rejected_safely(
+def test_permission_request_is_surfaced_and_replied(
     client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     thread = _create_thread(client)
@@ -225,6 +225,7 @@ def test_permission_is_rejected_safely(
                 "id": "per_1",
                 "action": "bash",
                 "resources": ["rm -rf /"],
+                "message": "Allow shell?",
             },
         },
         {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
@@ -234,9 +235,62 @@ def test_permission_is_rejected_safely(
     with client.stream(
         "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "run it"}
     ) as response:
-        "".join(response.iter_text())
+        body = "".join(response.iter_text())
 
-    assert calls["permissions"] == [("ses_test", "per_1", "reject")]
+    assert "event: PERMISSION_REQUEST" in body
+    assert "per_1" in body
+
+    reply = client.post(
+        f"/api/opencode/permissions/{thread['id']}",
+        json={"request_id": "per_1", "decision": "once"},
+    )
+    assert reply.status_code == 204
+    assert calls["permissions"] == [("ses_test", "per_1", "once")]
+
+
+def test_tool_call_events_are_forwarded(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "session.tool.input.started",
+            "data": {"sessionID": "ses_test", "id": "call_1", "name": "shell"},
+        },
+        {
+            "type": "session.tool.called",
+            "data": {
+                "sessionID": "ses_test",
+                "id": "call_1",
+                "input": {"command": "echo hi"},
+            },
+        },
+        {
+            "type": "session.tool.success",
+            "data": {"sessionID": "ses_test", "id": "call_1", "content": "hi"},
+        },
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        body = "".join(response.iter_text())
+
+    assert "event: TOOL_CALL_START" in body
+    assert "event: TOOL_CALL_END" in body
+    assert "shell" in body
+    assert "call_1" in body
+
+
+def test_config_exposes_workspace_and_agents(client: TestClient) -> None:
+    response = client.get("/api/opencode/config")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["agents"] == ["build", "plan"]
+    assert body["workspace"].endswith(".opencode-workspace")
 
 
 def test_delete_thread_cleans_up_remote_session(

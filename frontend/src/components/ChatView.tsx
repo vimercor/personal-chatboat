@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
+import type { PermissionDecision, PermissionRequest, ToolCall } from '../types'
 import { MessageRow } from './MessageRow'
 
 export interface ChatViewProps {
@@ -42,7 +43,16 @@ export function ChatView({
   engine,
 }: ChatViewProps) {
   const owned = useChat(threadId, engine)
-  const { messages, redoMessage, editMessage, isStreaming, error } = chat ?? owned
+  const {
+    messages,
+    toolCalls,
+    permissions,
+    replyPermission,
+    redoMessage,
+    editMessage,
+    isStreaming,
+    error,
+  } = chat ?? owned
   // OpenCode sessions are managed server-side; local redo/edit/fork/delete
   // would desync its transcript, so those actions stay hidden.
   const isOpenCode = engine === 'opencode'
@@ -106,6 +116,20 @@ export function ChatView({
             </div>
           )
         })}
+        {isOpenCode && (
+          <div className="flex flex-col gap-[var(--space-2)]">
+            {permissions.map((request) => (
+              <PermissionCard
+                key={request.id}
+                request={request}
+                onReply={(decision) => void replyPermission(request.id, decision)}
+              />
+            ))}
+            {toolCalls.map((call) => (
+              <ToolCallCard key={call.id} call={call} />
+            ))}
+          </div>
+        )}
         {error && (
           <div
             role="alert"
@@ -117,6 +141,104 @@ export function ChatView({
         <div ref={bottomRef} />
       </div>
     </div>
+  )
+}
+
+/** Inline permission request with Allow once / Always allow / Deny. */
+function PermissionCard({
+  request,
+  onReply,
+}: {
+  request: PermissionRequest
+  onReply: (decision: PermissionDecision) => void
+}) {
+  if (request.status === 'resolved') {
+    return (
+      <div
+        className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-xs"
+        style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+      >
+        Permission {request.action} · {request.decision ?? 'resolved'}
+      </div>
+    )
+  }
+  return (
+    <div
+      role="alert"
+      className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-sm"
+      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+    >
+      <p className="font-medium" style={{ color: 'var(--ink)' }}>
+        Permission requested: {request.action}
+      </p>
+      {request.resources.length > 0 && (
+        <pre className="mt-[var(--space-1)] overflow-x-auto text-xs" style={{ color: 'var(--ink-muted)' }}>
+          {request.resources.join('\n')}
+        </pre>
+      )}
+      {request.message && (
+        <p className="mt-[var(--space-1)] text-xs" style={{ color: 'var(--ink-muted)' }}>
+          {request.message}
+        </p>
+      )}
+      <div className="mt-[var(--space-2)] flex gap-[var(--space-2)]">
+        <button
+          type="button"
+          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+          style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+          onClick={() => onReply('once')}
+        >
+          Allow once
+        </button>
+        <button
+          type="button"
+          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+          style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+          onClick={() => onReply('always')}
+        >
+          Always allow
+        </button>
+        <button
+          type="button"
+          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+          style={{ borderColor: 'var(--edge)', color: 'var(--accent)' }}
+          onClick={() => onReply('reject')}
+        >
+          Deny
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** Collapsible tool-call card: name, status, input and output. */
+function ToolCallCard({ call }: { call: ToolCall }) {
+  const detail = (value: unknown) =>
+    typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  return (
+    <details
+      className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-sm"
+      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+    >
+      <summary className="cursor-pointer" style={{ color: 'var(--ink)' }}>
+        {call.name} · {call.status}
+      </summary>
+      {call.input != null && (
+        <pre className="mt-[var(--space-1)] overflow-x-auto text-xs" style={{ color: 'var(--ink-muted)' }}>
+          {detail(call.input)}
+        </pre>
+      )}
+      {call.output != null && (
+        <pre className="mt-[var(--space-1)] overflow-x-auto text-xs" style={{ color: 'var(--ink-muted)' }}>
+          {detail(call.output)}
+        </pre>
+      )}
+      {call.error != null && (
+        <pre className="mt-[var(--space-1)] overflow-x-auto text-xs" style={{ color: 'var(--accent)' }}>
+          {detail(call.error)}
+        </pre>
+      )}
+    </details>
   )
 }
 

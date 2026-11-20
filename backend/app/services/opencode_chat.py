@@ -87,6 +87,9 @@ async def stream_run(
     row_order: list[str] = []
     blocks: dict[str, str] = {}
     message_blocks: dict[str, list[str]] = {}
+    # Tool names arrive in ``session.tool.input.started``; ``session.tool.called``
+    # carries only the id. Keep the mapping so the card can be labelled.
+    tool_names: dict[str, str] = {}
 
     def ensure_row(message_key: str) -> tuple[int, bool]:
         row_id = rows.get(message_key)
@@ -118,16 +121,75 @@ async def stream_run(
                 if data.get("sessionID") != session_id:
                     continue
 
+                if event_type == "session.tool.input.started":
+                    tool_id = data.get("id")
+                    name = data.get("name")
+                    if tool_id and name:
+                        tool_names[str(tool_id)] = str(name)
+                    continue
+
+                if event_type == "session.tool.called":
+                    tool_id = data.get("id")
+                    if not tool_id:
+                        continue
+                    yield {
+                        **base,
+                        "type": "TOOL_CALL_START",
+                        "toolCallId": str(tool_id),
+                        "name": tool_names.get(str(tool_id), "tool"),
+                        "input": data.get("input"),
+                    }
+                    continue
+
+                if event_type == "session.tool.success":
+                    tool_id = data.get("id")
+                    if not tool_id:
+                        continue
+                    yield {
+                        **base,
+                        "type": "TOOL_CALL_END",
+                        "toolCallId": str(tool_id),
+                        "status": "success",
+                        "output": data.get("content"),
+                    }
+                    continue
+
+                if event_type == "session.tool.failed":
+                    tool_id = data.get("id")
+                    if not tool_id:
+                        continue
+                    yield {
+                        **base,
+                        "type": "TOOL_CALL_END",
+                        "toolCallId": str(tool_id),
+                        "status": "failed",
+                        "error": data.get("error"),
+                    }
+                    continue
+
                 if event_type == "permission.asked":
-                    # Phase 1: no permission UI yet; reject safely and continue.
+                    # Surface the request; the UI answers through the API.
                     request_id = data.get("id")
                     if request_id:
-                        try:
-                            await opencode.reply_permission(
-                                session_id, str(request_id), "reject"
-                            )
-                        except opencode.OpenCodeError:
-                            pass
+                        yield {
+                            **base,
+                            "type": "PERMISSION_REQUEST",
+                            "requestId": str(request_id),
+                            "action": data.get("action"),
+                            "resources": data.get("resources") or [],
+                            "message": data.get("message"),
+                        }
+                    continue
+
+                if event_type == "permission.replied":
+                    request_id = data.get("requestID")
+                    if request_id:
+                        yield {
+                            **base,
+                            "type": "PERMISSION_RESOLVED",
+                            "requestId": str(request_id),
+                            "decision": data.get("reply"),
+                        }
                     continue
 
                 if event_type == "session.text.delta":

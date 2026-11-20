@@ -61,6 +61,18 @@ export async function postJSON<T>(path: string, body: unknown): Promise<T> {
   })
 }
 
+/** POST that returns 204 No Content (no JSON body to parse). */
+export async function postVoid(path: string, body: unknown): Promise<void> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    throw new ApiError(response.status, await errorDetail(response))
+  }
+}
+
 export async function putJSON<T>(path: string, body: unknown): Promise<T> {
   return request<T>(path, {
     method: 'PUT',

@@ -35,6 +35,8 @@ EVENT_TYPES = (
     "session.text.started",
     "session.text.delta",
     "session.text.ended",
+    "session.tool.input.started",
+    "session.tool.input.ended",
     "session.tool.called",
     "session.tool.success",
     "session.tool.failed",

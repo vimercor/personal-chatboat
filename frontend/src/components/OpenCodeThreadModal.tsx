@@ -1,0 +1,133 @@
+/** Create an OpenCode-backed thread: choose agent and sandbox workspace. */
+import { useEffect, useState } from 'react'
+import { getOpenCodeConfig } from '../api/opencode'
+import type { OpenCodeThreadInput } from '../api/opencode'
+
+export interface OpenCodeThreadModalProps {
+  onCreate: (input: OpenCodeThreadInput) => void | Promise<void>
+  onClose: () => void
+}
+
+export function OpenCodeThreadModal({ onCreate, onClose }: OpenCodeThreadModalProps) {
+  const [agent, setAgent] = useState('plan')
+  const [agents, setAgents] = useState<string[]>(['plan', 'build'])
+  const [workspace, setWorkspace] = useState('')
+  const [title, setTitle] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const config = await getOpenCodeConfig()
+        setAgents(config.agents)
+        setWorkspace(config.workspace)
+      } catch {
+        // Keep defaults; the backend validates on submit.
+      }
+    })()
+  }, [])
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault()
+    setSaving(true)
+    setError(null)
+    try {
+      await onCreate({
+        agent,
+        workspace: workspace.trim() || undefined,
+        title: title.trim() || undefined,
+      })
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create thread')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-[var(--space-4)]"
+      role="presentation"
+      onClick={onClose}
+    >
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label="New OpenCode thread"
+        className="w-full max-w-[480px] rounded-[var(--radius-md)] border p-[var(--space-4)]"
+        style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+        onClick={(event) => event.stopPropagation()}
+        onSubmit={handleSubmit}
+      >
+        <h2 className="mb-[var(--space-3)] text-base font-medium" style={{ color: 'var(--ink)' }}>
+          New OpenCode thread
+        </h2>
+
+        <label className="mb-[var(--space-2)] block text-sm" style={{ color: 'var(--ink)' }}>
+          Agent
+          <select
+            className="mt-[var(--space-1)] w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
+            style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--bg)' }}
+            value={agent}
+            onChange={(event) => setAgent(event.target.value)}
+          >
+            {agents.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="mb-[var(--space-2)] block text-sm" style={{ color: 'var(--ink)' }}>
+          Workspace
+          <input
+            className="mt-[var(--space-1)] w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
+            style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--bg)' }}
+            value={workspace}
+            onChange={(event) => setWorkspace(event.target.value)}
+            placeholder="Sandbox directory"
+          />
+        </label>
+
+        <label className="mb-[var(--space-3)] block text-sm" style={{ color: 'var(--ink)' }}>
+          Title
+          <input
+            className="mt-[var(--space-1)] w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
+            style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--bg)' }}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="OpenCode chat"
+          />
+        </label>
+
+        {error && (
+          <p role="alert" className="mb-[var(--space-2)] text-sm" style={{ color: 'var(--accent)' }}>
+            {error}
+          </p>
+        )}
+
+        <div className="flex justify-end gap-[var(--space-2)]">
+          <button
+            type="button"
+            className="rounded-[var(--radius-sm)] border px-[var(--space-3)] py-[var(--space-1)] text-sm"
+            style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+            onClick={onClose}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-[var(--radius-sm)] px-[var(--space-3)] py-[var(--space-1)] text-sm"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+          >
+            {saving ? 'Creating…' : 'Create'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}

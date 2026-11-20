@@ -8,11 +8,13 @@ import {
 } from './api/agents'
 import { createThread, deleteThread, forkThread, listThreads, renameThread } from './api/threads'
 import { createOpenCodeThread } from './api/opencode'
+import type { OpenCodeThreadInput } from './api/opencode'
 import { deleteMessage } from './api/chat'
 import { useChat } from './hooks/useChat'
 import { AgentModal } from './components/AgentModal'
 import { ChatView } from './components/ChatView'
 import { Composer } from './components/Composer'
+import { OpenCodeThreadModal } from './components/OpenCodeThreadModal'
 import { Sidebar } from './components/Sidebar'
 import type { Agent, Thread } from './types'
 
@@ -26,6 +28,7 @@ export default function App() {
   const [threads, setThreads] = useState<Thread[]>([])
   const [activeThreadId, setActiveThreadId] = useState<number | null>(null)
   const [modal, setModal] = useState<ModalState | null>(null)
+  const [openCodeModal, setOpenCodeModal] = useState(false)
   const [draft, setDraft] = useState('')
 
   // useChat needs a numeric thread id; 0 is a safe "no thread" sentinel that
@@ -95,15 +98,14 @@ export default function App() {
     [agents, refreshThreads],
   )
 
-  const handleNewOpenCodeThread = useCallback(async () => {
-    try {
-      const thread = await createOpenCodeThread({})
+  const handleCreateOpenCodeThread = useCallback(
+    async (input: OpenCodeThreadInput) => {
+      const thread = await createOpenCodeThread(input)
       await refreshThreads()
       setActiveThreadId(thread.id)
-    } catch {
-      // OpenCode server unavailable; keep the current view.
-    }
-  }, [refreshThreads])
+    },
+    [refreshThreads],
+  )
 
   const handleSelectThread = useCallback((threadId: number) => {
     setActiveThreadId(threadId)
@@ -241,7 +243,7 @@ export default function App() {
             setSidebarOpen(false)
           }}
           onNewOpenCodeThread={() => {
-            void handleNewOpenCodeThread()
+            setOpenCodeModal(true)
             setSidebarOpen(false)
           }}
           onNewAgent={() => setModal({ agent: null })}
@@ -300,6 +302,12 @@ export default function App() {
           onSave={handleSaveAgent}
           onDelete={handleDeleteAgent}
           onClose={() => setModal(null)}
+        />
+      )}
+      {openCodeModal && (
+        <OpenCodeThreadModal
+          onCreate={handleCreateOpenCodeThread}
+          onClose={() => setOpenCodeModal(false)}
         />
       )}
     </div>

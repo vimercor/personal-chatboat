@@ -1,15 +1,27 @@
 /** useChat: owns the message list, the streaming send/redo/edit loop, and abort. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { streamChat, redo, editMessage as editMessageApi } from '../api/chat'
-import { streamOpenCodeChat } from '../api/opencode'
+import {
+  replyPermission as replyPermissionApi,
+  streamOpenCodeChat,
+} from '../api/opencode'
 import { getMessages } from '../api/threads'
-import type { ChatEvent, Message } from '../types'
+import type {
+  ChatEvent,
+  Message,
+  PermissionDecision,
+  PermissionRequest,
+  ToolCall,
+} from '../types'
 
 export interface UseChatResult {
   messages: Message[]
+  toolCalls: ToolCall[]
+  permissions: PermissionRequest[]
   send: (text: string) => Promise<void>
   redoMessage: (messageId: number) => Promise<void>
   editMessage: (messageId: number, content: string) => Promise<void>
+  replyPermission: (requestId: string, decision: PermissionDecision) => Promise<void>
   abort: () => void
   isStreaming: boolean
   error: string | null
@@ -32,6 +44,8 @@ export function useChat(
   engine: 'openrouter' | 'opencode' = 'openrouter',
 ): UseChatResult {
   const [messages, setMessages] = useState<Message[]>([])
+  const [toolCalls, setToolCalls] = useState<ToolCall[]>([])
+  const [permissions, setPermissions] = useState<PermissionRequest[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
@@ -46,6 +60,8 @@ export function useChat(
     // cleanup below — reset streaming/error state for the new thread.
     setIsStreaming(false)
     setError(null)
+    setToolCalls([])
+    setPermissions([])
   }, [threadId])
 
   const load = useCallback(async () => {
@@ -118,6 +134,60 @@ export function useChat(
                   : message,
               ),
             )
+          } else if (event.type === 'TOOL_CALL_START') {
+            setToolCalls((prev) =>
+              prev.some((call) => call.id === event.toolCallId)
+                ? prev
+                : [
+                    ...prev,
+                    {
+                      id: event.toolCallId,
+                      name: event.name,
+                      input: event.input,
+                      status: 'running',
+                    },
+                  ],
+            )
+          } else if (event.type === 'TOOL_CALL_END') {
+            setToolCalls((prev) =>
+              prev.map((call) =>
+                call.id === event.toolCallId
+                  ? {
+                      ...call,
+                      status: event.status,
+                      output: event.output,
+                      error: event.error,
+                    }
+                  : call,
+              ),
+            )
+          } else if (event.type === 'PERMISSION_REQUEST') {
+            setPermissions((prev) =>
+              prev.some((request) => request.id === event.requestId)
+                ? prev
+                : [
+                    ...prev,
+                    {
+                      id: event.requestId,
+                      action: event.action,
+                      resources: event.resources,
+                      message: event.message,
+                      status: 'pending',
+                    },
+                  ],
+            )
+          } else if (event.type === 'PERMISSION_RESOLVED') {
+            setPermissions((prev) =>
+              prev.map((request) =>
+                request.id === event.requestId
+                  ? {
+                      ...request,
+                      status: 'resolved',
+                      decision: event.decision as PermissionDecision,
+                    }
+                  : request,
+              ),
+            )
           } else if (event.type === 'RUN_ERROR') {
             setError(event.message)
             setMessages((prev) => {
@@ -170,6 +240,8 @@ export function useChat(
     async (text: string) => {
       if (isStreaming) return
       setError(null)
+      setToolCalls([])
+      setPermissions([])
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
@@ -224,9 +296,46 @@ export function useChat(
     [finalize, isStreaming, runStream, threadId],
   )
 
+  const replyPermission = useCallback(
+    async (requestId: string, decision: PermissionDecision) => {
+      setPermissions((prev) =>
+        prev.map((request) =>
+          request.id === requestId
+            ? { ...request, status: 'resolved', decision }
+            : request,
+        ),
+      )
+      try {
+        await replyPermissionApi(threadId, requestId, decision)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Permission reply failed')
+        setPermissions((prev) =>
+          prev.map((request) =>
+            request.id === requestId
+              ? { ...request, status: 'pending', decision: undefined }
+              : request,
+          ),
+        )
+      }
+    },
+    [threadId],
+  )
+
   const abort = useCallback(() => {
     controllerRef.current?.abort()
   }, [])
 
-  return { messages, send, redoMessage, editMessage, abort, isStreaming, error, load }
+  return {
+    messages,
+    toolCalls,
+    permissions,
+    send,
+    redoMessage,
+    editMessage,
+    replyPermission,
+    abort,
+    isStreaming,
+    error,
+    load,
+  }
 }

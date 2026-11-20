@@ -25,9 +25,12 @@ function makeChat(
 ): UseChatResult {
   return {
     messages,
+    toolCalls: [],
+    permissions: [],
     send: vi.fn().mockResolvedValue(undefined),
     redoMessage: vi.fn().mockResolvedValue(undefined),
     editMessage: vi.fn().mockResolvedValue(undefined),
+    replyPermission: vi.fn().mockResolvedValue(undefined),
     abort: vi.fn(),
     isStreaming: false,
     error: null,
