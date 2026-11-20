@@ -24,17 +24,23 @@ SERVICE_FILES = (
 )
 
 # Event types the chat bridge consumes. OpenCode's stream is global, so every
-# event is filtered by data.sessionID.
+# event is filtered by data.sessionID. The API validates each requested type
+# against a closed enum, so this list must stay within the verified set;
+# ``server.connected`` is delivered unconditionally and cannot be requested.
 EVENT_TYPES = (
-    "server.connected",
-    "session.text.started",
-    "session.text.delta",
-    "session.text.ended",
+    "session.execution.started",
     "session.execution.succeeded",
     "session.execution.failed",
     "session.execution.interrupted",
-    "session.idle",
+    "session.text.started",
+    "session.text.delta",
+    "session.text.ended",
+    "session.tool.called",
+    "session.tool.success",
+    "session.tool.failed",
     "permission.asked",
+    "permission.replied",
+    "session.idle",
 )
 
 
@@ -132,9 +138,11 @@ async def create_session(
     if agent:
         body["agent"] = agent
     result = await _request("POST", "/api/session", json_body=body)
-    if not isinstance(result, dict) or "id" not in result:
+    # Session creation wraps the info object in {"data": {...}}.
+    session = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(session, dict) or "id" not in session:
         raise OpenCodeError("OpenCode session creation returned no session id")
-    return result
+    return session
 
 
 async def prompt(session_id: str, text: str) -> None:

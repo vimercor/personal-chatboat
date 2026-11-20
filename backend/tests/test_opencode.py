@@ -1,5 +1,6 @@
 """OpenCode-backed thread creation, streaming, permissions, and cleanup."""
 
+import asyncio
 import sqlite3
 from pathlib import Path
 
@@ -91,6 +92,21 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
     monkeypatch.setattr(opencode, "interrupt", fake_interrupt)
     monkeypatch.setattr(opencode, "reply_permission", fake_reply_permission)
     return recorded
+
+
+def test_create_session_unwraps_data_envelope(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real API wraps the session object in {"data": ...}; unwrap it."""
+
+    async def fake_request(method: str, path: str, **kwargs):
+        assert method == "POST"
+        assert path == "/api/session"
+        return {"data": {"id": "ses_wrapped", "agent": "plan"}}
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    session = asyncio.run(
+        opencode.create_session(title="Probe", workspace="/tmp", agent="plan")
+    )
+    assert session["id"] == "ses_wrapped"
 
 
 def _create_thread(client: TestClient, title: str = "Probe") -> dict:
