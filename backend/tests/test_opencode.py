@@ -66,6 +66,10 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
         "prompts": [],
         "interrupts": [],
         "permissions": [],
+        "reverts": [],
+        "forks": [],
+        "agents": [],
+        "transcripts": {},
     }
 
     async def fake_info():
@@ -89,12 +93,33 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
     async def fake_reply_permission(session_id: str, request_id: str, decision: str):
         recorded["permissions"].append((session_id, request_id, decision))
 
+    async def fake_transcript(session_id: str):
+        return recorded["transcripts"].get(session_id, [])
+
+    async def fake_revert_stage(session_id: str, message_id: str):
+        recorded["reverts"].append(("stage", session_id, message_id))
+
+    async def fake_revert_commit(session_id: str):
+        recorded["reverts"].append(("commit", session_id))
+
+    async def fake_fork_session(session_id: str, before):
+        recorded["forks"].append((session_id, before))
+        return {"id": "ses_fork"}
+
+    async def fake_set_agent(session_id: str, agent: str):
+        recorded["agents"].append((session_id, agent))
+
     monkeypatch.setattr(opencode, "info", fake_info)
     monkeypatch.setattr(opencode, "create_session", fake_create_session)
     monkeypatch.setattr(opencode, "delete_session", fake_delete_session)
     monkeypatch.setattr(opencode, "prompt", fake_prompt)
     monkeypatch.setattr(opencode, "interrupt", fake_interrupt)
     monkeypatch.setattr(opencode, "reply_permission", fake_reply_permission)
+    monkeypatch.setattr(opencode, "transcript", fake_transcript)
+    monkeypatch.setattr(opencode, "revert_stage", fake_revert_stage)
+    monkeypatch.setattr(opencode, "revert_commit", fake_revert_commit)
+    monkeypatch.setattr(opencode, "fork_session", fake_fork_session)
+    monkeypatch.setattr(opencode, "set_agent", fake_set_agent)
     return recorded
 
 
@@ -533,3 +558,167 @@ def test_build_agent_gets_explicit_ask_ruleset(
     build_call = calls["created"][-1]
     assert build_call["agent"] == "build"
     assert build_call["permissions"] == opencode_threads_service.ASK_RULESET
+
+
+def test_run_reconciles_local_messages_to_remote_ids(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    calls["transcripts"]["ses_test"] = [
+        {"type": "assistant", "id": "msg_a1"},
+        {"type": "user", "id": "msg_u1"},
+        {"type": "synthetic", "id": "msg_s1"},
+    ]
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Hi!"))
+    )
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        "".join(response.iter_text())
+
+    rows = conn.execute(
+        "SELECT local_message_id, remote_message_id, role FROM opencode_messages"
+        " WHERE thread_id = ? ORDER BY local_message_id",
+        (thread["id"],),
+    ).fetchall()
+    assert [(r["remote_message_id"], r["role"]) for r in rows] == [
+        ("msg_u1", "user"),
+        ("msg_a1", "assistant"),
+    ]
+
+
+def test_redo_reverts_remotely_and_replays_user_text(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    calls["transcripts"]["ses_test"] = [
+        {"type": "assistant", "id": "msg_a1"},
+        {"type": "user", "id": "msg_u1"},
+    ]
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Hi!"))
+    )
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        "".join(response.iter_text())
+
+    assistant_id = conn.execute(
+        "SELECT id FROM messages WHERE thread_id = ? AND role = 'assistant'",
+        (thread["id"],),
+    ).fetchone()[0]
+
+    with client.stream(
+        "POST",
+        f"/api/opencode/chat/{thread['id']}/redo",
+        json={"message_id": assistant_id},
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    assert "event: RUN_FINISHED" in body
+    assert ("stage", "ses_test", "msg_u1") in calls["reverts"]
+    assert ("commit", "ses_test") in calls["reverts"]
+    assert calls["prompts"][-1] == ("ses_test", "hello")
+    # The replayed turn re-inserts the user row and a fresh assistant row.
+    roles = conn.execute(
+        "SELECT role FROM messages WHERE thread_id = ? ORDER BY id", (thread["id"],)
+    ).fetchall()
+    assert [r["role"] for r in roles] == ["user", "assistant"]
+
+
+def test_edit_reverts_remotely_and_uses_new_text(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    calls["transcripts"]["ses_test"] = [
+        {"type": "assistant", "id": "msg_a1"},
+        {"type": "user", "id": "msg_u1"},
+    ]
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Hi!"))
+    )
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        "".join(response.iter_text())
+
+    user_id = conn.execute(
+        "SELECT id FROM messages WHERE thread_id = ? AND role = 'user'",
+        (thread["id"],),
+    ).fetchone()[0]
+
+    with client.stream(
+        "POST",
+        f"/api/opencode/chat/{thread['id']}/edit",
+        json={"message_id": user_id, "text": "changed"},
+    ) as response:
+        assert response.status_code == 200
+        "".join(response.iter_text())
+
+    assert ("stage", "ses_test", "msg_u1") in calls["reverts"]
+    assert calls["prompts"][-1] == ("ses_test", "changed")
+
+
+def test_fork_copies_messages_and_maps_new_session(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    calls["transcripts"]["ses_test"] = [
+        {"type": "assistant", "id": "msg_a1"},
+        {"type": "user", "id": "msg_u1"},
+    ]
+    calls["transcripts"]["ses_fork"] = [
+        {"type": "assistant", "id": "msg_fa1"},
+        {"type": "user", "id": "msg_fu1"},
+    ]
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Hi!"))
+    )
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        "".join(response.iter_text())
+
+    assistant_id = conn.execute(
+        "SELECT id FROM messages WHERE thread_id = ? AND role = 'assistant'",
+        (thread["id"],),
+    ).fetchone()[0]
+
+    response = client.post(
+        f"/api/opencode/threads/{thread['id']}/fork", json={"message_id": assistant_id}
+    )
+    assert response.status_code == 201, response.text
+    forked = response.json()
+    assert forked["engine"] == "opencode"
+    assert calls["forks"] == [("ses_test", None)]
+    copied = conn.execute(
+        "SELECT role, content FROM messages WHERE thread_id = ? ORDER BY id",
+        (forked["id"],),
+    ).fetchall()
+    assert [(r["role"], r["content"]) for r in copied] == [
+        ("user", "hello"),
+        ("assistant", "Hi!"),
+    ]
+    mappings = conn.execute(
+        "SELECT remote_message_id FROM opencode_messages WHERE thread_id = ?",
+        (forked["id"],),
+    ).fetchall()
+    assert {r["remote_message_id"] for r in mappings} == {"msg_fu1", "msg_fa1"}
+
+
+def test_switch_agent_updates_session_and_mapping(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    response = client.post(
+        f"/api/opencode/threads/{thread['id']}/agent", json={"agent": "build"}
+    )
+    assert response.status_code == 204
+    assert calls["agents"] == [("ses_test", "build")]
+    row = conn.execute(
+        "SELECT agent FROM opencode_threads WHERE thread_id = ?", (thread["id"],)
+    ).fetchone()
+    assert row["agent"] == "build"

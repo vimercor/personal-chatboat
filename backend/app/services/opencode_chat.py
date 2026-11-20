@@ -8,6 +8,7 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
+from app.models import Thread
 from app.providers import opencode
 from app.services import opencode_state
 from app.services.chat import _insert_message, _update_message
@@ -19,8 +20,18 @@ from app.services.threads import maybe_autotitle
 _BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
 
 
+def _utc_now() -> str:
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).isoformat()
+
+
 class EmptyMessageError(Exception):
     """The prompt is empty after trimming."""
+
+
+class RevertTargetError(Exception):
+    """The local message has no remote mapping or is not a valid revert point."""
 
 
 def validate_run(conn: sqlite3.Connection, thread_id: int, text: str) -> sqlite3.Row:
@@ -68,18 +79,65 @@ def _block_key(data: dict[str, Any]) -> str:
     return f"{message_key}:{ordinal}" if ordinal is not None else message_key
 
 
+async def _reconcile(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    session_id: str,
+    local_rows: list[tuple[int, str]],
+) -> None:
+    """Map this run's local rows to their remote message ids.
+
+    The transcript is newest-first and includes ``synthetic``/``idle`` rows we
+    never mirror, so compare only the tail of user/assistant messages by role.
+    Best-effort: a mismatch leaves mappings untouched rather than guessing.
+    """
+    if not local_rows:
+        return
+    try:
+        items = await opencode.transcript(session_id)
+    except opencode.OpenCodeError:
+        return
+    remote = [
+        item
+        for item in reversed(items)
+        if item.get("type") in ("user", "assistant") and item.get("id")
+    ]
+    if len(remote) < len(local_rows):
+        return
+    tail = remote[-len(local_rows) :]
+    if [item.get("type") for item in tail] != [role for _, role in local_rows]:
+        return
+    for (local_id, role), item in zip(local_rows, tail, strict=True):
+        opencode_state.upsert_message_mapping(
+            conn, thread_id, local_id, str(item["id"]), role
+        )
+
+
 async def stream_run(
-    conn: sqlite3.Connection, thread_id: int, user_text: str
+    conn: sqlite3.Connection,
+    thread_id: int,
+    user_text: str,
+    *,
+    existing_user_id: int | None = None,
 ) -> AsyncIterator[dict]:
-    """Yield app SSE events while an OpenCode session answers *user_text*."""
+    """Yield app SSE events while an OpenCode session answers *user_text*.
+
+    When *existing_user_id* is given, the user row already exists (a redo
+    replay) and is reused instead of inserting a new one.
+    """
     mapping = validate_run(conn, thread_id, user_text)
     session_id = str(mapping["session_id"])
 
     run_id = uuid.uuid4().hex
     base = {"runId": run_id, "threadId": thread_id}
 
-    _insert_message(conn, thread_id, "user", user_text, "complete")
-    maybe_autotitle(conn, thread_id, user_text)
+    if existing_user_id is None:
+        user_row_id = _insert_message(conn, thread_id, "user", user_text, "complete")
+        maybe_autotitle(conn, thread_id, user_text)
+    else:
+        user_row_id = existing_user_id
+    # Chronological local rows this run contributes, for transcript reconciliation.
+    local_rows: list[tuple[int, str]] = [(user_row_id, "user")]
 
     # One local assistant row per remote assistant message; multiple text
     # blocks inside one message are joined with a blank line. Keying by the
@@ -100,6 +158,7 @@ async def stream_run(
         rows[message_key] = row_id
         row_order.append(message_key)
         message_blocks[message_key] = []
+        local_rows.append((row_id, "assistant"))
         return row_id, True
 
     def row_content(message_key: str) -> str:
@@ -285,6 +344,7 @@ async def stream_run(
                 if event_type == "session.execution.succeeded":
                     if not row_order:
                         row_id = _insert_message(conn, thread_id, "assistant", "", "complete")
+                        local_rows.append((row_id, "assistant"))
                         yield {**base, "type": "TEXT_MESSAGE_START", "messageId": row_id}
                         yield {**base, "type": "TEXT_MESSAGE_END", "messageId": row_id}
                     else:
@@ -295,12 +355,14 @@ async def stream_run(
                                 "type": "TEXT_MESSAGE_END",
                                 "messageId": rows[key],
                             }
+                    await _reconcile(conn, thread_id, session_id, local_rows)
                     yield {**base, "type": "RUN_FINISHED"}
                     return
 
                 if event_type == "session.execution.interrupted":
                     if not row_order:
-                        _insert_message(conn, thread_id, "assistant", "", "interrupted")
+                        row_id = _insert_message(conn, thread_id, "assistant", "", "interrupted")
+                        local_rows.append((row_id, "assistant"))
                     else:
                         finalize("interrupted")
                         for key in row_order:
@@ -309,6 +371,7 @@ async def stream_run(
                                 "type": "TEXT_MESSAGE_END",
                                 "messageId": rows[key],
                             }
+                    await _reconcile(conn, thread_id, session_id, local_rows)
                     return
 
                 if event_type == "session.execution.failed":
@@ -339,6 +402,7 @@ async def stream_run(
                 if event_type == "session.idle":
                     if not row_order:
                         row_id = _insert_message(conn, thread_id, "assistant", "", "complete")
+                        local_rows.append((row_id, "assistant"))
                         yield {**base, "type": "TEXT_MESSAGE_START", "messageId": row_id}
                         yield {**base, "type": "TEXT_MESSAGE_END", "messageId": row_id}
                     else:
@@ -349,6 +413,7 @@ async def stream_run(
                                 "type": "TEXT_MESSAGE_END",
                                 "messageId": rows[key],
                             }
+                    await _reconcile(conn, thread_id, session_id, local_rows)
                     yield {**base, "type": "RUN_FINISHED"}
                     return
 
@@ -372,3 +437,158 @@ async def stream_run(
         finalize("interrupted")
         _spawn_interrupt(session_id)
         raise
+
+
+async def _revert_remote(conn: sqlite3.Connection, thread_id: int, remote_id: str) -> None:
+    """Stage and commit a remote revert to *remote_id* (drops it and later)."""
+    mapping = validate_chat(conn, thread_id)
+    session_id = str(mapping["session_id"])
+    await opencode.revert_stage(session_id, remote_id)
+    await opencode.revert_commit(session_id)
+
+
+def _preceding_user(
+    conn: sqlite3.Connection, thread_id: int, message_id: int
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT id, content FROM messages"
+        " WHERE thread_id = ? AND role = 'user' AND id < ?"
+        " ORDER BY id DESC LIMIT 1",
+        (thread_id, message_id),
+    ).fetchone()
+
+
+async def regenerate(
+    conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
+) -> AsyncIterator[dict]:
+    """Redo an OpenCode reply: revert remotely, then replay the user text."""
+    validate_chat(conn, thread_id)
+    preceding = _preceding_user(conn, thread_id, assistant_message_id)
+    if preceding is None:
+        raise RevertTargetError("No preceding user message to replay.")
+    remote_id = opencode_state.get_remote_message_id(conn, int(preceding["id"]))
+    if remote_id is None:
+        raise RevertTargetError("Message has no remote OpenCode mapping.")
+    await _revert_remote(conn, thread_id, remote_id)
+    conn.execute(
+        "DELETE FROM messages WHERE thread_id = ? AND id >= ?",
+        (thread_id, preceding["id"]),
+    )
+    opencode_state.delete_mappings_from(conn, thread_id, int(preceding["id"]))
+    conn.commit()
+    async for event in stream_run(conn, thread_id, str(preceding["content"])):
+        yield event
+
+
+async def edit_and_regenerate(
+    conn: sqlite3.Connection, thread_id: int, message_id: int, new_text: str
+) -> AsyncIterator[dict]:
+    """Edit an OpenCode user message: revert remotely, then replay new text."""
+    validate_chat(conn, thread_id)
+    if not new_text.strip():
+        raise EmptyMessageError("text is required")
+    row = conn.execute(
+        "SELECT id, role FROM messages WHERE id = ? AND thread_id = ?",
+        (message_id, thread_id),
+    ).fetchone()
+    if row is None or row["role"] != "user":
+        raise RevertTargetError("Edit target must be a user message in this thread.")
+    remote_id = opencode_state.get_remote_message_id(conn, message_id)
+    if remote_id is None:
+        raise RevertTargetError("Message has no remote OpenCode mapping.")
+    await _revert_remote(conn, thread_id, remote_id)
+    conn.execute(
+        "DELETE FROM messages WHERE thread_id = ? AND id >= ?", (thread_id, message_id)
+    )
+    opencode_state.delete_mappings_from(conn, thread_id, message_id)
+    conn.commit()
+    async for event in stream_run(conn, thread_id, new_text):
+        yield event
+
+
+async def fork(conn: sqlite3.Connection, thread_id: int, message_id: int) -> Thread:
+    """Fork an OpenCode thread at *message_id* into a new local thread."""
+    from app.services import threads as threads_service
+
+    mapping = validate_chat(conn, thread_id)
+    source = conn.execute(
+        "SELECT title FROM threads WHERE id = ?", (thread_id,)
+    ).fetchone()
+    target = conn.execute(
+        "SELECT id FROM messages WHERE id = ? AND thread_id = ?",
+        (message_id, thread_id),
+    ).fetchone()
+    if target is None:
+        raise RevertTargetError("Fork target does not exist in this thread.")
+
+    # Fork "before" the next message so the target message is included, matching
+    # the local fork semantics (copy everything up to and including the target).
+    next_row = conn.execute(
+        "SELECT id FROM messages WHERE thread_id = ? AND id > ? ORDER BY id LIMIT 1",
+        (thread_id, message_id),
+    ).fetchone()
+    before: str | None = None
+    if next_row is not None:
+        before = opencode_state.get_remote_message_id(conn, int(next_row["id"]))
+        if before is None:
+            raise RevertTargetError("Fork boundary has no remote mapping.")
+
+    forked = await opencode.fork_session(str(mapping["session_id"]), before)
+    new_session_id = str(forked.get("id") or "")
+    if not new_session_id:
+        raise opencode.OpenCodeError("OpenCode fork returned no session id.")
+
+    now = _utc_now()
+    title = f"{source['title']} (fork)" if source else "OpenCode fork"
+    try:
+        cursor = conn.execute(
+            "INSERT INTO threads (agent_id, title, created_at) VALUES (?, ?, ?)",
+            (_system_agent_id(conn), title, now),
+        )
+        new_thread_id = int(cursor.lastrowid)
+        conn.execute(
+            """
+            INSERT INTO opencode_threads
+                (thread_id, session_id, agent, workspace, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                new_thread_id,
+                new_session_id,
+                str(mapping["agent"]),
+                str(mapping["workspace"]),
+                now,
+            ),
+        )
+        copied = conn.execute(
+            "SELECT id, role, content, status, created_at FROM messages"
+            " WHERE thread_id = ? AND id <= ? ORDER BY id",
+            (thread_id, message_id),
+        ).fetchall()
+        local_rows: list[tuple[int, str]] = []
+        for row in copied:
+            status = "interrupted" if row["status"] == "streaming" else row["status"]
+            new_id = _insert_message(
+                conn, new_thread_id, row["role"], row["content"], status
+            )
+            local_rows.append((new_id, row["role"]))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        try:
+            await opencode.delete_session(new_session_id)
+        except opencode.OpenCodeError:
+            pass
+        raise
+
+    await _reconcile(conn, new_thread_id, new_session_id, local_rows)
+    return threads_service.get_thread(conn, new_thread_id)
+
+
+def _system_agent_id(conn: sqlite3.Connection) -> int:
+    row = conn.execute(
+        "SELECT id FROM agents WHERE name = 'OpenCode' AND system = 1"
+    ).fetchone()
+    if row is not None:
+        return int(row["id"])
+    raise RevertTargetError("OpenCode system agent is missing.")

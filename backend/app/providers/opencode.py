@@ -172,6 +172,58 @@ async def delete_session(session_id: str) -> None:
     await _request("DELETE", f"/api/session/{session_id}")
 
 
+async def transcript(session_id: str) -> list[dict[str, Any]]:
+    """Return a session's transcript, newest first, unwrapped from ``data``."""
+    result = await _request("GET", f"/api/session/{session_id}/message")
+    if isinstance(result, dict):
+        items = result.get("data", [])
+    else:
+        items = result or []
+    return items if isinstance(items, list) else []
+
+
+async def fork_session(session_id: str, before: str | None) -> dict[str, Any]:
+    """Fork a session before *before* (or the whole session when None)."""
+    result = await _request(
+        "POST", f"/api/session/{session_id}/fork", json_body={"before": before}
+    )
+    session = result.get("data") if isinstance(result, dict) else None
+    if not isinstance(session, dict) or "id" not in session:
+        raise OpenCodeError("OpenCode fork returned no session id")
+    return session
+
+
+async def revert_stage(session_id: str, message_id: str) -> None:
+    """Stage a revert to *message_id* (no files) without committing it."""
+    await _request(
+        "POST",
+        f"/api/session/{session_id}/revert/stage",
+        json_body={"messageID": message_id, "files": False},
+    )
+
+
+async def revert_commit(session_id: str) -> None:
+    """Commit the staged revert, dropping messages after the boundary."""
+    await _request("POST", f"/api/session/{session_id}/revert/commit")
+
+
+async def revert_cancel(session_id: str) -> None:
+    """Discard a staged revert."""
+    await _request("DELETE", f"/api/session/{session_id}/revert")
+
+
+async def set_agent(session_id: str, agent: str) -> None:
+    """Switch the session's active agent."""
+    await _request(
+        "POST", f"/api/session/{session_id}/agent", json_body={"agent": agent}
+    )
+
+
+async def set_model(session_id: str, model: dict[str, Any]) -> None:
+    """Switch the session's active model (``{id, providerID}``)."""
+    await _request("POST", f"/api/session/{session_id}/model", json_body={"model": model})
+
+
 async def _iter_events(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
     """Parse OpenCode's SSE payloads. The event type lives in the JSON body."""
     async for line in response.aiter_lines():

@@ -7,7 +7,7 @@ import {
   updateAgent,
 } from './api/agents'
 import { createThread, deleteThread, forkThread, listThreads, renameThread } from './api/threads'
-import { createOpenCodeThread } from './api/opencode'
+import { createOpenCodeThread, forkOpenCode } from './api/opencode'
 import type { OpenCodeThreadInput } from './api/opencode'
 import { deleteMessage } from './api/chat'
 import { useChat } from './hooks/useChat'
@@ -175,12 +175,15 @@ export default function App() {
   const handleForkThread = useCallback(
     async (messageId: number) => {
       if (activeThreadId === null) return
-      const fork = await forkThread(activeThreadId, messageId)
+      const fork =
+        engine === 'opencode'
+          ? await forkOpenCode(activeThreadId, messageId)
+          : await forkThread(activeThreadId, messageId)
       await chat.load()
       setThreads(await listThreads())
       setActiveThreadId(fork.id)
     },
-    [activeThreadId, chat],
+    [activeThreadId, chat, engine],
   )
 
   const handleDeleteMessage = useCallback(

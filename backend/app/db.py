@@ -80,10 +80,19 @@ CREATE TABLE IF NOT EXISTS opencode_usage (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS opencode_messages (
+    local_message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    remote_message_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    UNIQUE (thread_id, remote_message_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_threads_agent ON threads(agent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_thread ON opencode_tool_calls(thread_id);
 CREATE INDEX IF NOT EXISTS idx_permissions_thread ON opencode_permissions(thread_id);
+CREATE INDEX IF NOT EXISTS idx_opencode_messages_thread ON opencode_messages(thread_id);
 """
 
 DEFAULT_AGENT_NAME = "Assistant"

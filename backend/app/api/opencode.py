@@ -18,7 +18,7 @@ from app.models import OpenCodeThreadCreate, Thread
 from app.providers import opencode
 from app.services import opencode_chat, opencode_state
 from app.services import opencode_threads as opencode_threads_service
-from app.services.opencode_chat import EmptyMessageError
+from app.services.opencode_chat import EmptyMessageError, RevertTargetError
 from app.services.opencode_threads import (
     ALLOWED_AGENTS,
     AgentNotAllowedError,
@@ -43,6 +43,31 @@ class PermissionReplyRequest(pydantic.BaseModel):
 
     request_id: str
     decision: Literal["once", "always", "reject"]
+
+
+class OpenCodeRedoRequest(pydantic.BaseModel):
+    """Redo an OpenCode reply, keyed by its local assistant message id."""
+
+    message_id: int
+
+
+class OpenCodeEditRequest(pydantic.BaseModel):
+    """Edit an OpenCode user message and regenerate from its text."""
+
+    message_id: int
+    text: str
+
+
+class OpenCodeForkRequest(pydantic.BaseModel):
+    """Fork an OpenCode thread at a local message id."""
+
+    message_id: int
+
+
+class OpenCodeAgentRequest(pydantic.BaseModel):
+    """Switch the active agent for an OpenCode session."""
+
+    agent: str
 
 
 @router.get("/config")
@@ -131,3 +156,79 @@ async def chat(body: OpenCodeChatRequest, conn: Conn) -> StreamingResponse:
         _event_stream(conn, body.thread_id, body.text),
         media_type="text/event-stream",
     )
+
+
+@router.post("/chat/{thread_id}/redo")
+async def redo_reply(
+    thread_id: int, body: OpenCodeRedoRequest, conn: Conn
+) -> StreamingResponse:
+    """Redo an OpenCode reply: revert remotely, then replay the user text."""
+    try:
+        opencode_chat.validate_chat(conn, thread_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    async def stream() -> AsyncIterator[str]:
+        async for event in opencode_chat.regenerate(conn, thread_id, body.message_id):
+            yield sse_event(event)
+
+    return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+@router.post("/chat/{thread_id}/edit")
+async def edit_message(
+    thread_id: int, body: OpenCodeEditRequest, conn: Conn
+) -> StreamingResponse:
+    """Edit an OpenCode user message: revert remotely, then regenerate."""
+    try:
+        opencode_chat.validate_chat(conn, thread_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    async def stream() -> AsyncIterator[str]:
+        async for event in opencode_chat.edit_and_regenerate(
+            conn, thread_id, body.message_id, body.text
+        ):
+            yield sse_event(event)
+
+    return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+@router.post(
+    "/threads/{thread_id}/fork", response_model=Thread, status_code=status.HTTP_201_CREATED
+)
+async def fork_thread(thread_id: int, body: OpenCodeForkRequest, conn: Conn) -> Thread:
+    """Fork an OpenCode thread at a local message id."""
+    try:
+        return await opencode_chat.fork(conn, thread_id, body.message_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RevertTargetError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+
+@router.post("/threads/{thread_id}/agent", status_code=status.HTTP_204_NO_CONTENT)
+async def switch_agent(thread_id: int, body: OpenCodeAgentRequest, conn: Conn) -> None:
+    """Switch the active agent for an OpenCode session."""
+    try:
+        mapping = opencode_threads_service.validate_chat(conn, thread_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    try:
+        agent = opencode_threads_service._resolve_agent(body.agent)
+    except AgentNotAllowedError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    try:
+        await opencode.set_agent(str(mapping["session_id"]), agent)
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    conn.execute(
+        "UPDATE opencode_threads SET agent = ? WHERE thread_id = ?", (agent, thread_id)
+    )
+    conn.commit()

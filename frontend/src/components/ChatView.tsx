@@ -72,7 +72,7 @@ export function ChatView({
           // Turn divider before each new question (except the first message),
           // like desktop chat apps: quiet hairline separating turns.
           const showTurnDivider = message.role === 'user' && index > 0
-          const canRedo = !isOpenCode && message.role === 'assistant' && isLast && !isStreaming
+          const canRedo = message.role === 'assistant' && isLast && !isStreaming
           // The last USER message is editable: the backend drops it and
           // everything after it, then re-runs with the new text.
           let lastUserIndex = -1
@@ -82,9 +82,8 @@ export function ChatView({
               break
             }
           }
-          const canEdit =
-            !isOpenCode && message.role === 'user' && index === lastUserIndex && !isStreaming
-          const canFork = !isOpenCode && !isStreaming && message.status !== 'streaming'
+          const canEdit = message.role === 'user' && index === lastUserIndex && !isStreaming
+          const canFork = !isStreaming && message.status !== 'streaming'
           return (
             <div key={message.id} className="contents">
               {showTurnDivider && (

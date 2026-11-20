@@ -176,6 +176,50 @@ def get_usage(conn: sqlite3.Connection, thread_id: int) -> dict[str, Any] | None
     return {"cost": row["cost"], "tokens": _loads(row["tokens"])}
 
 
+def upsert_message_mapping(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    local_message_id: int,
+    remote_message_id: str,
+    role: str,
+) -> None:
+    """Map a local message row to its remote OpenCode message id."""
+    conn.execute(
+        """
+        INSERT INTO opencode_messages
+            (local_message_id, thread_id, remote_message_id, role)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(local_message_id) DO UPDATE SET
+            remote_message_id = excluded.remote_message_id,
+            role = excluded.role
+        """,
+        (local_message_id, thread_id, remote_message_id, role),
+    )
+    conn.commit()
+
+
+def get_remote_message_id(conn: sqlite3.Connection, local_message_id: int) -> str | None:
+    row = conn.execute(
+        "SELECT remote_message_id FROM opencode_messages WHERE local_message_id = ?",
+        (local_message_id,),
+    ).fetchone()
+    return None if row is None else str(row["remote_message_id"])
+
+
+def delete_mappings_from(
+    conn: sqlite3.Connection, thread_id: int, local_message_id: int
+) -> None:
+    """Drop mappings for a local message and everything after it."""
+    conn.execute(
+        """
+        DELETE FROM opencode_messages
+        WHERE thread_id = ? AND local_message_id >= ?
+        """,
+        (thread_id, local_message_id),
+    )
+    conn.commit()
+
+
 def list_permissions(conn: sqlite3.Connection, thread_id: int) -> list[dict[str, Any]]:
     rows = conn.execute(
         """

@@ -4,7 +4,7 @@ import { renderHook, act, waitFor, cleanup } from '@testing-library/react'
 import { useChat } from './useChat'
 import { streamChat, redo } from '../api/chat'
 import { getMessages } from '../api/threads'
-import { getOpenCodeState, replyPermission } from '../api/opencode'
+import { getOpenCodeState, redoOpenCode, replyPermission } from '../api/opencode'
 import type { ChatEvent, Message } from '../types'
 
 // renderHook + act need the act environment flag under React 19.
@@ -20,6 +20,8 @@ vi.mock('../api/threads', () => ({
 }))
 vi.mock('../api/opencode', () => ({
   streamOpenCodeChat: vi.fn(),
+  redoOpenCode: vi.fn(),
+  editOpenCode: vi.fn(),
   replyPermission: vi.fn(),
   getOpenCodeState: vi.fn(),
 }))
@@ -462,5 +464,28 @@ describe('useChat', () => {
     expect(result.current.messages.map((m) => m.id)).toEqual([30])
     expect(result.current.isStreaming).toBe(false)
     expect(result.current.error).toBeNull()
+  })
+
+  it('test_opencode_redo_routes_to_opencode_endpoint', async () => {
+    vi.mocked(redoOpenCode).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        { type: 'TEXT_MESSAGE_START', messageId: 501 },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 501, delta: 'again' },
+        { type: 'TEXT_MESSAGE_END', messageId: 501 },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+    vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
+
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.redoMessage(12)
+    })
+
+    expect(redoOpenCode).toHaveBeenCalledWith(1, 12, expect.anything())
+    expect(redo).not.toHaveBeenCalled()
   })
 })

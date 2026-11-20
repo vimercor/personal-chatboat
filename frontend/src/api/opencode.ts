@@ -49,6 +49,41 @@ export function streamOpenCodeChat(
   return streamSSE('/api/opencode/chat', { thread_id: threadId, text }, signal)
 }
 
+export function redoOpenCode(
+  threadId: number,
+  messageId: number,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return streamSSE(
+    `/api/opencode/chat/${threadId}/redo`,
+    { message_id: messageId },
+    signal,
+  )
+}
+
+export function editOpenCode(
+  threadId: number,
+  messageId: number,
+  content: string,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return streamSSE(
+    `/api/opencode/chat/${threadId}/edit`,
+    { message_id: messageId, text: content },
+    signal,
+  )
+}
+
+export function forkOpenCode(threadId: number, messageId: number): Promise<Thread> {
+  return postJSON<Thread>(`/api/opencode/threads/${threadId}/fork`, {
+    message_id: messageId,
+  })
+}
+
+export function switchOpenCodeAgent(threadId: number, agent: string): Promise<void> {
+  return postVoid(`/api/opencode/threads/${threadId}/agent`, { agent })
+}
+
 export function replyPermission(
   threadId: number,
   requestId: string,

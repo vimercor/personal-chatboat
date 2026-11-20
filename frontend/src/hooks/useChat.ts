@@ -2,7 +2,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { streamChat, redo, editMessage as editMessageApi } from '../api/chat'
 import {
+  editOpenCode,
   getOpenCodeState,
+  redoOpenCode,
   replyPermission as replyPermissionApi,
   streamOpenCodeChat,
 } from '../api/opencode'
@@ -289,10 +291,14 @@ export function useChat(
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
-      await runStream(redo(messageId, threadId, controller.signal), threadId)
+      const stream =
+        engine === 'opencode'
+          ? redoOpenCode(threadId, messageId, controller.signal)
+          : redo(messageId, threadId, controller.signal)
+      await runStream(stream, threadId)
       await finalize(threadId)
     },
-    [finalize, isStreaming, redo, runStream, threadId],
+    [engine, finalize, isStreaming, redo, runStream, threadId],
   )
 
   const editMessage = useCallback(
@@ -302,13 +308,14 @@ export function useChat(
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
-      await runStream(
-        editMessageApi(messageId, content, threadId, controller.signal),
-        threadId,
-      )
+      const stream =
+        engine === 'opencode'
+          ? editOpenCode(threadId, messageId, content, controller.signal)
+          : editMessageApi(messageId, content, threadId, controller.signal)
+      await runStream(stream, threadId)
       await finalize(threadId)
     },
-    [finalize, isStreaming, runStream, threadId],
+    [engine, finalize, isStreaming, runStream, threadId],
   )
 
   const replyPermission = useCallback(

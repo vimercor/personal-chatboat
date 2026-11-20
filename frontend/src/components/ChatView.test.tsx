@@ -84,7 +84,7 @@ describe('ChatView', () => {
     await waitFor(() => expect(screen.getByText('Copied!')).toBeTruthy())
   })
 
-  it('test_opencode_engine_hides_redo_edit_fork_and_delete', async () => {
+  it('test_opencode_engine_shows_redo_edit_fork_but_hides_delete', async () => {
     const user = userEvent.setup()
     render(
       <ChatView
@@ -95,13 +95,16 @@ describe('ChatView', () => {
         onDeleteMessage={vi.fn()}
       />,
     )
-    expect(screen.queryByRole('button', { name: 'Redo response' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Edit message' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /fork conversation/i })).toBeNull()
+    // Redo/Edit/Fork now work against the OpenCode session.
+    expect(screen.getByRole('button', { name: 'Redo response' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Edit message' })).toBeTruthy()
+    expect(
+      screen.getAllByRole('button', { name: /fork conversation from here/i }).length,
+    ).toBeGreaterThan(0)
 
-    // The ⋯ menu still offers Copy/Reply, but Delete is suppressed.
     const triggers = screen.getAllByRole('button', { name: 'Message actions' })
     await user.click(triggers[triggers.length - 1])
+    // Message delete is still local-only and stays suppressed for OpenCode.
     expect(screen.queryByRole('menuitem', { name: 'Delete' })).toBeNull()
   })
 
