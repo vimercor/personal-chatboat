@@ -1,0 +1,212 @@
+"""Adapter for the local OpenCode server API (HTTP + SSE).
+
+OpenCode runs as a background service on localhost. The password lives in its
+registration file and must never reach the browser. This module is the only
+place that talks to it.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from app.config import settings
+
+SERVICE_FILES = (
+    Path.home() / ".local/state/opencode/service.json",
+    Path.home() / ".config/opencode/service.json",
+)
+
+# Event types the chat bridge consumes. OpenCode's stream is global, so every
+# event is filtered by data.sessionID.
+EVENT_TYPES = (
+    "server.connected",
+    "session.text.started",
+    "session.text.delta",
+    "session.text.ended",
+    "session.execution.succeeded",
+    "session.execution.failed",
+    "session.execution.interrupted",
+    "session.idle",
+    "permission.asked",
+)
+
+
+class OpenCodeError(Exception):
+    """The OpenCode server is unreachable, unauthenticated, or returned an error."""
+
+
+def _service() -> tuple[str, str]:
+    """Return (base_url, password) from settings or the service registration."""
+    if settings.opencode_service_url and settings.opencode_password:
+        return settings.opencode_service_url.rstrip("/"), settings.opencode_password
+
+    for path in SERVICE_FILES:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        url = data.get("url")
+        password = data.get("password")
+        if url and password:
+            return str(url).rstrip("/"), str(password)
+
+    raise OpenCodeError(
+        "OpenCode service not found. Start it with `opencode serve` or set "
+        "OPENCODE_SERVICE_URL and OPENCODE_PASSWORD."
+    )
+
+
+def _auth_header(password: str) -> str:
+    token = base64.b64encode(f"opencode:{password}".encode()).decode()
+    return f"Basic {token}"
+
+
+def _timeout() -> httpx.Timeout:
+    # Reads are long-lived SSE streams; connect/write stay short.
+    return httpx.Timeout(
+        connect=5.0,
+        read=settings.opencode_run_timeout_seconds,
+        write=10.0,
+        pool=5.0,
+    )
+
+
+async def _request(
+    method: str,
+    path: str,
+    *,
+    json_body: dict[str, Any] | None = None,
+    params: list[tuple[str, str]] | None = None,
+) -> Any:
+    base_url, password = _service()
+    try:
+        async with httpx.AsyncClient(timeout=_timeout()) as client:
+            response = await client.request(
+                method,
+                f"{base_url}{path}",
+                json=json_body,
+                params=params,
+                headers={"Authorization": _auth_header(password)},
+            )
+    except httpx.HTTPError as exc:
+        raise OpenCodeError(f"OpenCode request failed: {exc}") from exc
+
+    if response.status_code >= 400:
+        raise OpenCodeError(
+            f"OpenCode {method} {path} returned HTTP {response.status_code}: "
+            f"{response.text[:300]}"
+        )
+    if response.status_code == 204 or not response.content:
+        return None
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise OpenCodeError(f"OpenCode returned invalid JSON: {exc}") from exc
+
+
+async def info() -> dict[str, Any]:
+    """Return the server's version/capabilities (also a cheap health check)."""
+    return await _request("GET", "/api/info")
+
+
+async def create_session(
+    *,
+    title: str,
+    workspace: str,
+    agent: str | None = None,
+    permissions: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Create a remote session and return its info object."""
+    body: dict[str, Any] = {
+        "title": title,
+        "location": {"directory": str(Path(workspace).resolve())},
+        "permissions": permissions or [],
+    }
+    if agent:
+        body["agent"] = agent
+    result = await _request("POST", "/api/session", json_body=body)
+    if not isinstance(result, dict) or "id" not in result:
+        raise OpenCodeError("OpenCode session creation returned no session id")
+    return result
+
+
+async def prompt(session_id: str, text: str) -> None:
+    """Queue a user prompt on an existing session."""
+    await _request("POST", f"/api/session/{session_id}/prompt", json_body={"text": text})
+
+
+async def interrupt(session_id: str) -> None:
+    """Ask OpenCode to stop the session's current run."""
+    await _request("POST", f"/api/session/{session_id}/interrupt")
+
+
+async def reply_permission(session_id: str, request_id: str, decision: str) -> None:
+    """Answer a pending permission request (once | always | reject)."""
+    await _request(
+        "POST",
+        f"/api/session/{session_id}/permission/{request_id}/reply",
+        json_body={"decision": decision},
+    )
+
+
+async def delete_session(session_id: str) -> None:
+    """Delete a remote session and its transcript."""
+    await _request("DELETE", f"/api/session/{session_id}")
+
+
+async def _iter_events(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
+    """Parse OpenCode's SSE payloads. The event type lives in the JSON body."""
+    async for line in response.aiter_lines():
+        if not line or line.startswith(":"):
+            continue
+        if not line.startswith("data:"):
+            continue
+        raw = line[len("data:") :].strip()
+        if not raw:
+            continue
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            yield event
+
+
+@asynccontextmanager
+async def event_stream(
+    types: tuple[str, ...] = EVENT_TYPES,
+) -> AsyncIterator[AsyncIterator[dict[str, Any]]]:
+    """Open the global SSE stream and yield an async iterator of events.
+
+    The subscription is live-only: open it before prompting. Filter by
+    ``data.sessionID`` to isolate one thread's events.
+    """
+    base_url, password = _service()
+    params = [("types", event_type) for event_type in types]
+    try:
+        async with httpx.AsyncClient(timeout=_timeout()) as client:
+            async with client.stream(
+                "GET",
+                f"{base_url}/api/event",
+                params=params,
+                headers={
+                    "Authorization": _auth_header(password),
+                    "Accept": "text/event-stream",
+                },
+            ) as response:
+                if response.status_code >= 400:
+                    body = await response.aread()
+                    raise OpenCodeError(
+                        f"OpenCode event stream returned HTTP {response.status_code}: "
+                        f"{body[:300]!r}"
+                    )
+                yield _iter_events(response)
+    except httpx.HTTPError as exc:
+        raise OpenCodeError(f"OpenCode event stream failed: {exc}") from exc

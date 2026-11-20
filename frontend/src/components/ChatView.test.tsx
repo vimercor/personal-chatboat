@@ -79,4 +79,25 @@ describe('ChatView', () => {
     await user.click(screen.getByRole('button', { name: /copy chat/i }))
     await waitFor(() => expect(screen.getByText('Copied!')).toBeTruthy())
   })
+
+  it('test_opencode_engine_hides_redo_edit_fork_and_delete', async () => {
+    const user = userEvent.setup()
+    render(
+      <ChatView
+        threadId={9}
+        engine="opencode"
+        chat={makeChat([u('q1'), a('r1')])}
+        onForkThread={vi.fn()}
+        onDeleteMessage={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Redo response' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit message' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /fork conversation/i })).toBeNull()
+
+    // The ⋯ menu still offers Copy/Reply, but Delete is suppressed.
+    const triggers = screen.getAllByRole('button', { name: 'Message actions' })
+    await user.click(triggers[triggers.length - 1])
+    expect(screen.queryByRole('menuitem', { name: 'Delete' })).toBeNull()
+  })
 })

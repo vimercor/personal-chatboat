@@ -6,6 +6,8 @@ export interface Agent {
   system_prompt: string
   model: string
   temperature: number
+  /** True for the internal OpenCode agent; hidden from the normal agent list. */
+  system?: boolean
   created_at: string
 }
 
@@ -13,6 +15,8 @@ export interface Thread {
   id: number
   agent_id: number
   title: string
+  /** Which backend answers this thread. */
+  engine?: 'openrouter' | 'opencode'
   created_at: string
 }
 

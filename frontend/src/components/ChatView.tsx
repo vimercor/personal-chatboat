@@ -27,6 +27,8 @@ export interface ChatViewProps {
   agentName?: string
   /** Thread title for the header's Copy-chat control. */
   threadTitle?: string
+  /** Which backend answers this thread; OpenCode hides local edit actions. */
+  engine?: 'openrouter' | 'opencode'
 }
 
 export function ChatView({
@@ -37,9 +39,13 @@ export function ChatView({
   onDeleteMessage,
   agentName,
   threadTitle,
+  engine,
 }: ChatViewProps) {
-  const owned = useChat(threadId)
+  const owned = useChat(threadId, engine)
   const { messages, redoMessage, editMessage, isStreaming, error } = chat ?? owned
+  // OpenCode sessions are managed server-side; local redo/edit/fork/delete
+  // would desync its transcript, so those actions stay hidden.
+  const isOpenCode = engine === 'opencode'
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -55,7 +61,7 @@ export function ChatView({
           // Turn divider before each new question (except the first message),
           // like desktop chat apps: quiet hairline separating turns.
           const showTurnDivider = message.role === 'user' && index > 0
-          const canRedo = message.role === 'assistant' && isLast && !isStreaming
+          const canRedo = !isOpenCode && message.role === 'assistant' && isLast && !isStreaming
           // The last USER message is editable: the backend drops it and
           // everything after it, then re-runs with the new text.
           let lastUserIndex = -1
@@ -65,8 +71,9 @@ export function ChatView({
               break
             }
           }
-          const canEdit = message.role === 'user' && index === lastUserIndex && !isStreaming
-          const canFork = !isStreaming && message.status !== 'streaming'
+          const canEdit =
+            !isOpenCode && message.role === 'user' && index === lastUserIndex && !isStreaming
+          const canFork = !isOpenCode && !isStreaming && message.status !== 'streaming'
           return (
             <div key={message.id} className="contents">
               {showTurnDivider && (
@@ -91,7 +98,9 @@ export function ChatView({
                 onFork={canFork ? () => void onForkThread?.(message.id) : undefined}
                 onReply={onReply}
                 onDeleteMessage={
-                  onDeleteMessage ? () => void onDeleteMessage(message.id) : undefined
+                  !isOpenCode && onDeleteMessage
+                    ? () => void onDeleteMessage(message.id)
+                    : undefined
                 }
               />
             </div>

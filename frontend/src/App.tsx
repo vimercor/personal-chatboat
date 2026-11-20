@@ -29,11 +29,12 @@ export default function App() {
 
   // useChat needs a numeric thread id; 0 is a safe "no thread" sentinel that
   // merely fails its initial message fetch (caught inside the hook).
-  const chat = useChat(activeThreadId ?? 0)
   const activeThread = useMemo(
     () => threads.find((t) => t.id === activeThreadId) ?? null,
     [activeThreadId, threads],
   )
+  const engine = activeThread?.engine ?? 'openrouter'
+  const chat = useChat(activeThreadId ?? 0, engine)
   const activeAgent = useMemo(
     () =>
       activeThread
@@ -241,6 +242,7 @@ export default function App() {
             onDeleteMessage={handleDeleteMessage}
             agentName={activeAgent?.name}
             threadTitle={activeThread?.title}
+            engine={engine}
           />
         ) : (
           <main className="flex flex-1 items-center justify-center bg-[var(--bg)]">

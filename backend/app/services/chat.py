@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 
 from app.models import Thread
 from app.providers import openrouter
-from app.services.threads import get_messages, maybe_autotitle, rewind
+from app.services.threads import get_messages, is_opencode_thread, maybe_autotitle, rewind
 
 
 class ThreadNotFoundError(Exception):
@@ -49,6 +49,8 @@ def validate_run(conn: sqlite3.Connection, thread_id: int, text: str) -> Thread:
     """Validate everything that must hold *before* the stream starts."""
     if not text.strip():
         raise EmptyMessageError("text is required")
+    if is_opencode_thread(conn, thread_id):
+        raise ValueError("Thread is OpenCode-backed; use the OpenCode chat endpoint.")
     return get_thread(conn, thread_id)
 
 
@@ -105,6 +107,8 @@ def resolve_redo_target(
 ) -> None:
     """Raise :class:`RedoTargetNotFoundError` unless the target is an
     assistant message in the thread."""
+    if is_opencode_thread(conn, thread_id):
+        raise ValueError("OpenCode threads cannot be redone.")
     row = conn.execute(
         "SELECT 1 FROM messages WHERE id = ? AND thread_id = ? AND role = 'assistant'",
         (assistant_message_id, thread_id),
@@ -120,6 +124,8 @@ def resolve_edit_target(
 ) -> None:
     """Raise :class:`RedoTargetNotFoundError` unless the target is a user
     message in the thread."""
+    if is_opencode_thread(conn, thread_id):
+        raise ValueError("OpenCode threads cannot be edited.")
     row = conn.execute(
         "SELECT 1 FROM messages WHERE id = ? AND thread_id = ? AND role = 'user'",
         (message_id, thread_id),
@@ -136,6 +142,8 @@ def truncate_from(conn: sqlite3.Connection, thread_id: int, message_id: int) -> 
     Backs the three-dot menu's Delete action: removing a message truncates the
     conversation from that point (no branches), consistent with redo/edit.
     """
+    if is_opencode_thread(conn, thread_id):
+        raise ValueError("OpenCode threads cannot be truncated locally.")
     row = conn.execute(
         "SELECT 1 FROM messages WHERE id = ? AND thread_id = ?",
         (message_id, thread_id),

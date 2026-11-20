@@ -1,6 +1,7 @@
 /** useChat: owns the message list, the streaming send/redo/edit loop, and abort. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { streamChat, redo, editMessage as editMessageApi } from '../api/chat'
+import { streamOpenCodeChat } from '../api/opencode'
 import { getMessages } from '../api/threads'
 import type { ChatEvent, Message } from '../types'
 
@@ -26,7 +27,10 @@ function isAbortError(err: unknown): boolean {
   )
 }
 
-export function useChat(threadId: number): UseChatResult {
+export function useChat(
+  threadId: number,
+  engine: 'openrouter' | 'opencode' = 'openrouter',
+): UseChatResult {
   const [messages, setMessages] = useState<Message[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -177,10 +181,14 @@ export function useChat(threadId: number): UseChatResult {
           created_at: new Date().toISOString(),
         },
       ])
-      await runStream(streamChat(threadId, text, controller.signal), -1, threadId)
+      const stream =
+        engine === 'opencode'
+          ? streamOpenCodeChat(threadId, text, controller.signal)
+          : streamChat(threadId, text, controller.signal)
+      await runStream(stream, -1, threadId)
       await finalize(threadId)
     },
-    [finalize, isStreaming, runStream, threadId],
+    [engine, finalize, isStreaming, runStream, threadId],
   )
 
   const redoMessage = useCallback(

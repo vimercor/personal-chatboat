@@ -14,7 +14,7 @@ class AgentNotFoundError(Exception):
     """No agent exists with the requested id."""
 
 
-_AGENT_COLUMNS = "id, name, system_prompt, model, temperature, created_at, updated_at"
+_AGENT_COLUMNS = "id, name, system_prompt, model, temperature, system, created_at, updated_at"
 
 
 def _utc_now() -> str:

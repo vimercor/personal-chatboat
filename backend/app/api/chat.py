@@ -1,6 +1,5 @@
 """HTTP route for streaming chat runs as server-sent events."""
 
-import json
 import sqlite3
 from collections.abc import AsyncIterator
 from typing import Annotated
@@ -9,6 +8,7 @@ import pydantic
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 
+from app.api.sse import sse_event
 from app.db import get_db
 from app.services import chat as chat_service
 from app.services.chat import (
@@ -44,8 +44,7 @@ class EditRequest(pydantic.BaseModel):
 
 def _sse(event: dict) -> str:
     """Format one event as ``event: <TYPE>\\ndata: <json>\\n\\n``."""
-    payload = {k: v for k, v in event.items() if k != "type"}
-    return f"event: {event['type']}\ndata: {json.dumps(payload)}\n\n"
+    return sse_event(event)
 
 
 async def _event_stream(conn: sqlite3.Connection, thread_id: int, text: str) -> AsyncIterator[str]:
@@ -58,6 +57,8 @@ def run_chat(body: ChatRequest, conn: Conn) -> StreamingResponse:
     try:
         chat_service.validate_run(conn, body.thread_id, body.text)
     except EmptyMessageError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except ThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -74,6 +75,8 @@ def redo_reply(assistant_message_id: int, body: RedoRequest, conn: Conn) -> Stre
         chat_service.resolve_redo_target(conn, body.thread_id, assistant_message_id)
     except RedoTargetNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     return StreamingResponse(
         _redo_stream(conn, body.thread_id, assistant_message_id),
@@ -88,6 +91,8 @@ def delete_message(message_id: int, thread_id: int, conn: Conn) -> None:
         chat_service.truncate_from(conn, thread_id, message_id)
     except RedoTargetNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post("/{message_id}/edit")
@@ -97,6 +102,8 @@ def edit_message(message_id: int, body: EditRequest, conn: Conn) -> StreamingRes
         chat_service.validate_run(conn, body.thread_id, body.content)
     except RedoTargetNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except EmptyMessageError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except ThreadNotFoundError as exc:

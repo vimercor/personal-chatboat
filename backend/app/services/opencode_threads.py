@@ -1,0 +1,122 @@
+"""OpenCode-backed threads: one local thread row per remote OpenCode session."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+
+from app.config import settings
+from app.models import Thread
+from app.providers import opencode
+from app.services import threads as threads_service
+
+SYSTEM_AGENT_NAME = "OpenCode"
+SYSTEM_AGENT_PROMPT = "Remote OpenCode agent; the real system prompt lives in OpenCode."
+SYSTEM_AGENT_MODEL = "opencode/agent"
+
+
+class OpenCodeThreadNotFoundError(Exception):
+    """No OpenCode session is mapped to the requested thread."""
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _ensure_system_agent(conn: sqlite3.Connection) -> int:
+    """Return the hidden local agent that owns OpenCode threads, creating it."""
+    row = conn.execute(
+        "SELECT id FROM agents WHERE name = ? AND system = 1", (SYSTEM_AGENT_NAME,)
+    ).fetchone()
+    if row is not None:
+        return int(row["id"])
+
+    now = _utc_now()
+    cursor = conn.execute(
+        """
+        INSERT INTO agents
+            (name, system_prompt, model, temperature, created_at, updated_at, system)
+        VALUES (?, ?, ?, ?, ?, ?, 1)
+        """,
+        (SYSTEM_AGENT_NAME, SYSTEM_AGENT_PROMPT, SYSTEM_AGENT_MODEL, 0.7, now, now),
+    )
+    conn.commit()
+    return int(cursor.lastrowid)
+
+
+def get_opencode_thread(conn: sqlite3.Connection, thread_id: int) -> sqlite3.Row | None:
+    """Return the session mapping for a thread, or None."""
+    return conn.execute(
+        "SELECT * FROM opencode_threads WHERE thread_id = ?", (thread_id,)
+    ).fetchone()
+
+
+def validate_chat(conn: sqlite3.Connection, thread_id: int) -> sqlite3.Row:
+    """Return the mapping or raise when the thread is not OpenCode-backed."""
+    row = get_opencode_thread(conn, thread_id)
+    if row is None:
+        raise OpenCodeThreadNotFoundError(
+            f"Thread {thread_id} is not backed by an OpenCode session."
+        )
+    return row
+
+
+async def create_opencode_thread(
+    conn: sqlite3.Connection,
+    *,
+    title: str | None = None,
+    agent: str | None = None,
+    workspace: str | None = None,
+) -> Thread:
+    """Create a remote OpenCode session and its local thread mapping."""
+    agent_name = (agent or "plan").strip() or "plan"
+    workspace_path = str(Path(workspace or settings.opencode_workspace).resolve())
+    Path(workspace_path).mkdir(parents=True, exist_ok=True)
+    clean_title = (title or "OpenCode chat").strip() or "OpenCode chat"
+
+    session = await opencode.create_session(
+        title=clean_title, workspace=workspace_path, agent=agent_name
+    )
+    session_id = session.get("id")
+    if not session_id:
+        raise opencode.OpenCodeError("OpenCode did not return a session id")
+
+    agent_id = _ensure_system_agent(conn)
+    now = _utc_now()
+    try:
+        cursor = conn.execute(
+            "INSERT INTO threads (agent_id, title, created_at) VALUES (?, ?, ?)",
+            (agent_id, clean_title, now),
+        )
+        thread_id = int(cursor.lastrowid)
+        conn.execute(
+            """
+            INSERT INTO opencode_threads
+                (thread_id, session_id, agent, workspace, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (thread_id, session_id, agent_name, workspace_path, now),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        try:
+            await opencode.delete_session(session_id)
+        except opencode.OpenCodeError:
+            pass
+        raise
+
+    return threads_service.get_thread(conn, thread_id)
+
+
+async def delete_opencode_session(conn: sqlite3.Connection, thread_id: int) -> None:
+    """Best-effort remote cleanup before the local thread row is deleted."""
+    row = get_opencode_thread(conn, thread_id)
+    if row is None:
+        return
+    try:
+        await opencode.delete_session(str(row["session_id"]))
+    except opencode.OpenCodeError:
+        # The local thread still goes away; a leaked remote session is harmless.
+        pass

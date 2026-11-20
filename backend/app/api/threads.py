@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.db import get_db
 from app.models import Message, Thread, ThreadCreate
+from app.services import opencode_threads as opencode_threads_service
 from app.services import threads as threads_service
 from app.services.threads import (
     AgentNotFoundError,
@@ -51,7 +52,9 @@ def get_messages(thread_id: int, conn: Conn) -> list[Message]:
 
 
 @router.delete("/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_thread(thread_id: int, conn: Conn) -> None:
+async def delete_thread(thread_id: int, conn: Conn) -> None:
+    """Delete a thread, its messages, and any mapped OpenCode session."""
+    await opencode_threads_service.delete_opencode_session(conn, thread_id)
     try:
         threads_service.delete_thread(conn, thread_id)
     except ThreadNotFoundError as exc:
@@ -78,3 +81,5 @@ def fork_thread(thread_id: int, body: ThreadFork, conn: Conn) -> Thread:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ForkTargetNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

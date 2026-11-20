@@ -7,7 +7,11 @@ from app.models import Message, Thread
 
 DEFAULT_THREAD_TITLE = "New chat"
 
-_THREAD_COLUMNS = "id, agent_id, title, created_at"
+_THREAD_SELECT = (
+    "SELECT t.id, t.agent_id, t.title, t.created_at, "
+    "CASE WHEN ot.thread_id IS NULL THEN 'openrouter' ELSE 'opencode' END AS engine "
+    "FROM threads t LEFT JOIN opencode_threads ot ON ot.thread_id = t.id"
+)
 _MESSAGE_COLUMNS = "id, thread_id, role, content, status, created_at"
 
 
@@ -20,9 +24,25 @@ def _utc_now() -> str:
 
 
 def _get_thread(conn: sqlite3.Connection, id: int) -> sqlite3.Row | None:
-    return conn.execute(
-        f"SELECT {_THREAD_COLUMNS} FROM threads WHERE id = ?", (id,)
-    ).fetchone()
+    return conn.execute(f"{_THREAD_SELECT} WHERE t.id = ?", (id,)).fetchone()
+
+
+def get_thread(conn: sqlite3.Connection, id: int) -> Thread:
+    """Return a thread or raise :class:`ThreadNotFoundError`."""
+    row = _get_thread(conn, id)
+    if row is None:
+        raise ThreadNotFoundError(f"Thread {id} does not exist.")
+    return _to_thread(row)
+
+
+def is_opencode_thread(conn: sqlite3.Connection, thread_id: int) -> bool:
+    """True when the thread is backed by an OpenCode session."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM opencode_threads WHERE thread_id = ?", (thread_id,)
+        ).fetchone()
+        is not None
+    )
 
 
 def _to_thread(row: sqlite3.Row) -> Thread:
@@ -50,9 +70,7 @@ def create_thread(conn: sqlite3.Connection, agent_id: int) -> Thread:
 
 def list_threads(conn: sqlite3.Connection) -> list[Thread]:
     """Return all threads, oldest first."""
-    rows = conn.execute(
-        f"SELECT {_THREAD_COLUMNS} FROM threads ORDER BY id"
-    ).fetchall()
+    rows = conn.execute(f"{_THREAD_SELECT} ORDER BY t.id").fetchall()
     return [_to_thread(row) for row in rows]
 
 
@@ -153,6 +171,8 @@ def fork_thread(
     source = _get_thread(conn, thread_id)
     if source is None:
         raise ThreadNotFoundError(f"Thread {thread_id} does not exist.")
+    if is_opencode_thread(conn, thread_id):
+        raise ValueError("OpenCode threads cannot be forked.")
     point = conn.execute(
         "SELECT 1 FROM messages WHERE id = ? AND thread_id = ?",
         (message_id, thread_id),

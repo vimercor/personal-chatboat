@@ -17,6 +17,10 @@ DEFAULT_DATABASE_PATH = "./app.sqlite3"
 # provider (e.g. https://api.deepseek.com) to reuse the same key/header contract.
 DEFAULT_PROVIDER_BASE_URL = "https://openrouter.ai/api/v1"
 
+# OpenCode integration: local HTTP server + workspace for tool-using agents.
+DEFAULT_OPENCODE_WORKSPACE = "./.opencode-workspace"
+DEFAULT_OPENCODE_RUN_TIMEOUT = 300.0
+
 # OpenRouter IDs are "provider/model". The model part may contain slashes,
 # dots, colons and dashes; it just must not be empty or contain whitespace.
 _MODEL_ID_RE = re.compile(r"[^\s/]+/\S+")
@@ -49,6 +53,12 @@ class Settings:
     default_model: str = DEFAULT_MODEL_ID
     enhance_model: str = ENHANCE_MODEL_ID
     database_path: Path = Path(DEFAULT_DATABASE_PATH)
+    # OpenCode adapter. Empty URL/password means "read the running service's
+    # registration file"; the workspace is where tool-using agents may act.
+    opencode_service_url: str = ""
+    opencode_password: str = ""
+    opencode_workspace: str = DEFAULT_OPENCODE_WORKSPACE
+    opencode_run_timeout_seconds: float = DEFAULT_OPENCODE_RUN_TIMEOUT
 
     @classmethod
     def from_env(cls, env_file: Path | None = DEFAULT_ENV_FILE) -> "Settings":
@@ -65,6 +75,12 @@ class Settings:
                 _env("ENHANCE_MODEL") or ENHANCE_MODEL_ID, field="ENHANCE_MODEL"
             ),
             database_path=Path(_env("DATABASE_PATH") or DEFAULT_DATABASE_PATH),
+            opencode_service_url=_env("OPENCODE_SERVICE_URL") or "",
+            opencode_password=_env("OPENCODE_PASSWORD") or "",
+            opencode_workspace=_env("OPENCODE_WORKSPACE") or DEFAULT_OPENCODE_WORKSPACE,
+            opencode_run_timeout_seconds=float(
+                _env("OPENCODE_RUN_TIMEOUT_SECONDS") or DEFAULT_OPENCODE_RUN_TIMEOUT
+            ),
         )
 
 

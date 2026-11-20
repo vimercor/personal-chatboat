@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS agents (
     system_prompt TEXT NOT NULL,
     model TEXT NOT NULL,
     temperature REAL NOT NULL DEFAULT 0.7,
+    system INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -22,6 +23,14 @@ CREATE TABLE IF NOT EXISTS threads (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     agent_id INTEGER NOT NULL REFERENCES agents(id),
     title TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS opencode_threads (
+    thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+    session_id TEXT NOT NULL UNIQUE,
+    agent TEXT NOT NULL,
+    workspace TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
 
@@ -49,6 +58,13 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Additive migrations for databases created before a column existed."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(agents)")}
+    if "system" not in columns:
+        conn.execute("ALTER TABLE agents ADD COLUMN system INTEGER NOT NULL DEFAULT 0")
+
+
 def init_db(path: Path) -> None:
     """Create the schema and seed the default agent on first launch. Idempotent."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -57,6 +73,7 @@ def init_db(path: Path) -> None:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        _migrate(conn)
 
         # Seed only when empty: a user-deleted default agent stays deleted.
         if conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0] == 0:

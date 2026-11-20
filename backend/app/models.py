@@ -45,6 +45,7 @@ class Agent(BaseModel):
     system_prompt: str
     model: str
     temperature: float
+    system: bool = False
     created_at: str
     updated_at: str
 
@@ -55,12 +56,21 @@ class ThreadCreate(BaseModel):
     agent_id: int
 
 
+class OpenCodeThreadCreate(BaseModel):
+    """Body for creating an OpenCode-backed thread (remote session)."""
+
+    title: str | None = None
+    agent: str | None = None
+    workspace: str | None = None
+
+
 class Thread(BaseModel):
     """A conversation thread as stored in SQLite and returned by the API."""
 
     id: int
     agent_id: int
     title: str
+    engine: Literal["openrouter", "opencode"] = "openrouter"
     created_at: str
 
 
