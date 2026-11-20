@@ -149,6 +149,33 @@ def resolve_permission(
     conn.commit()
 
 
+def upsert_usage(
+    conn: sqlite3.Connection, thread_id: int, cost: Any, tokens: Any
+) -> None:
+    """Store the latest cumulative cost/token usage for a thread."""
+    conn.execute(
+        """
+        INSERT INTO opencode_usage (thread_id, cost, tokens, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(thread_id) DO UPDATE SET
+            cost = excluded.cost,
+            tokens = excluded.tokens,
+            updated_at = excluded.updated_at
+        """,
+        (thread_id, cost, _dumps(tokens), _utc_now()),
+    )
+    conn.commit()
+
+
+def get_usage(conn: sqlite3.Connection, thread_id: int) -> dict[str, Any] | None:
+    row = conn.execute(
+        "SELECT cost, tokens FROM opencode_usage WHERE thread_id = ?", (thread_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    return {"cost": row["cost"], "tokens": _loads(row["tokens"])}
+
+
 def list_permissions(conn: sqlite3.Connection, thread_id: int) -> list[dict[str, Any]]:
     rows = conn.execute(
         """

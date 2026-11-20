@@ -42,6 +42,7 @@ EVENT_TYPES = (
     "session.tool.failed",
     "permission.asked",
     "permission.replied",
+    "session.usage.updated",
     "session.idle",
 )
 

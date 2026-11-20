@@ -73,6 +73,13 @@ CREATE TABLE IF NOT EXISTS opencode_permissions (
     UNIQUE (thread_id, request_id)
 );
 
+CREATE TABLE IF NOT EXISTS opencode_usage (
+    thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+    cost REAL,
+    tokens TEXT,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_threads_agent ON threads(agent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_thread ON opencode_tool_calls(thread_id);

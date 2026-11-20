@@ -324,6 +324,18 @@ async def stream_run(
                     }
                     return
 
+                if event_type == "session.usage.updated":
+                    cost = data.get("cost")
+                    tokens = data.get("tokens")
+                    opencode_state.upsert_usage(conn, thread_id, cost, tokens)
+                    yield {
+                        **base,
+                        "type": "USAGE_UPDATED",
+                        "cost": cost,
+                        "tokens": tokens,
+                    }
+                    continue
+
                 if event_type == "session.idle":
                     if not row_order:
                         row_id = _insert_message(conn, thread_id, "assistant", "", "complete")

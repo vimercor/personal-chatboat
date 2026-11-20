@@ -282,6 +282,14 @@ def test_tool_call_events_are_forwarded(
             "type": "session.tool.success",
             "data": {"sessionID": "ses_test", "id": "call_1", "content": "hi"},
         },
+        {
+            "type": "session.usage.updated",
+            "data": {
+                "sessionID": "ses_test",
+                "cost": 0.0012,
+                "tokens": {"input": 10, "output": 4},
+            },
+        },
         {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
     ]
     monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
@@ -293,10 +301,15 @@ def test_tool_call_events_are_forwarded(
 
     assert "event: TOOL_CALL_START" in body
     assert "event: TOOL_CALL_END" in body
+    assert "event: USAGE_UPDATED" in body
     assert "shell" in body
     assert "call_1" in body
 
     state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["usage"] == {
+        "cost": 0.0012,
+        "tokens": {"input": 10, "output": 4},
+    }
     assert state["tool_calls"] == [
         {
             "id": "call_1",

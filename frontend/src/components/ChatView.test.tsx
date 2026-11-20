@@ -27,6 +27,7 @@ function makeChat(
     messages,
     toolCalls: [],
     permissions: [],
+    usage: null,
     send: vi.fn().mockResolvedValue(undefined),
     redoMessage: vi.fn().mockResolvedValue(undefined),
     editMessage: vi.fn().mockResolvedValue(undefined),
@@ -102,5 +103,19 @@ describe('ChatView', () => {
     const triggers = screen.getAllByRole('button', { name: 'Message actions' })
     await user.click(triggers[triggers.length - 1])
     expect(screen.queryByRole('menuitem', { name: 'Delete' })).toBeNull()
+  })
+
+  it('test_opencode_usage_is_rendered', () => {
+    render(
+      <ChatView
+        threadId={9}
+        engine="opencode"
+        chat={makeChat([u('q1'), a('r1')], {
+          usage: { cost: 0.0012, tokens: { input: 10, output: 4 } },
+        })}
+      />,
+    )
+    expect(screen.getByText(/\$0\.0012/)).toBeTruthy()
+    expect(screen.getByText(/10 in \/ 4 out tokens/)).toBeTruthy()
   })
 })

@@ -13,12 +13,14 @@ import type {
   PermissionDecision,
   PermissionRequest,
   ToolCall,
+  Usage,
 } from '../types'
 
 export interface UseChatResult {
   messages: Message[]
   toolCalls: ToolCall[]
   permissions: PermissionRequest[]
+  usage: Usage | null
   send: (text: string) => Promise<void>
   redoMessage: (messageId: number) => Promise<void>
   editMessage: (messageId: number, content: string) => Promise<void>
@@ -47,6 +49,7 @@ export function useChat(
   const [messages, setMessages] = useState<Message[]>([])
   const [toolCalls, setToolCalls] = useState<ToolCall[]>([])
   const [permissions, setPermissions] = useState<PermissionRequest[]>([])
+  const [usage, setUsage] = useState<Usage | null>(null)
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
@@ -63,6 +66,7 @@ export function useChat(
     setError(null)
     setToolCalls([])
     setPermissions([])
+    setUsage(null)
   }, [threadId])
 
   const load = useCallback(async () => {
@@ -78,6 +82,7 @@ export function useChat(
         if (state) {
           setToolCalls(state.tool_calls)
           setPermissions(state.permissions)
+          setUsage(state.usage ?? null)
         }
       }
     } catch {
@@ -196,6 +201,8 @@ export function useChat(
                   : request,
               ),
             )
+          } else if (event.type === 'USAGE_UPDATED') {
+            setUsage({ cost: event.cost, tokens: event.tokens })
           } else if (event.type === 'RUN_ERROR') {
             setError(event.message)
             setMessages((prev) => {
@@ -337,6 +344,7 @@ export function useChat(
     messages,
     toolCalls,
     permissions,
+    usage,
     send,
     redoMessage,
     editMessage,

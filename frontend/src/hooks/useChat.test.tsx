@@ -343,6 +343,7 @@ describe('useChat', () => {
       permissions: [
         { id: 'per_1', action: 'shell', resources: [], status: 'resolved', decision: 'once' },
       ],
+      usage: { cost: 0.002, tokens: { input: 12, output: 3 } },
     })
     vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
 
@@ -352,6 +353,7 @@ describe('useChat', () => {
     expect(getOpenCodeState).toHaveBeenCalledWith(1)
     expect(result.current.toolCalls[0].name).toBe('shell')
     expect(result.current.permissions[0].decision).toBe('once')
+    expect(result.current.usage).toEqual({ cost: 0.002, tokens: { input: 12, output: 3 } })
   })
 
   it('test_permission_and_tool_events_are_tracked', async () => {
@@ -379,6 +381,7 @@ describe('useChat', () => {
           output: 'hi',
         },
         { type: 'PERMISSION_RESOLVED', requestId: 'per_1', decision: 'once' },
+        { type: 'USAGE_UPDATED', cost: 0.001, tokens: { input: 5, output: 2 } },
         { type: 'RUN_FINISHED', runId: 'r1' },
       ]),
     )
@@ -396,6 +399,7 @@ describe('useChat', () => {
     expect(result.current.toolCalls).toHaveLength(1)
     expect(result.current.toolCalls[0].name).toBe('shell')
     expect(result.current.toolCalls[0].status).toBe('success')
+    expect(result.current.usage).toEqual({ cost: 0.001, tokens: { input: 5, output: 2 } })
 
     await act(async () => {
       await result.current.replyPermission('per_1', 'once')

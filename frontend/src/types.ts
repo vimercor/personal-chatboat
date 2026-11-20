@@ -44,6 +44,11 @@ export interface ToolCall {
 
 export type PermissionDecision = 'once' | 'always' | 'reject'
 
+export interface Usage {
+  cost?: number | null
+  tokens?: unknown
+}
+
 export interface PermissionRequest {
   id: string
   action: string
@@ -81,5 +86,6 @@ export type ChatEvent =
       message?: string | null
     }
   | { type: 'PERMISSION_RESOLVED'; requestId: string; decision: string }
+  | { type: 'USAGE_UPDATED'; cost?: number | null; tokens?: unknown }
   | { type: 'RUN_FINISHED'; runId?: string }
   | { type: 'RUN_ERROR'; message: string }

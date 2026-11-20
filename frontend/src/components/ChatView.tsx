@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
-import type { PermissionDecision, PermissionRequest, ToolCall } from '../types'
+import type { PermissionDecision, PermissionRequest, ToolCall, Usage } from '../types'
 import { MessageRow } from './MessageRow'
 
 export interface ChatViewProps {
@@ -47,6 +47,7 @@ export function ChatView({
     messages,
     toolCalls,
     permissions,
+    usage,
     replyPermission,
     redoMessage,
     editMessage,
@@ -128,6 +129,7 @@ export function ChatView({
             {toolCalls.map((call) => (
               <ToolCallCard key={call.id} call={call} />
             ))}
+            {usage && <UsageLine usage={usage} />}
           </div>
         )}
         {error && (
@@ -239,6 +241,28 @@ function ToolCallCard({ call }: { call: ToolCall }) {
         </pre>
       )}
     </details>
+  )
+}
+
+/** Compact cost/token line for the latest OpenCode run. */
+function UsageLine({ usage }: { usage: Usage }) {
+  const tokens = usage.tokens
+  let tokenText = ''
+  if (tokens && typeof tokens === 'object') {
+    const t = tokens as Record<string, unknown>
+    const input = t.input ?? t.prompt
+    const output = t.output ?? t.completion
+    if (input != null || output != null) {
+      tokenText = `${input ?? '?'} in / ${output ?? '?'} out tokens`
+    }
+  }
+  const cost = typeof usage.cost === 'number' ? `$${usage.cost.toFixed(4)}` : null
+  const parts = [cost, tokenText].filter(Boolean)
+  if (parts.length === 0) return null
+  return (
+    <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+      {parts.join(' · ')}
+    </p>
   )
 }
 

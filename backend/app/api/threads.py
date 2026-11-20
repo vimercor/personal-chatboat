@@ -63,6 +63,7 @@ def get_opencode_state(thread_id: int, conn: Conn) -> dict:
     return {
         "tool_calls": opencode_state.list_tool_calls(conn, thread_id),
         "permissions": opencode_state.list_permissions(conn, thread_id),
+        "usage": opencode_state.get_usage(conn, thread_id),
     }
 
 

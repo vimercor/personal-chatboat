@@ -5,6 +5,7 @@ import type {
   PermissionRequest,
   Thread,
   ToolCall,
+  Usage,
 } from '../types'
 import { getJSON, postJSON, postVoid } from './client'
 import { streamSSE } from './chat'
@@ -23,6 +24,7 @@ export interface OpenCodeConfig {
 export interface OpenCodeState {
   tool_calls: ToolCall[]
   permissions: PermissionRequest[]
+  usage?: Usage | null
 }
 
 export function getOpenCodeState(threadId: number): Promise<OpenCodeState> {
