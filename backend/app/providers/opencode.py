@@ -235,6 +235,11 @@ async def list_models() -> list[dict[str, Any]]:
     return _data_list(await _request("GET", "/api/model"))
 
 
+async def list_agents() -> list[dict[str, Any]]:
+    """Return the server's agent catalog (built-in and custom)."""
+    return _data_list(await _request("GET", "/api/agent"))
+
+
 async def list_commands() -> list[dict[str, Any]]:
     """Return registered slash commands."""
     return _data_list(await _request("GET", "/api/command"))

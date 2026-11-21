@@ -1,0 +1,81 @@
+"""Markdown agent files: parse, render, read, and write the *-chat copies."""
+
+from pathlib import Path
+
+import pytest
+
+from app.services import agent_config
+
+
+def test_parse_and_render_round_trip() -> None:
+    text = agent_config.render_agent_text(
+        {
+            "name": "ask-chat",
+            "description": "Context-aware research assistant",
+            "mode": "primary",
+            "hidden": True,
+            "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+            "variant": "high",
+            "permissions": [{"action": "edit", "resource": "*", "effect": "deny"}],
+            "steps": 15,
+        },
+        "You are ASK.\n\nRead only.",
+    )
+    assert text.startswith("---\n")
+    parsed, system = agent_config.parse_agent_text(text)
+    assert parsed["hidden"] is True
+    assert parsed["model"] == "openrouter/deepseek/deepseek-v4.1-flash-1017#high"
+    assert parsed["permissions"] == [
+        {"action": "edit", "resource": "*", "effect": "deny"}
+    ]
+    assert parsed["steps"] == 15
+    assert system == "You are ASK.\n\nRead only."
+
+
+def test_write_and_read_agent_round_trip(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("OPENCODE_AGENTS_DIR", str(tmp_path))
+    written = agent_config.write_agent(
+        "build-chat",
+        {
+            "description": "Builder",
+            "mode": "primary",
+            "hidden": True,
+            "model": agent_config.CHAT_MODEL,
+            "variant": "low",
+            "permissions": [{"action": "read", "resource": "*", "effect": "allow"}],
+            "steps": 30,
+            "system": "Build things.",
+        },
+    )
+    assert written["name"] == "build-chat"
+    assert written["variant"] == "low"
+    assert (tmp_path / "build-chat.md").exists()
+
+    read_back = agent_config.read_agent("build-chat")
+    assert read_back is not None
+    assert read_back["system"] == "Build things."
+    assert read_back["steps"] == 30
+
+
+def test_unknown_agent_name_is_rejected(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("OPENCODE_AGENTS_DIR", str(tmp_path))
+    with pytest.raises(agent_config.UnknownAgentError):
+        agent_config.write_agent("../evil", {})
+    with pytest.raises(agent_config.UnknownAgentError):
+        agent_config.read_agent("ask")
+
+
+def test_missing_file_reads_none(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("OPENCODE_AGENTS_DIR", str(tmp_path))
+    assert agent_config.read_agent("plan-chat") is None
+
+
+def test_list_chat_agents_only_returns_present_files(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_AGENTS_DIR", str(tmp_path))
+    agent_config.write_agent(
+        "review-chat",
+        {"model": agent_config.CHAT_MODEL, "variant": "max", "system": "Review."},
+    )
+    assert agent_config.list_chat_agents() == ["review-chat"]

@@ -1,0 +1,135 @@
+"""Read and write the chatbot's own OpenCode Markdown agents.
+
+Each ``*-chat`` agent is one Markdown file: YAML frontmatter carries the
+configuration, and the body is the system prompt. OpenCode discovers these
+files automatically and reloads them, so writing here is the only way to edit
+an agent's prompt, model, variant, or permissions.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+CHAT_MODEL = "openrouter/deepseek/deepseek-v4.1-flash-1017"
+
+# The four editable copies and their default reasoning variant.
+CHAT_AGENTS: dict[str, str] = {
+    "ask-chat": "high",
+    "plan-chat": "high",
+    "build-chat": "low",
+    "review-chat": "max",
+}
+DEFAULT_CHAT_AGENT = "ask-chat"
+
+DEFAULT_AGENTS_DIR = Path.home() / ".config/opencode/agents"
+
+_FRONTMATTER_FIELDS = (
+    "description",
+    "mode",
+    "hidden",
+    "model",
+    "variant",
+    "permissions",
+    "steps",
+)
+
+
+class UnknownAgentError(Exception):
+    """The requested name is not one of the chatbot's editable agents."""
+
+
+def agents_dir() -> Path:
+    """Return the configured agents directory (``OPENCODE_AGENTS_DIR``)."""
+    configured = os.environ.get("OPENCODE_AGENTS_DIR")
+    return Path(configured).expanduser() if configured else DEFAULT_AGENTS_DIR
+
+
+def _require_known(name: str) -> None:
+    if name not in CHAT_AGENTS:
+        raise UnknownAgentError(f"unknown chat agent: {name!r}")
+
+
+def agent_path(name: str) -> Path:
+    _require_known(name)
+    return agents_dir() / f"{name}.md"
+
+
+def parse_agent_text(text: str) -> tuple[dict[str, Any], str]:
+    """Split a Markdown agent into its frontmatter dict and prompt body."""
+    if not text.startswith("---"):
+        return {}, text.strip()
+    parts = text.split("---", 2)
+    if len(parts) < 3:
+        return {}, text.strip()
+    meta = yaml.safe_load(parts[1]) or {}
+    if not isinstance(meta, dict):
+        meta = {}
+    return meta, parts[2].lstrip("\n").rstrip()
+
+
+def render_agent_text(data: dict[str, Any], system: str) -> str:
+    """Render frontmatter + prompt body, keeping the body verbatim."""
+    model = data.get("model") or CHAT_MODEL
+    variant = data.get("variant")
+    selector = f"{model}#{variant}" if variant else model
+    front: dict[str, Any] = {
+        "description": data.get("description") or "",
+        "mode": data.get("mode") or "primary",
+        "hidden": bool(data.get("hidden", True)),
+        "model": selector,
+        "permissions": data.get("permissions") or [],
+    }
+    if data.get("steps"):
+        front["steps"] = int(data["steps"])
+    header = yaml.safe_dump(front, sort_keys=False, default_flow_style=False)
+    return f"---\n{header}---\n\n{system.rstrip()}\n"
+
+
+def read_agent(name: str) -> dict[str, Any] | None:
+    """Return a parsed agent, or None when the file does not exist."""
+    path = agent_path(name)
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return None
+    meta, system = parse_agent_text(text)
+    model, _, variant = str(meta.get("model") or "").partition("#")
+    return {
+        "name": name,
+        "description": meta.get("description") or "",
+        "mode": meta.get("mode") or "primary",
+        "hidden": bool(meta.get("hidden", True)),
+        "model": model or CHAT_MODEL,
+        "variant": variant or None,
+        "permissions": meta.get("permissions") or [],
+        "steps": meta.get("steps"),
+        "system": system,
+    }
+
+
+def write_agent(name: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Persist one agent file and return the parsed result."""
+    path = agent_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    merged = {
+        "description": data.get("description", ""),
+        "mode": data.get("mode") or "primary",
+        "hidden": bool(data.get("hidden", True)),
+        "model": data.get("model") or CHAT_MODEL,
+        "variant": data.get("variant") or CHAT_AGENTS[name],
+        "permissions": data.get("permissions") or [],
+        "steps": data.get("steps"),
+    }
+    path.write_text(render_agent_text(merged, data.get("system") or ""))
+    parsed = read_agent(name)
+    assert parsed is not None
+    return parsed
+
+
+def list_chat_agents() -> list[str]:
+    """Return the whitelisted agent names whose files exist on disk."""
+    return sorted(name for name in CHAT_AGENTS if agent_path(name).exists())
