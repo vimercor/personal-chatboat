@@ -655,6 +655,46 @@ def test_abort_stops_remote_run(
     assert row["status"] == "interrupted"
 
 
+class _SilentEventStream:
+    """Yields the connection event, then blocks without producing text."""
+
+    async def __aenter__(self):
+        async def gen():
+            yield {"type": "server.connected", "data": {}}
+            await asyncio.Event().wait()
+
+        return gen()
+
+    async def __aexit__(self, *args) -> bool:
+        return False
+
+
+def test_abort_before_first_token_creates_interrupted_row(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    monkeypatch.setattr(opencode, "event_stream", lambda: _SilentEventStream())
+
+    async def exercise() -> None:
+        stream = opencode_chat.stream_run(conn, thread["id"], "hello")
+        assert (await stream.__anext__())["type"] == "RUN_STARTED"
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(stream.__anext__(), timeout=0.05)
+        await stream.aclose()
+        for _ in range(10):
+            if calls["interrupts"]:
+                break
+            await asyncio.sleep(0)
+
+    asyncio.run(exercise())
+
+    row = conn.execute(
+        "SELECT content, status FROM messages WHERE thread_id = ? AND role = 'assistant'",
+        (thread["id"],),
+    ).fetchone()
+    assert row is not None and row["content"] == "" and row["status"] == "interrupted"
+
+
 def test_list_agents_hides_system_agent(
     client: TestClient, calls: dict
 ) -> None:

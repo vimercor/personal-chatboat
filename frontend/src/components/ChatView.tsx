@@ -379,10 +379,19 @@ export function OpenCodeControls({
     setError(null)
     try {
       await switchOpenCodeAgent(threadId, next)
-      onAgentChange?.(next)
     } catch (err) {
       setAgent(previous)
       setError(err instanceof Error ? err.message : 'Could not switch agent')
+      return
+    }
+    onAgentChange?.(next)
+    try {
+      const session = await getOpenCodeSession(threadId)
+      const [base, selectedVariant = ''] = (session.model ?? '').split('#')
+      setModel(base)
+      setVariant(selectedVariant)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not refresh session')
     }
   }
 

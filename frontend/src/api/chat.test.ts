@@ -57,6 +57,40 @@ describe('SSE chunk parser', () => {
     expect(evs).toEqual([{ type: 'TEXT_MESSAGE_CONTENT', delta: 'line1\nline2' }])
   })
 
+  it('passes through OpenCode event types', () => {
+    const evs = events([
+      'event: PERMISSION_REQUEST\ndata: {"requestId":"per_1","action":"read","resources":["../.."],"message":null}\n\n',
+      'event: TOOL_CALL_START\ndata: {"toolCallId":"call_1","name":"read","input":{"path":"/tmp"}}\n\n',
+      'event: TOOL_CALL_END\ndata: {"toolCallId":"call_1","status":"success","output":"ok"}\n\n',
+      'event: USAGE_UPDATED\ndata: {"cost":0.5,"tokens":{"input":10}}\n\n',
+      'event: TEXT_MESSAGE_REPLACE\ndata: {"messageId":4,"text":"fixed"}\n\n',
+    ])
+
+    expect(evs).toEqual([
+      {
+        type: 'PERMISSION_REQUEST',
+        requestId: 'per_1',
+        action: 'read',
+        resources: ['../..'],
+        message: null,
+      },
+      {
+        type: 'TOOL_CALL_START',
+        toolCallId: 'call_1',
+        name: 'read',
+        input: { path: '/tmp' },
+      },
+      {
+        type: 'TOOL_CALL_END',
+        toolCallId: 'call_1',
+        status: 'success',
+        output: 'ok',
+      },
+      { type: 'USAGE_UPDATED', cost: 0.5, tokens: { input: 10 } },
+      { type: 'TEXT_MESSAGE_REPLACE', messageId: 4, text: 'fixed' },
+    ])
+  })
+
   it('ignores unknown event types and empty blocks', () => {
     const evs = events([
       'event: SOMETHING_ELSE\ndata: {"x":1}\n\n',

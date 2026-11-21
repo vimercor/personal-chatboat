@@ -128,6 +128,19 @@ describe('OpenCodeControls', () => {
     expect(onAgentChange).not.toHaveBeenCalledWith('build-chat')
   })
 
+  it('syncs the variant after an agent switch', async () => {
+    vi.mocked(getOpenCodeSession)
+      .mockResolvedValueOnce({ thread_id: 9, agent: 'ask-chat', workspace: '/tmp', model: 'openai/gpt-test#high' })
+      .mockResolvedValueOnce({ thread_id: 9, agent: 'build-chat', workspace: '/tmp', model: 'openai/gpt-test#low' })
+    setup()
+    const agent = (await screen.findByLabelText('OpenCode agent')) as HTMLSelectElement
+    await waitFor(() => expect(agent.value).toBe('ask-chat'))
+    const variant = (await screen.findByLabelText('OpenCode variant')) as HTMLSelectElement
+    await waitFor(() => expect(variant.value).toBe('high'))
+    await userEvent.selectOptions(agent, 'build-chat')
+    await waitFor(() => expect(variant.value).toBe('low'))
+  })
+
   it('test_variant_picker_switches_with_model', async () => {
     setup()
 

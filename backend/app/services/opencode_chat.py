@@ -435,7 +435,11 @@ async def stream_run(
         yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
     except (GeneratorExit, asyncio.CancelledError):
         # Client abort: keep partial text and stop the remote run. The task is
-        # detached because this scope is already being cancelled.
+        # detached because this scope is already being cancelled. If no text
+        # arrived yet, persist an empty interrupted row so the user message is
+        # not orphaned.
+        if not row_order:
+            _insert_message(conn, thread_id, "assistant", "", "interrupted")
         finalize("interrupted")
         _spawn_interrupt(session_id)
         raise
