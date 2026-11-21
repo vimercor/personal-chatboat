@@ -68,6 +68,9 @@ server, run once:
 cd backend && uv run python scripts/seed_chat_agents.py
 ```
 
+If a copy is deleted later, **Settings → OpenCode agents → Reset from
+source** recreates it from the live source agent.
+
 ## Run the frontend
 
 ```sh

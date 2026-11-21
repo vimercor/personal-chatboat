@@ -111,3 +111,23 @@ def test_preserves_unknown_frontmatter_keys(tmp_path: Path, monkeypatch) -> None
     )
     meta, _ = agent_config.parse_agent_text(path.read_text())
     assert meta.get("temperature") == 0.2
+
+
+def test_refuses_symlink_target(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("OPENCODE_AGENTS_DIR", str(tmp_path))
+    evil = tmp_path / "evil.md"
+    evil.write_text("untouched")
+    (tmp_path / "ask-chat.md").symlink_to(evil)
+    with pytest.raises(agent_config.UnsafeAgentPathError):
+        agent_config.write_agent(
+            "ask-chat", {"model": agent_config.CHAT_MODEL, "system": "x"}
+        )
+    assert evil.read_text() == "untouched"
+
+
+def test_write_is_atomic_leaves_no_temp(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("OPENCODE_AGENTS_DIR", str(tmp_path))
+    agent_config.write_agent(
+        "plan-chat", {"model": agent_config.CHAT_MODEL, "system": "x"}
+    )
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["plan-chat.md"]

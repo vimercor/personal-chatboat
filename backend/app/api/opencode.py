@@ -99,6 +99,14 @@ class FolderCreateRequest(pydantic.BaseModel):
     name: str
 
 
+class PermissionRuleRequest(pydantic.BaseModel):
+    """One validated permission rule."""
+
+    action: str = pydantic.Field(min_length=1)
+    resource: str = pydantic.Field(min_length=1)
+    effect: Literal["allow", "ask", "deny"]
+
+
 class AgentUpdateRequest(pydantic.BaseModel):
     """Update one of the chatbot's editable OpenCode agents."""
 
@@ -106,7 +114,7 @@ class AgentUpdateRequest(pydantic.BaseModel):
     system: str | None = None
     model: str
     variant: str | None = None
-    permissions: list[dict[str, str]] | None = None
+    permissions: list[PermissionRuleRequest] | None = None
     steps: int | None = None
 
 
@@ -140,7 +148,7 @@ async def opencode_config() -> dict:
         "workspace": workspace,
         "default_workspace": workspace,
         "allowed_roots": [str(root) for root in workspaces.allowed_roots()],
-        "agents": agent_config.list_chat_agents() or sorted(agent_config.CHAT_AGENTS),
+        "agents": agent_config.list_chat_agents(),
         "default_agent": agent_config.DEFAULT_CHAT_AGENT,
     }
 
@@ -170,6 +178,39 @@ def _known_agent(name: str) -> dict:
 async def get_chat_agent(name: str) -> dict:
     """Return one editable agent, including its prompt."""
     return _known_agent(name)
+
+
+@router.post("/agents/{name}/reset")
+async def reset_chat_agent(name: str) -> dict:
+    """Recreate one agent copy from its live OpenCode source agent."""
+    if name not in agent_config.CHAT_AGENTS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown agent")
+    source = name.removesuffix("-chat")
+    try:
+        agents = await opencode.list_agents()
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    info = next((item for item in agents if item.get("id") == source), None)
+    if info is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"source agent {source!r} not found",
+        )
+    return agent_config.write_agent(
+        name,
+        {
+            "description": info.get("description") or f"{source} (chat copy)",
+            "mode": "primary",
+            "hidden": True,
+            "model": agent_config.CHAT_MODEL,
+            "variant": agent_config.CHAT_AGENTS[name],
+            "permissions": info.get("permissions") or [],
+            "steps": info.get("steps"),
+            "system": info.get("system") or "",
+        },
+    )
 
 
 @router.put("/agents/{name}")
@@ -225,7 +266,7 @@ async def update_chat_agent(name: str, body: AgentUpdateRequest) -> dict:
             "variant": body.variant,
             "permissions": current["permissions"]
             if body.permissions is None
-            else body.permissions,
+            else [rule.model_dump() for rule in body.permissions],
             "steps": current["steps"] if body.steps is None else body.steps,
             "system": current["system"] if body.system is None else body.system,
         },

@@ -155,3 +155,18 @@ describe('OpenCodeControls', () => {
     expect(switchOpenCodeModel).not.toHaveBeenCalled()
   })
 })
+
+describe('OpenCodeControls rollback', () => {
+  it('restores the previous variant when the switch fails', async () => {
+    vi.mocked(switchOpenCodeModel).mockRejectedValueOnce(new Error('model locked'))
+    setup()
+
+    const variant = (await screen.findByLabelText('OpenCode variant')) as HTMLSelectElement
+    await waitFor(() => expect(variant.value).toBe('high'))
+
+    await userEvent.selectOptions(variant, 'low')
+
+    expect(await screen.findByText('model locked')).toBeTruthy()
+    expect(variant.value).toBe('high')
+  })
+})

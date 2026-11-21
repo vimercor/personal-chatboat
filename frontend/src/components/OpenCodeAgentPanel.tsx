@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   getOpenCodeAgents,
   getOpenCodeModels,
+  resetOpenCodeAgent,
   updateOpenCodeAgent,
 } from '../api/opencode'
 import type { OpenCodeAgent, OpenCodeModel, PermissionRule } from '../api/opencode'
@@ -85,6 +86,26 @@ export function OpenCodeAgentPanel() {
   function removeRule(index: number) {
     if (!draft) return
     patch({ permissions: draft.permissions.filter((_, i) => i !== index) })
+  }
+
+  async function reset() {
+    if (!draft) return
+    if (!window.confirm(`Reset ${draft.name} from its OpenCode source agent?`)) return
+    setSaving(true)
+    setError(null)
+    setStatus(null)
+    try {
+      const restored = await resetOpenCodeAgent(draft.name)
+      setAgents((current) =>
+        current.map((agent) => (agent.name === restored.name ? restored : agent)),
+      )
+      setDraft(restored)
+      setStatus('Reset from source')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Reset failed')
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function save() {
@@ -291,6 +312,15 @@ export function OpenCodeAgentPanel() {
                 {status}
               </span>
             )}
+            <button
+              type="button"
+              disabled={saving}
+              className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm disabled:opacity-50"
+              style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+              onClick={() => void reset()}
+            >
+              Reset from source
+            </button>
             <button
               type="button"
               disabled={saving}

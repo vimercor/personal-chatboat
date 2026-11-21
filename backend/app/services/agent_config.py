@@ -42,6 +42,10 @@ class MalformedAgentError(Exception):
     """The agent file's frontmatter could not be parsed as a mapping."""
 
 
+class UnsafeAgentPathError(Exception):
+    """The agent path is a symlink or escapes the configured agents directory."""
+
+
 
 class UnknownAgentError(Exception):
     """The requested name is not one of the chatbot's editable agents."""
@@ -148,10 +152,22 @@ def write_agent(name: str, data: dict[str, Any]) -> dict[str, Any]:
             old_meta = {}
         extra = {k: v for k, v in old_meta.items() if k not in _MANAGED_KEYS}
     merged.update(extra)
-    path.write_text(render_agent_text(merged, data.get("system") or ""))
+    _atomic_write(path, render_agent_text(merged, data.get("system") or ""))
     parsed = read_agent(name)
     assert parsed is not None
     return parsed
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Write via a sibling temp file so readers never see a partial file."""
+    if path.is_symlink():
+        raise UnsafeAgentPathError(f"refusing to write through symlink: {path}")
+    root = agents_dir().resolve()
+    if path.resolve().parent != root:
+        raise UnsafeAgentPathError(f"agent path escapes {root}")
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
 
 
 def list_chat_agents() -> list[str]:

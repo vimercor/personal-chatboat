@@ -125,6 +125,13 @@ export function updateOpenCodeAgent(
   return putJSON<OpenCodeAgent>(`/api/opencode/agents/${encodeURIComponent(name)}`, input)
 }
 
+export function resetOpenCodeAgent(name: string): Promise<OpenCodeAgent> {
+  return postJSON<OpenCodeAgent>(
+    `/api/opencode/agents/${encodeURIComponent(name)}/reset`,
+    {},
+  )
+}
+
 export function listFolders(path?: string): Promise<FolderListing> {
   const query = path ? `?path=${encodeURIComponent(path)}` : ''
   return getJSON<FolderListing>(`/api/opencode/folders${query}`)

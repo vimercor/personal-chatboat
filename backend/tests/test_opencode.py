@@ -1152,3 +1152,62 @@ def test_switch_model_persists_variant_and_keeps_agent(
     ).fetchone()
     assert row["model"] == "openai/gpt-test#high"
     assert row["agent"] == "ask-chat"
+
+
+def test_config_omits_agents_when_not_seeded(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENCODE_AGENTS_DIR", str(tmp_path / "empty"))
+    body = client.get("/api/opencode/config").json()
+    assert body["agents"] == []
+
+
+def test_put_rejects_invalid_permission_effect(
+    client: TestClient, chat_agents: Path, calls: dict
+) -> None:
+    response = client.put(
+        "/api/opencode/agents/ask-chat",
+        json={
+            "system": "x",
+            "model": "openai/gpt-test",
+            "variant": "high",
+            "permissions": [{"action": "edit", "resource": "*", "effect": "denny"}],
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_reset_recreates_agent_from_source(
+    client: TestClient, chat_agents: Path, calls: dict
+) -> None:
+    (chat_agents / "ask-chat.md").unlink()
+    assert client.get("/api/opencode/agents/ask-chat").status_code == 404
+
+    # fake_list_agents only knows ask-chat, not the original "ask"; extend it.
+    async def with_source():
+        return [
+            {
+                "id": "ask",
+                "description": "Source ask",
+                "mode": "primary",
+                "hidden": False,
+                "system": "Original prompt.",
+                "permissions": [{"action": "read", "resource": "*", "effect": "allow"}],
+                "steps": 12,
+            }
+        ]
+
+    import app.providers.opencode as provider
+
+    original = provider.list_agents
+    provider.list_agents = with_source
+    try:
+        response = client.post("/api/opencode/agents/ask-chat/reset")
+    finally:
+        provider.list_agents = original
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["system"] == "Original prompt."
+    assert body["variant"] == "high"
+    assert body["steps"] == 12

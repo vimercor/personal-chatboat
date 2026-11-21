@@ -347,22 +347,28 @@ export function OpenCodeControls({
     models.find((item) => item.id === model)?.variants ?? []
 
   async function handleModelChange(next: string) {
+    const previousModel = model
+    const previousVariant = variant
     setModel(next)
     setVariant('')
     setError(null)
     try {
       await switchOpenCodeModel(threadId, next)
     } catch (err) {
+      setModel(previousModel)
+      setVariant(previousVariant)
       setError(err instanceof Error ? err.message : 'Could not switch model')
     }
   }
 
   async function handleVariantChange(next: string) {
+    const previous = variant
     setVariant(next)
     setError(null)
     try {
       await switchOpenCodeModel(threadId, next ? `${model}#${next}` : model)
     } catch (err) {
+      setVariant(previous)
       setError(err instanceof Error ? err.message : 'Could not switch variant')
     }
   }

@@ -52,14 +52,28 @@ vi.mock('../api/opencode', () => ({
   updateOpenCodeAgent: vi.fn().mockImplementation((name, input) =>
     Promise.resolve({ name, ...input, mode: 'primary', hidden: true }),
   ),
+  resetOpenCodeAgent: vi.fn().mockImplementation((name) =>
+    Promise.resolve({
+      name,
+      description: 'Restored',
+      mode: 'primary',
+      hidden: true,
+      model: 'openrouter/deepseek/deepseek-v4.1-flash-1017',
+      variant: 'high',
+      permissions: [],
+      steps: 15,
+      system: 'Restored prompt.',
+    }),
+  ),
 }))
 
 import { OpenCodeAgentPanel } from './OpenCodeAgentPanel'
-import { updateOpenCodeAgent } from '../api/opencode'
+import { resetOpenCodeAgent, updateOpenCodeAgent } from '../api/opencode'
 
 beforeEach(() => {
   cleanup()
   vi.mocked(updateOpenCodeAgent).mockClear()
+  vi.mocked(resetOpenCodeAgent).mockClear()
 })
 
 describe('OpenCodeAgentPanel', () => {
@@ -106,5 +120,20 @@ describe('OpenCodeAgentPanel', () => {
       }),
     )
     await waitFor(() => expect(screen.getByText('Saved')).toBeTruthy())
+  })
+
+  it('resets an agent from its source after confirmation', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<OpenCodeAgentPanel />)
+    await screen.findByLabelText('Agent system prompt')
+
+    await userEvent.click(screen.getByRole('button', { name: /reset from source/i }))
+
+    await waitFor(() => expect(resetOpenCodeAgent).toHaveBeenCalledWith('ask-chat'))
+    await waitFor(() =>
+      expect((screen.getByLabelText('Agent system prompt') as HTMLTextAreaElement).value).toBe(
+        'Restored prompt.',
+      ),
+    )
   })
 })
