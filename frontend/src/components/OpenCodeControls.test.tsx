@@ -41,12 +41,13 @@ import {
   switchOpenCodeModel,
 } from '../api/opencode'
 
-function setup() {
+function setup(overrides: Partial<Parameters<typeof OpenCodeControls>[0]> = {}) {
   const props = {
     threadId: 9,
     disabled: false,
     onRunCommand: vi.fn(),
     onRunSkill: vi.fn(),
+    ...overrides,
   }
   render(<OpenCodeControls {...props} />)
   return props
@@ -95,6 +96,34 @@ describe('OpenCodeControls', () => {
     expect(agent.value).toBe('plan')
     // Session fetch still happened once for the initial state.
     expect(getOpenCodeSession).toHaveBeenCalledWith(9)
+  })
+
+  it('reports the live agent on load and after a successful switch', async () => {
+    const props = setup({ onAgentChange: vi.fn() })
+    const onAgentChange = props.onAgentChange as ReturnType<typeof vi.fn>
+
+    const agent = (await screen.findByLabelText('OpenCode agent')) as HTMLSelectElement
+    await waitFor(() => expect(agent.value).toBe('plan'))
+    await waitFor(() => expect(onAgentChange).toHaveBeenCalledWith('plan'))
+
+    await userEvent.selectOptions(agent, 'build')
+
+    await waitFor(() => expect(onAgentChange).toHaveBeenLastCalledWith('build'))
+  })
+
+  it('does not report the agent when a switch fails', async () => {
+    vi.mocked(switchOpenCodeAgent).mockRejectedValueOnce(new Error('agent locked'))
+    const props = setup({ onAgentChange: vi.fn() })
+    const onAgentChange = props.onAgentChange as ReturnType<typeof vi.fn>
+
+    const agent = (await screen.findByLabelText('OpenCode agent')) as HTMLSelectElement
+    await waitFor(() => expect(agent.value).toBe('plan'))
+    onAgentChange.mockClear()
+
+    await userEvent.selectOptions(agent, 'build')
+
+    expect(await screen.findByText('agent locked')).toBeTruthy()
+    expect(onAgentChange).not.toHaveBeenCalledWith('build')
   })
 
   it('test_commands_and_skills_are_offered', async () => {

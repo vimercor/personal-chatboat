@@ -294,11 +294,14 @@ export function OpenCodeControls({
   disabled,
   onRunCommand,
   onRunSkill,
+  onAgentChange,
 }: {
   threadId: number
   disabled: boolean
   onRunCommand: (name: string) => void
   onRunSkill: (skillId: string) => void
+  /** Reports the session's live agent after load and successful switches. */
+  onAgentChange?: (agent: string) => void
 }) {
   const [models, setModels] = useState<OpenCodeModel[]>([])
   const [commands, setCommands] = useState<OpenCodeCommand[]>([])
@@ -325,6 +328,7 @@ export function OpenCodeControls({
         setAgents(config.agents)
         setAgent(session.agent)
         setModel(session.model ?? '')
+        onAgentChange?.(session.agent)
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -334,7 +338,7 @@ export function OpenCodeControls({
     return () => {
       cancelled = true
     }
-  }, [threadId])
+  }, [threadId, onAgentChange])
 
   async function handleModelChange(next: string) {
     setModel(next)
@@ -352,6 +356,7 @@ export function OpenCodeControls({
     setError(null)
     try {
       await switchOpenCodeAgent(threadId, next)
+      onAgentChange?.(next)
     } catch (err) {
       setAgent(previous)
       setError(err instanceof Error ? err.message : 'Could not switch agent')

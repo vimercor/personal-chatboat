@@ -62,6 +62,23 @@ vi.mock('./api/opencode', () => ({
     entries: [],
   }),
   createFolder: vi.fn(),
+  getOpenCodeModels: vi.fn().mockResolvedValue({ models: [] }),
+  getOpenCodeCommands: vi.fn().mockResolvedValue({ commands: [] }),
+  getOpenCodeSkills: vi.fn().mockResolvedValue({ skills: [] }),
+  getOpenCodeState: vi.fn().mockResolvedValue({
+    tool_calls: [],
+    permissions: [],
+    usage: null,
+  }),
+  getOpenCodeSession: vi.fn().mockResolvedValue({
+    thread_id: 10,
+    agent: 'plan',
+    workspace: '/sandbox',
+    model: null,
+  }),
+  switchOpenCodeAgent: vi.fn().mockResolvedValue(undefined),
+  switchOpenCodeModel: vi.fn().mockResolvedValue(undefined),
+  streamOpenCodeChat: vi.fn(),
 }))
 vi.mock('./api/chat', () => ({
   streamChat: vi.fn(),
@@ -165,5 +182,36 @@ describe('App', () => {
     })
     // Refetched persisted rows replaced the optimistic ones.
     expect(vi.mocked(getMessages)).toHaveBeenCalledWith(10)
+  })
+
+  it('shows the live OpenCode agent on assistant badges', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('Code session'))
+
+    // Badge reflects the live session agent once the session state loads.
+    await waitFor(() => {
+      expect(screen.queryAllByText('P', { exact: true }).length).toBeGreaterThan(0)
+    })
+
+    // Switch the session's agent and the badge follows.
+    const agentSelect = await screen.findByLabelText('OpenCode agent')
+    await userEvent.selectOptions(agentSelect, 'build')
+    await waitFor(() => {
+      expect(screen.queryAllByText('B', { exact: true }).length).toBeGreaterThan(0)
+      expect(screen.queryAllByText('P', { exact: true }).length).toBe(0)
+    })
   })
 })

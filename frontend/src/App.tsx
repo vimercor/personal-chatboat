@@ -259,7 +259,24 @@ export default function App() {
   // the agent list, so they are ready without a visible agent.
   const chatReady =
     activeThreadId !== null && (engine === 'opencode' || activeAgent !== null)
-  const agentName = activeAgent?.name ?? (engine === 'opencode' ? 'OpenCode' : undefined)
+  // The live OpenCode agent, keyed by thread so a session switch never shows
+  // the previous session's agent before its state loads.
+  const [openCodeAgent, setOpenCodeAgent] = useState<{
+    threadId: number
+    agent: string
+  } | null>(null)
+  const handleOpenCodeAgentChange = useCallback(
+    (agent: string) => {
+      setOpenCodeAgent({ threadId: activeThreadId ?? 0, agent })
+    },
+    [activeThreadId],
+  )
+  const agentName =
+    engine === 'opencode'
+      ? openCodeAgent?.threadId === activeThreadId
+        ? openCodeAgent.agent
+        : 'OpenCode'
+      : activeAgent?.name
   const localThreads = threads.filter((thread) => thread.engine !== 'opencode')
 
   return (
@@ -394,6 +411,7 @@ export default function App() {
                       disabled={chat.isStreaming}
                       onRunCommand={(name) => void chat.runCommand(name)}
                       onRunSkill={(skillId) => void chat.runSkill(skillId)}
+                      onAgentChange={handleOpenCodeAgentChange}
                     />
                   ) : undefined
                 }
