@@ -17,6 +17,8 @@ export interface MessageRowProps {
   onReply?: (content: string) => void
   /** Deletes this message and everything after it (three-dot menu). */
   onDeleteMessage?: () => void
+  /** Warns before editing truncates later turns; cancel keeps the editor open. */
+  editWarning?: string
   /** Only the last message in the thread is redoable/editable. */
   canRedo: boolean
   canEdit?: boolean
@@ -154,6 +156,7 @@ export function MessageRow({
   onFork,
   onReply,
   onDeleteMessage,
+  editWarning,
   canRedo,
   canEdit,
   canFork,
@@ -198,6 +201,7 @@ export function MessageRow({
             style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
             disabled={!draft.trim()}
             onClick={() => {
+              if (editWarning && !window.confirm(editWarning)) return
               setEditing(false)
               onEdit?.(draft.trim())
             }}

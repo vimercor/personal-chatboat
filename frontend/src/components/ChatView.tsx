@@ -80,6 +80,16 @@ export function ChatView({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
 
+  // Any user message is editable: the backend drops it and everything after
+  // it, then re-runs with the new text. Rows before the last one warn first.
+  let lastUserIndex = -1
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'user') {
+      lastUserIndex = i
+      break
+    }
+  }
+
   return (
     <div className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-10)]">
@@ -96,16 +106,12 @@ export function ChatView({
           // like desktop chat apps: quiet hairline separating turns.
           const showTurnDivider = message.role === 'user' && index > 0
           const canRedo = message.role === 'assistant' && isLast && !isStreaming
-          // The last USER message is editable: the backend drops it and
-          // everything after it, then re-runs with the new text.
-          let lastUserIndex = -1
-          for (let i = messages.length - 1; i >= 0; i--) {
-            if (messages[i].role === 'user') {
-              lastUserIndex = i
-              break
-            }
-          }
-          const canEdit = message.role === 'user' && index === lastUserIndex && !isStreaming
+          const canEdit = message.role === 'user' && !isStreaming
+          const removed = messages.length - index - 1
+          const editWarning =
+            message.role === 'user' && index < lastUserIndex
+              ? `Editing this message will remove ${removed} later message${removed === 1 ? '' : 's'}. Continue?`
+              : undefined
           const canFork = !isStreaming && message.status !== 'streaming'
           return (
             <div key={message.id} className="contents">
@@ -127,6 +133,7 @@ export function ChatView({
                 onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
                 canEdit={canEdit}
                 onEdit={canEdit ? (content) => void editMessage(message.id, content) : undefined}
+                editWarning={editWarning}
                 canFork={canFork}
                 onFork={canFork ? () => void onForkThread?.(message.id) : undefined}
                 onReply={onReply}
