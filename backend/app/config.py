@@ -20,6 +20,9 @@ DEFAULT_PROVIDER_BASE_URL = "https://openrouter.ai/api/v1"
 # OpenCode integration: local HTTP server + workspace for tool-using agents.
 DEFAULT_OPENCODE_WORKSPACE = "./.opencode-workspace"
 DEFAULT_OPENCODE_RUN_TIMEOUT = 300.0
+# Filesystem roots the folder picker may browse. ``os.pathsep``-separated in
+# OPENCODE_ALLOWED_ROOTS; the user's home directory is the safe default.
+DEFAULT_OPENCODE_ALLOWED_ROOTS: tuple[str, ...] = (str(Path.home()),)
 
 # OpenRouter IDs are "provider/model". The model part may contain slashes,
 # dots, colons and dashes; it just must not be empty or contain whitespace.
@@ -44,6 +47,14 @@ def _env(name: str, default: str | None = None) -> str | None:
     return value if value not in (None, "") else default
 
 
+def _parse_roots(raw: str | None) -> tuple[str, ...]:
+    """Split an ``os.pathsep``-separated root list, falling back to defaults."""
+    if not raw:
+        return DEFAULT_OPENCODE_ALLOWED_ROOTS
+    parts = tuple(part.strip() for part in raw.split(os.pathsep) if part.strip())
+    return parts or DEFAULT_OPENCODE_ALLOWED_ROOTS
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime configuration for the backend."""
@@ -58,6 +69,7 @@ class Settings:
     opencode_service_url: str = ""
     opencode_password: str = ""
     opencode_workspace: str = DEFAULT_OPENCODE_WORKSPACE
+    opencode_allowed_roots: tuple[str, ...] = DEFAULT_OPENCODE_ALLOWED_ROOTS
     opencode_run_timeout_seconds: float = DEFAULT_OPENCODE_RUN_TIMEOUT
 
     @classmethod
@@ -78,6 +90,7 @@ class Settings:
             opencode_service_url=_env("OPENCODE_SERVICE_URL") or "",
             opencode_password=_env("OPENCODE_PASSWORD") or "",
             opencode_workspace=_env("OPENCODE_WORKSPACE") or DEFAULT_OPENCODE_WORKSPACE,
+            opencode_allowed_roots=_parse_roots(_env("OPENCODE_ALLOWED_ROOTS")),
             opencode_run_timeout_seconds=float(
                 _env("OPENCODE_RUN_TIMEOUT_SECONDS") or DEFAULT_OPENCODE_RUN_TIMEOUT
             ),

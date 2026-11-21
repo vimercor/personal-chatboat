@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Annotated, Literal
 
 import pydantic
@@ -12,11 +11,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 
 from app.api.sse import sse_event
-from app.config import settings
 from app.db import get_db
 from app.models import OpenCodeThreadCreate, Thread
 from app.providers import opencode
-from app.services import opencode_chat, opencode_state
+from app.services import opencode_chat, opencode_state, workspaces
 from app.services import opencode_threads as opencode_threads_service
 from app.services.opencode_chat import EmptyMessageError, RevertTargetError
 from app.services.opencode_threads import (
@@ -95,6 +93,13 @@ class OpenCodeDeleteRequest(pydantic.BaseModel):
     message_id: int
 
 
+class FolderCreateRequest(pydantic.BaseModel):
+    """Create one folder inside an allowed parent directory."""
+
+    parent: str
+    name: str
+
+
 def _split_model(model: str) -> tuple[str, str]:
     """Split ``provider/model`` into ``(providerID, modelID)``."""
     provider, sep, model_id = model.partition("/")
@@ -105,11 +110,52 @@ def _split_model(model: str) -> tuple[str, str]:
 
 @router.get("/config")
 async def opencode_config() -> dict:
-    """Expose the sandbox root and supported agents to the thread-creation UI."""
+    """Expose workspace roots and supported agents to the thread-creation UI."""
+    workspace = str(workspaces.default_workspace())
     return {
-        "workspace": str(Path(settings.opencode_workspace).resolve()),
+        "workspace": workspace,
+        "default_workspace": workspace,
+        "allowed_roots": [str(root) for root in workspaces.allowed_roots()],
         "agents": sorted(ALLOWED_AGENTS),
     }
+
+
+@router.get("/folders")
+async def list_folders(path: str | None = None) -> dict:
+    """List directories inside an allowed root for the folder picker."""
+    try:
+        return workspaces.list_folders(path)
+    except workspaces.WorkspaceNotAllowedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    except workspaces.WorkspaceNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+@router.post("/folders", status_code=status.HTTP_201_CREATED)
+async def create_folder(body: FolderCreateRequest) -> dict:
+    """Create a folder inside an allowed parent directory."""
+    try:
+        return workspaces.create_folder(body.parent, body.name)
+    except workspaces.WorkspaceNotAllowedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    except workspaces.InvalidFolderNameError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    except workspaces.WorkspaceNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except workspaces.FolderExistsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
 
 
 @router.get("/info")

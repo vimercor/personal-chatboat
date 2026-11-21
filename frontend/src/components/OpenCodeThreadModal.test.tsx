@@ -5,21 +5,41 @@ import { OpenCodeThreadModal } from './OpenCodeThreadModal'
 
 vi.mock('../api/opencode', () => ({
   getOpenCodeConfig: vi.fn(),
+  listFolders: vi.fn(),
+  createFolder: vi.fn(),
 }))
 
-import { getOpenCodeConfig } from '../api/opencode'
+import { getOpenCodeConfig, listFolders } from '../api/opencode'
 
 describe('OpenCodeThreadModal', () => {
   beforeEach(() => {
     cleanup()
     vi.mocked(getOpenCodeConfig).mockReset()
+    vi.mocked(listFolders).mockReset()
     vi.mocked(getOpenCodeConfig).mockResolvedValue({
       workspace: '/sandbox',
+      default_workspace: '/sandbox',
+      allowed_roots: ['/sandbox'],
       agents: ['build', 'plan'],
     })
+    vi.mocked(listFolders).mockImplementation(async (path?: string) =>
+      path === '/sandbox/project'
+        ? {
+            path: '/sandbox/project',
+            parent: '/sandbox',
+            roots: ['/sandbox'],
+            entries: [],
+          }
+        : {
+            path: '/sandbox',
+            parent: null,
+            roots: ['/sandbox'],
+            entries: [{ name: 'project', path: '/sandbox/project' }],
+          },
+    )
   })
 
-  it('creates a thread with the selected agent and workspace', async () => {
+  it('creates a thread with the selected agent and folder', async () => {
     const onCreate = vi.fn().mockResolvedValue(undefined)
     const onClose = vi.fn()
     render(<OpenCodeThreadModal onCreate={onCreate} onClose={onClose} />)
@@ -27,9 +47,11 @@ describe('OpenCodeThreadModal', () => {
     await waitFor(() => expect(screen.getByDisplayValue('/sandbox')).toBeTruthy())
 
     await userEvent.selectOptions(screen.getByLabelText(/agent/i), 'build')
-    const workspace = screen.getByLabelText(/workspace/i)
-    await userEvent.clear(workspace)
-    await userEvent.type(workspace, '/sandbox/project')
+    await userEvent.click(screen.getByRole('button', { name: /browse/i }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open folder project' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Select folder' }))
     await userEvent.click(screen.getByRole('button', { name: 'Create' }))
 
     await waitFor(() =>

@@ -39,6 +39,8 @@ Then edit `.env`:
 | `DEFAULT_MODEL`       | Chat model, OpenRouter `provider/model` form (e.g. `openai/gpt-4o-mini`) |
 | `ENHANCE_MODEL`       | Model used for the Enhance rewrite (`provider/model`)          |
 | `DATABASE_PATH`       | SQLite file path (default `./app.sqlite3`)                     |
+| `OPENCODE_WORKSPACE`  | Default folder for new OpenCode sessions; always allowed      |
+| `OPENCODE_ALLOWED_ROOTS` | Folders the picker may browse, `:`-separated (default `~`)  |
 
 ## Run the backend
 

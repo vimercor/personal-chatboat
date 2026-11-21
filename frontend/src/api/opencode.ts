@@ -18,7 +18,21 @@ export interface OpenCodeThreadInput {
 
 export interface OpenCodeConfig {
   workspace: string
+  default_workspace?: string
+  allowed_roots?: string[]
   agents: string[]
+}
+
+export interface FolderEntry {
+  name: string
+  path: string
+}
+
+export interface FolderListing {
+  path: string
+  parent: string | null
+  roots: string[]
+  entries: FolderEntry[]
 }
 
 export interface OpenCodeModel {
@@ -65,6 +79,15 @@ export function createOpenCodeThread(
 
 export function getOpenCodeConfig(): Promise<OpenCodeConfig> {
   return getJSON<OpenCodeConfig>('/api/opencode/config')
+}
+
+export function listFolders(path?: string): Promise<FolderListing> {
+  const query = path ? `?path=${encodeURIComponent(path)}` : ''
+  return getJSON<FolderListing>(`/api/opencode/folders${query}`)
+}
+
+export function createFolder(parent: string, name: string): Promise<FolderEntry> {
+  return postJSON<FolderEntry>('/api/opencode/folders', { parent, name })
 }
 
 export function getOpenCodeModels(): Promise<{ models: OpenCodeModel[] }> {

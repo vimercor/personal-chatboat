@@ -11,6 +11,7 @@ from app.config import settings
 from app.models import Thread
 from app.providers import opencode
 from app.services import threads as threads_service
+from app.services import workspaces
 
 SYSTEM_AGENT_NAME = "OpenCode"
 SYSTEM_AGENT_PROMPT = "Remote OpenCode agent; the real system prompt lives in OpenCode."
@@ -26,8 +27,8 @@ class OpenCodeThreadNotFoundError(Exception):
     """No OpenCode session is mapped to the requested thread."""
 
 
-class WorkspaceNotAllowedError(Exception):
-    """The requested workspace escapes the configured OpenCode root."""
+# Re-exported so existing callers/tests keep importing from this module.
+WorkspaceNotAllowedError = workspaces.WorkspaceNotAllowedError
 
 
 class AgentNotAllowedError(Exception):
@@ -50,16 +51,15 @@ def _model_ref(model: Any) -> str | None:
 
 
 def _resolve_workspace(workspace: str | None) -> Path:
-    """Resolve *workspace* and require it to stay under the configured root."""
-    root = Path(settings.opencode_workspace).resolve()
-    candidate = Path(workspace).resolve() if workspace else root
-    try:
-        candidate.relative_to(root)
-    except ValueError:
-        raise WorkspaceNotAllowedError(
-            f"workspace must be inside {root}, got {candidate}"
-        ) from None
-    return candidate
+    """Resolve *workspace* and require it to stay inside an allowed root.
+
+    ``OPENCODE_ALLOWED_ROOTS`` widens the browsable area; the configured
+    workspace stays implicitly allowed and is the default when none is given.
+    """
+    workspace_root = Path(settings.opencode_workspace).expanduser().resolve()
+    return workspaces.resolve_allowed(
+        workspace or settings.opencode_workspace, extra=(workspace_root,)
+    )
 
 
 def _resolve_agent(agent: str | None) -> str:

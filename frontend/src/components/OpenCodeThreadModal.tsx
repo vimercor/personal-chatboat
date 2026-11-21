@@ -1,7 +1,8 @@
-/** Create an OpenCode-backed thread: choose agent and sandbox workspace. */
+/** Create an OpenCode-backed thread: choose agent and workspace folder. */
 import { useEffect, useState } from 'react'
 import { getOpenCodeConfig } from '../api/opencode'
 import type { OpenCodeThreadInput } from '../api/opencode'
+import { FolderPicker } from './FolderPicker'
 
 export interface OpenCodeThreadModalProps {
   onCreate: (input: OpenCodeThreadInput) => void | Promise<void>
@@ -15,13 +16,14 @@ export function OpenCodeThreadModal({ onCreate, onClose }: OpenCodeThreadModalPr
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [pickerOpen, setPickerOpen] = useState(false)
 
   useEffect(() => {
     void (async () => {
       try {
         const config = await getOpenCodeConfig()
         setAgents(config.agents)
-        setWorkspace(config.workspace)
+        setWorkspace(config.default_workspace ?? config.workspace)
       } catch {
         // Keep defaults; the backend validates on submit.
       }
@@ -81,16 +83,29 @@ export function OpenCodeThreadModal({ onCreate, onClose }: OpenCodeThreadModalPr
           </select>
         </label>
 
-        <label className="mb-[var(--space-2)] block text-sm" style={{ color: 'var(--ink)' }}>
-          Workspace
-          <input
-            className="mt-[var(--space-1)] w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
-            style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--bg)' }}
-            value={workspace}
-            onChange={(event) => setWorkspace(event.target.value)}
-            placeholder="Sandbox directory"
-          />
-        </label>
+        <div className="mb-[var(--space-2)]">
+          <span className="block text-sm" style={{ color: 'var(--ink)' }}>
+            Workspace
+          </span>
+          <div className="mt-[var(--space-1)] flex gap-[var(--space-2)]">
+            <input
+              aria-label="Workspace"
+              readOnly
+              className="min-w-0 flex-1 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
+              style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--bg)' }}
+              value={workspace}
+              placeholder="Choose a folder"
+            />
+            <button
+              type="button"
+              className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm"
+              style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+              onClick={() => setPickerOpen(true)}
+            >
+              Browse…
+            </button>
+          </div>
+        </div>
 
         <label className="mb-[var(--space-3)] block text-sm" style={{ color: 'var(--ink)' }}>
           Title
@@ -128,6 +143,17 @@ export function OpenCodeThreadModal({ onCreate, onClose }: OpenCodeThreadModalPr
           </button>
         </div>
       </form>
+      {pickerOpen && (
+        <FolderPicker
+          title="Choose workspace"
+          initialPath={workspace || undefined}
+          onSelect={(path) => {
+            setWorkspace(path)
+            setPickerOpen(false)
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </div>
   )
 }
