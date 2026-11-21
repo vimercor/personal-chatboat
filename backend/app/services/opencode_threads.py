@@ -42,13 +42,14 @@ def _utc_now() -> str:
 
 
 def _model_ref(model: Any) -> str | None:
-    """Format a ``Model.Ref``/``Model.Info`` as ``provider/model``."""
+    """Format a ``Model.Ref``/``Model.Info`` as ``provider/model[#variant]``."""
     if not isinstance(model, dict):
         return None
     provider = model.get("providerID")
     model_id = model.get("id") or model.get("modelID")
     if provider and model_id:
-        return f"{provider}/{model_id}"
+        variant = model.get("variant")
+        return f"{provider}/{model_id}" + (f"#{variant}" if variant else "")
     return None
 
 

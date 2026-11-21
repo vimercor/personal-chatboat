@@ -131,6 +131,7 @@ async def create_session(
     workspace: str,
     agent: str | None = None,
     permissions: list[dict[str, str]] | None = None,
+    model: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Create a remote session and return its info object."""
     body: dict[str, Any] = {
@@ -140,6 +141,8 @@ async def create_session(
     }
     if agent:
         body["agent"] = agent
+    if model:
+        body["model"] = model
     result = await _request("POST", "/api/session", json_body=body)
     # Session creation wraps the info object in {"data": {...}}.
     session = result.get("data") if isinstance(result, dict) else None

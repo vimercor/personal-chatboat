@@ -123,7 +123,14 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
                 "providerID": "openai",
                 "name": "GPT Test",
                 "status": "active",
+                "variants": [{"id": "low"}, {"id": "high"}],
             }
+        ]
+
+    async def fake_list_agents():
+        return [
+            {"id": "ask-chat", "mode": "primary", "hidden": True},
+            {"id": "build", "mode": "primary", "hidden": False},
         ]
 
     async def fake_list_commands():
@@ -158,6 +165,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
     monkeypatch.setattr(opencode, "set_agent", fake_set_agent)
     monkeypatch.setattr(opencode, "set_model", fake_set_model)
     monkeypatch.setattr(opencode, "list_models", fake_list_models)
+    monkeypatch.setattr(opencode, "list_agents", fake_list_agents)
     monkeypatch.setattr(opencode, "list_commands", fake_list_commands)
     monkeypatch.setattr(opencode, "list_skills", fake_list_skills)
     monkeypatch.setattr(opencode, "session_info", fake_session_info)
@@ -179,6 +187,70 @@ def test_create_session_unwraps_data_envelope(monkeypatch: pytest.MonkeyPatch) -
         opencode.create_session(title="Probe", workspace="/tmp", agent="plan")
     )
     assert session["id"] == "ses_wrapped"
+
+
+def test_create_session_forwards_model_ref(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict = {}
+
+    async def fake_request(method: str, path: str, **kwargs):
+        captured.update(kwargs.get("json_body") or {})
+        return {"data": {"id": "ses_1"}}
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    model = {
+        "id": "deepseek/deepseek-v4.1-flash-1017",
+        "providerID": "openrouter",
+        "variant": "high",
+    }
+    asyncio.run(
+        opencode.create_session(
+            title="Probe", workspace="/tmp", agent="ask-chat", model=model
+        )
+    )
+    assert captured["model"] == model
+
+
+def test_list_agents_unwraps_data_envelope(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_request(method: str, path: str, **kwargs):
+        assert path == "/api/agent"
+        return {"data": [{"id": "ask-chat"}]}
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    assert asyncio.run(opencode.list_agents()) == [{"id": "ask-chat"}]
+
+
+def test_split_model_handles_multi_slash_and_variant() -> None:
+    from app.api.opencode import _split_model
+
+    assert _split_model("openai/gpt-test") == ("openai", "gpt-test", None)
+    assert _split_model("openrouter/deepseek/deepseek-v4.1-flash-1017#high") == (
+        "openrouter",
+        "deepseek/deepseek-v4.1-flash-1017",
+        "high",
+    )
+
+
+def test_switch_model_sends_variant(
+    client: TestClient, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    response = client.post(
+        f"/api/opencode/threads/{thread['id']}/model",
+        json={"model": "openai/gpt-test#high"},
+    )
+    assert response.status_code == 204
+    assert calls["models"] == [
+        ("ses_test", {"id": "gpt-test", "providerID": "openai", "variant": "high"})
+    ]
+
+
+def test_model_ref_includes_variant() -> None:
+    ref = opencode_threads_service._model_ref(
+        {"providerID": "openrouter", "id": "deepseek/flash", "variant": "max"}
+    )
+    assert ref == "openrouter/deepseek/flash#max"
+
+
 
 
 def _create_thread(client: TestClient, title: str = "Probe") -> dict:
@@ -777,6 +849,7 @@ def test_list_models_commands_and_skills(client: TestClient, calls: dict) -> Non
             "modelID": "gpt-test",
             "name": "GPT Test",
             "status": "active",
+            "variants": ["low", "high"],
         }
     ]
     commands = client.get("/api/opencode/commands")

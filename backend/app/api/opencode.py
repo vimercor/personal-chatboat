@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import AsyncIterator
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import pydantic
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -100,12 +100,26 @@ class FolderCreateRequest(pydantic.BaseModel):
     name: str
 
 
-def _split_model(model: str) -> tuple[str, str]:
-    """Split ``provider/model`` into ``(providerID, modelID)``."""
-    provider, sep, model_id = model.partition("/")
+def _split_model(model: str) -> tuple[str, str, str | None]:
+    """Split ``provider/model#variant`` into ``(providerID, modelID, variant)``.
+
+    OpenRouter model IDs themselves contain a slash (``deepseek/...``), so only
+    the first slash separates the provider. The variant follows ``#``.
+    """
+    selector, _, variant = model.partition("#")
+    provider, sep, model_id = selector.partition("/")
     if not sep or not provider or not model_id:
-        raise ValueError("model must be formatted as provider/model")
-    return provider, model_id
+        raise ValueError("model must be formatted as provider/model[#variant]")
+    return provider, model_id, variant or None
+
+
+def _model_ref(model: str) -> dict[str, Any]:
+    """Build the ``Model.Ref`` body for a ``provider/model[#variant]`` selector."""
+    provider, model_id, variant = _split_model(model)
+    ref: dict[str, Any] = {"id": model_id, "providerID": provider}
+    if variant:
+        ref["variant"] = variant
+    return ref
 
 
 @router.get("/config")
@@ -186,6 +200,11 @@ async def list_models() -> dict:
                 "providerID": item.get("providerID"),
                 "modelID": item.get("modelID") or item.get("id"),
                 "status": item.get("status"),
+                "variants": [
+                    variant.get("id")
+                    for variant in (item.get("variants") or [])
+                    if isinstance(variant, dict) and variant.get("id")
+                ],
             }
             for item in models
             if item.get("providerID") and (item.get("modelID") or item.get("id"))
@@ -407,13 +426,11 @@ async def switch_model(thread_id: int, body: OpenCodeModelRequest, conn: Conn) -
     except OpenCodeThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     try:
-        provider, model_id = _split_model(body.model)
+        ref = _model_ref(body.model)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     try:
-        await opencode.set_model(
-            str(mapping["session_id"]), {"id": model_id, "providerID": provider}
-        )
+        await opencode.set_model(str(mapping["session_id"]), ref)
     except opencode.OpenCodeError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
