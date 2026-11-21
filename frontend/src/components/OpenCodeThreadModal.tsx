@@ -5,14 +5,20 @@ import type { OpenCodeThreadInput } from '../api/opencode'
 import { FolderPicker } from './FolderPicker'
 
 export interface OpenCodeThreadModalProps {
+  /** Preselected folder, e.g. the project currently filtered on home. */
+  initialWorkspace?: string
   onCreate: (input: OpenCodeThreadInput) => void | Promise<void>
   onClose: () => void
 }
 
-export function OpenCodeThreadModal({ onCreate, onClose }: OpenCodeThreadModalProps) {
+export function OpenCodeThreadModal({
+  initialWorkspace,
+  onCreate,
+  onClose,
+}: OpenCodeThreadModalProps) {
   const [agent, setAgent] = useState('plan')
   const [agents, setAgents] = useState<string[]>(['plan', 'build'])
-  const [workspace, setWorkspace] = useState('')
+  const [workspace, setWorkspace] = useState(initialWorkspace ?? '')
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -23,7 +29,9 @@ export function OpenCodeThreadModal({ onCreate, onClose }: OpenCodeThreadModalPr
       try {
         const config = await getOpenCodeConfig()
         setAgents(config.agents)
-        setWorkspace(config.default_workspace ?? config.workspace)
+        if (!initialWorkspace) {
+          setWorkspace(config.default_workspace ?? config.workspace)
+        }
       } catch {
         // Keep defaults; the backend validates on submit.
       }

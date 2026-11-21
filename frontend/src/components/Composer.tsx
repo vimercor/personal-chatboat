@@ -14,6 +14,8 @@ export interface ComposerProps {
   /** Agent chip click: parent starts a NEW thread with this agent. */
   onAgentClick: (agent: Agent) => void
   disabled: boolean
+  /** Optional controls above the textarea (OpenCode agent/model/commands). */
+  toolbar?: React.ReactNode
 }
 
 /**
@@ -28,6 +30,7 @@ export function Composer({
   agent,
   onAgentClick,
   disabled,
+  toolbar,
 }: ComposerProps) {
   const [enhancing, setEnhancing] = useState(false)
   const [original, setOriginal] = useState<string | null>(null)
@@ -94,6 +97,7 @@ export function Composer({
     >
       {/* Full-width band, centered content column matching the chat column. */}
       <div className="mx-auto w-full">
+      {toolbar && <div className="mb-[var(--space-2)]">{toolbar}</div>}
       {agent && (
         <button
           type="button"

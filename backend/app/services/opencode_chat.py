@@ -536,7 +536,7 @@ async def fork(conn: sqlite3.Connection, thread_id: int, message_id: int) -> Thr
 
     mapping = validate_chat(conn, thread_id)
     source = conn.execute(
-        "SELECT title FROM threads WHERE id = ?", (thread_id,)
+        "SELECT title, project_id FROM threads WHERE id = ?", (thread_id,)
     ).fetchone()
     target = conn.execute(
         "SELECT id FROM messages WHERE id = ? AND thread_id = ?",
@@ -566,8 +566,14 @@ async def fork(conn: sqlite3.Connection, thread_id: int, message_id: int) -> Thr
     title = f"{source['title']} (fork)" if source else "OpenCode fork"
     try:
         cursor = conn.execute(
-            "INSERT INTO threads (agent_id, title, created_at) VALUES (?, ?, ?)",
-            (_system_agent_id(conn), title, now),
+            "INSERT INTO threads (agent_id, title, project_id, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (
+                _system_agent_id(conn),
+                title,
+                source["project_id"] if source else None,
+                now,
+            ),
         )
         new_thread_id = int(cursor.lastrowid)
         conn.execute(

@@ -11,12 +11,23 @@ export interface Agent {
   created_at: string
 }
 
+export interface Project {
+  id: number
+  name: string
+  path: string
+  created_at: string
+  last_opened_at: string
+}
+
 export interface Thread {
   id: number
   agent_id: number
   title: string
   /** Which backend answers this thread. */
   engine?: 'openrouter' | 'opencode'
+  /** Project (real folder) grouping OpenCode sessions; null for local chats. */
+  project_id?: number | null
+  project_name?: string | null
   created_at: string
 }
 

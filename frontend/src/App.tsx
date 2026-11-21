@@ -1,4 +1,4 @@
-/** App wiring: sidebar + chat view + composer, threads/agents state, modals. */
+/** App shell: project rail, home/settings/session views, and modals. */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   createAgent,
@@ -7,34 +7,48 @@ import {
   updateAgent,
 } from './api/agents'
 import { createThread, deleteThread, forkThread, listThreads, renameThread } from './api/threads'
-import { createOpenCodeThread, forkOpenCode } from './api/opencode'
-import type { OpenCodeThreadInput } from './api/opencode'
+import { createOpenCodeThread, forkOpenCode, getOpenCodeConfig } from './api/opencode'
+import type { OpenCodeConfig, OpenCodeThreadInput } from './api/opencode'
+import { addProject, deleteProject, listProjects } from './api/projects'
 import { deleteMessage } from './api/chat'
 import { useChat } from './hooks/useChat'
 import { AgentModal } from './components/AgentModal'
-import { ChatView } from './components/ChatView'
+import { AppRail } from './components/AppRail'
+import { ChatView, OpenCodeControls } from './components/ChatView'
 import { Composer } from './components/Composer'
+import { FolderPicker } from './components/FolderPicker'
+import { HomeView } from './components/HomeView'
 import { OpenCodeThreadModal } from './components/OpenCodeThreadModal'
-import { Sidebar } from './components/Sidebar'
-import type { Agent, Thread } from './types'
+import { SettingsView } from './components/SettingsView'
+import type { Agent, Project, Thread } from './types'
 
 /** Open agent modal: `agent` is the agent to edit, or null to create one. */
 interface ModalState {
   agent: Agent | null
 }
 
+type View =
+  | { kind: 'home' }
+  | { kind: 'settings' }
+  | { kind: 'help' }
+  | { kind: 'session'; threadId: number }
+
 export default function App() {
   const [agents, setAgents] = useState<Agent[]>([])
   const [threads, setThreads] = useState<Thread[]>([])
-  const [activeThreadId, setActiveThreadId] = useState<number | null>(null)
+  const [projects, setProjects] = useState<Project[]>([])
+  const [config, setConfig] = useState<OpenCodeConfig | null>(null)
+  const [view, setView] = useState<View>({ kind: 'home' })
+  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null)
   const [modal, setModal] = useState<ModalState | null>(null)
   const [openCodeModal, setOpenCodeModal] = useState(false)
+  const [addProjectOpen, setAddProjectOpen] = useState(false)
   const [draft, setDraft] = useState('')
+  const [sidebarOpen, setSidebarOpen] = useState(false)
 
-  // useChat needs a numeric thread id; 0 is a safe "no thread" sentinel that
-  // merely fails its initial message fetch (caught inside the hook).
+  const activeThreadId = view.kind === 'session' ? view.threadId : null
   const activeThread = useMemo(
-    () => threads.find((t) => t.id === activeThreadId) ?? null,
+    () => threads.find((thread) => thread.id === activeThreadId) ?? null,
     [activeThreadId, threads],
   )
   const engine = activeThread?.engine ?? 'openrouter'
@@ -42,10 +56,12 @@ export default function App() {
   const activeAgent = useMemo(
     () =>
       activeThread
-        ? (agents.find((a) => a.id === activeThread.agent_id) ?? null)
+        ? (agents.find((agent) => agent.id === activeThread.agent_id) ?? null)
         : null,
     [activeThread, agents],
   )
+  const selectedProject =
+    projects.find((project) => project.id === selectedProjectId) ?? null
 
   const refreshAgents = useCallback(async () => {
     try {
@@ -63,34 +79,41 @@ export default function App() {
     }
   }, [])
 
-  // Initial load: agents + threads; select the newest thread if any exist.
+  const refreshProjects = useCallback(async () => {
+    try {
+      setProjects(await listProjects())
+    } catch {
+      // Kept empty on failure; the UI degrades gracefully.
+    }
+  }, [])
+
+  // Initial load: agents, sessions, projects, and OpenCode config.
   useEffect(() => {
     void (async () => {
-      try {
-        const [fetchedAgents, fetchedThreads] = await Promise.all([
-          listAgents(),
-          listThreads(),
-        ])
-        setAgents(fetchedAgents)
-        setThreads(fetchedThreads)
-        // list_threads is oldest-first; the newest thread is the last one.
-        if (fetchedThreads.length > 0) {
-          setActiveThreadId(fetchedThreads[fetchedThreads.length - 1].id)
-        }
-      } catch {
-        // Empty state stays visible; the sidebar refreshes on next action.
-      }
+      const [fetchedAgents, fetchedThreads, fetchedProjects] = await Promise.all([
+        listAgents().catch(() => [] as Agent[]),
+        listThreads().catch(() => [] as Thread[]),
+        listProjects().catch(() => [] as Project[]),
+      ])
+      setAgents(fetchedAgents)
+      setThreads(fetchedThreads)
+      setProjects(fetchedProjects)
+      setConfig(await getOpenCodeConfig().catch(() => null))
     })()
   }, [])
 
-  const handleNewThread = useCallback(
+  const handleNewChat = useCallback(
     async (agent?: Agent) => {
       const chosen = agent ?? agents[0]
-      if (!chosen) return // No agents yet — create one via the sidebar first.
+      if (!chosen) {
+        setModal({ agent: null }) // No agents yet — create one first.
+        return
+      }
       try {
         const thread = await createThread(chosen.id)
         await refreshThreads()
-        setActiveThreadId(thread.id)
+        setView({ kind: 'session', threadId: thread.id })
+        setSidebarOpen(false)
       } catch {
         // Thread creation failed; keep the current view.
       }
@@ -101,14 +124,16 @@ export default function App() {
   const handleCreateOpenCodeThread = useCallback(
     async (input: OpenCodeThreadInput) => {
       const thread = await createOpenCodeThread(input)
-      await refreshThreads()
-      setActiveThreadId(thread.id)
+      await Promise.all([refreshThreads(), refreshProjects()])
+      setView({ kind: 'session', threadId: thread.id })
+      setSidebarOpen(false)
     },
-    [refreshThreads],
+    [refreshProjects, refreshThreads],
   )
 
   const handleSelectThread = useCallback((threadId: number) => {
-    setActiveThreadId(threadId)
+    setView({ kind: 'session', threadId })
+    setSidebarOpen(false)
   }, [])
 
   const handleAbort = useCallback(() => {
@@ -146,6 +171,18 @@ export default function App() {
     await Promise.all([refreshAgents(), refreshThreads()])
   }, [modal, refreshAgents, refreshThreads])
 
+  const handleDeleteAgentFromSettings = useCallback(
+    async (agent: Agent) => {
+      try {
+        await deleteAgent(agent.id) // 409 (in use) is surfaced to the user
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : 'Delete failed')
+      }
+      await refreshAgents()
+    },
+    [refreshAgents],
+  )
+
   const handleRenameThread = useCallback(
     async (threadId: number, title: string) => {
       await renameThread(threadId, title)
@@ -157,20 +194,13 @@ export default function App() {
   const handleDeleteThread = useCallback(
     async (threadId: number) => {
       await deleteThread(threadId)
-      const remaining = await listThreads()
-      setThreads(remaining)
+      setThreads(await listThreads())
       if (activeThreadId === threadId) {
-        // Select the next remaining thread, or clear to the empty state.
-        setActiveThreadId(remaining.length > 0 ? remaining[0].id : null)
+        setView({ kind: 'home' })
       }
     },
     [activeThreadId],
   )
-
-  const handleDeleteAgentSidebar = useCallback(async (agent: Agent) => {
-    await deleteAgent(agent.id) // 409 (in use) propagates to the sidebar's inline error
-    await refreshAgents()
-  }, [refreshAgents])
 
   const handleForkThread = useCallback(
     async (messageId: number) => {
@@ -181,7 +211,7 @@ export default function App() {
           : await forkThread(activeThreadId, messageId)
       await chat.load()
       setThreads(await listThreads())
-      setActiveThreadId(fork.id)
+      setView({ kind: 'session', threadId: fork.id })
     },
     [activeThreadId, chat, engine],
   )
@@ -195,18 +225,36 @@ export default function App() {
     [activeThreadId, chat],
   )
 
+  const handleAddProject = useCallback(
+    async (path: string) => {
+      const project = await addProject(path)
+      await refreshProjects()
+      setSelectedProjectId(project.id)
+      setView({ kind: 'home' })
+      setAddProjectOpen(false)
+    },
+    [refreshProjects],
+  )
+
+  const handleDeleteProject = useCallback(
+    async (project: Project) => {
+      await deleteProject(project.id)
+      await refreshProjects()
+      if (selectedProjectId === project.id) setSelectedProjectId(null)
+    },
+    [refreshProjects, selectedProjectId],
+  )
+
   // OpenCode threads are owned by a hidden system agent that is filtered from
   // the agent list, so they are ready without a visible agent.
   const chatReady =
     activeThreadId !== null && (engine === 'opencode' || activeAgent !== null)
   const agentName = activeAgent?.name ?? (engine === 'opencode' ? 'OpenCode' : undefined)
-  // Responsive sidebar: permanently visible from md up; a slide-in drawer with
-  // backdrop below md, toggled from the ☰ button.
-  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const localThreads = threads.filter((thread) => thread.engine !== 'opencode')
 
   return (
     <div className="flex h-screen">
-      {/* Mobile sidebar toggle — hidden from md up. */}
+      {/* Mobile rail toggle — hidden from md up. */}
       <button
         type="button"
         aria-label="Toggle sidebar"
@@ -216,7 +264,6 @@ export default function App() {
       >
         ☰
       </button>
-      {/* Backdrop for the mobile drawer. */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-30 md:hidden"
@@ -233,72 +280,123 @@ export default function App() {
             : 'hidden md:block')
         }
       >
-        <Sidebar
-          threads={threads}
-          activeThreadId={activeThreadId}
-          agents={agents}
-          onSelectThread={(threadId) => {
-            handleSelectThread(threadId)
+        <AppRail
+          projects={projects}
+          selectedProjectId={selectedProjectId}
+          section={
+            view.kind === 'settings'
+              ? 'settings'
+              : view.kind === 'help'
+                ? 'help'
+                : 'home'
+          }
+          onHome={() => {
+            setView({ kind: 'home' })
             setSidebarOpen(false)
           }}
-          onNewThread={(agent) => {
-            void handleNewThread(agent)
+          onSelectProject={(projectId) => {
+            setSelectedProjectId(projectId)
+            setView({ kind: 'home' })
             setSidebarOpen(false)
           }}
-          onNewOpenCodeThread={() => {
-            setOpenCodeModal(true)
+          onAddProject={() => {
+            setAddProjectOpen(true)
             setSidebarOpen(false)
           }}
-          onNewAgent={() => setModal({ agent: null })}
-          onEditAgent={(agent) => setModal({ agent })}
-          onRenameThread={handleRenameThread}
-          onDeleteThread={handleDeleteThread}
-          onDeleteAgent={handleDeleteAgentSidebar}
+          onSettings={() => {
+            setView({ kind: 'settings' })
+            setSidebarOpen(false)
+          }}
+          onHelp={() => {
+            setView({ kind: 'help' })
+            setSidebarOpen(false)
+          }}
+          onDeleteProject={handleDeleteProject}
         />
       </div>
-      <div className="flex flex-1 flex-col">
-        {activeThreadId !== null ? (
-          <ChatView
-            threadId={activeThreadId}
-            chat={chat}
-            onForkThread={handleForkThread}
-            onReply={setDraft}
-            onDeleteMessage={handleDeleteMessage}
-            agentName={agentName}
-            threadTitle={activeThread?.title}
-            engine={engine}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {view.kind === 'home' && (
+          <HomeView
+            threads={threads}
+            projects={projects}
+            selectedProjectId={selectedProjectId}
+            activeThreadId={activeThreadId}
+            onClearProject={() => setSelectedProjectId(null)}
+            onSelectThread={handleSelectThread}
+            onNewSession={() => setOpenCodeModal(true)}
+            onNewChat={() => void handleNewChat()}
+            onRenameThread={handleRenameThread}
+            onDeleteThread={handleDeleteThread}
           />
-        ) : (
-          <main className="flex flex-1 items-center justify-center bg-[var(--bg)]">
-            <p style={{ color: 'var(--ink-faint)' }}>
-              Start a new thread to begin chatting
-            </p>
-          </main>
         )}
-        {/* Stop affordance: visible only while a stream is in flight. */}
-        {chat.isStreaming && (
-          <div className="mx-auto flex w-full max-w-[945px] justify-end px-[var(--space-3)] pt-[var(--space-2)]">
-            <button
-              type="button"
-              className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-              style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
-              onClick={handleAbort}
-            >
-              Stop
-            </button>
-          </div>
-        )}
-        <div className="mx-auto w-full max-w-[945px]">
-          <Composer
-            draft={draft}
-            onDraftChange={setDraft}
-            onSend={handleSend}
-            agent={activeAgent}
-            onAgentClick={(agent) => void handleNewThread(agent)}
-            disabled={!chatReady || chat.isStreaming}
+
+        {view.kind === 'settings' && (
+          <SettingsView
+            agents={agents}
+            localThreads={localThreads}
+            config={config}
+            onNewChat={() => void handleNewChat()}
+            onNewAgent={() => setModal({ agent: null })}
+            onEditAgent={(agent) => setModal({ agent })}
+            onDeleteAgent={handleDeleteAgentFromSettings}
+            onSelectThread={handleSelectThread}
+            onRenameThread={handleRenameThread}
+            onDeleteThread={handleDeleteThread}
           />
-        </div>
+        )}
+
+        {view.kind === 'help' && <HelpView />}
+
+        {view.kind === 'session' && activeThreadId !== null && (
+          <>
+            <ChatView
+              threadId={activeThreadId}
+              chat={chat}
+              onForkThread={handleForkThread}
+              onReply={setDraft}
+              onDeleteMessage={handleDeleteMessage}
+              agentName={agentName}
+              threadTitle={activeThread?.title}
+              projectName={activeThread?.project_name ?? undefined}
+              engine={engine}
+            />
+            {chat.isStreaming && (
+              <div className="mx-auto flex w-full max-w-[945px] justify-end px-[var(--space-3)] pt-[var(--space-2)]">
+                <button
+                  type="button"
+                  className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+                  style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+                  onClick={handleAbort}
+                >
+                  Stop
+                </button>
+              </div>
+            )}
+            <div className="mx-auto w-full max-w-[945px]">
+              <Composer
+                draft={draft}
+                onDraftChange={setDraft}
+                onSend={handleSend}
+                agent={activeAgent}
+                onAgentClick={(agent) => void handleNewChat(agent)}
+                disabled={!chatReady || chat.isStreaming}
+                toolbar={
+                  engine === 'opencode' ? (
+                    <OpenCodeControls
+                      threadId={activeThreadId}
+                      disabled={chat.isStreaming}
+                      onRunCommand={(name) => void chat.runCommand(name)}
+                      onRunSkill={(skillId) => void chat.runSkill(skillId)}
+                    />
+                  ) : undefined
+                }
+              />
+            </div>
+          </>
+        )}
       </div>
+
       {modal && (
         <AgentModal
           agent={modal.agent}
@@ -309,10 +407,46 @@ export default function App() {
       )}
       {openCodeModal && (
         <OpenCodeThreadModal
+          initialWorkspace={selectedProject?.path}
           onCreate={handleCreateOpenCodeThread}
           onClose={() => setOpenCodeModal(false)}
         />
       )}
+      {addProjectOpen && (
+        <FolderPicker
+          title="Add project"
+          initialPath={selectedProject?.path}
+          onSelect={(path) => void handleAddProject(path)}
+          onClose={() => setAddProjectOpen(false)}
+        />
+      )}
     </div>
+  )
+}
+
+/** Help: how projects, sessions, and settings fit together. */
+function HelpView() {
+  return (
+    <main className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
+      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-[var(--space-3)] px-[var(--space-4)] py-[var(--space-6)]">
+        <h1 className="text-base font-medium" style={{ color: 'var(--ink)' }}>
+          Help
+        </h1>
+        <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>
+          A project is a real folder on disk. Add one with{' '}
+          <strong>Add project</strong>, then start a session to let the agent work
+          inside that folder.
+        </p>
+        <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>
+          The folder picker can browse any configured root and create new folders
+          without leaving the app.
+        </p>
+        <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>
+          Local chats and agents live in <strong>Settings</strong>. Switch an
+          active session between <strong>plan</strong> and <strong>build</strong>{' '}
+          from the session toolbar.
+        </p>
+      </div>
+    </main>
   )
 }

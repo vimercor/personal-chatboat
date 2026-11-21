@@ -14,8 +14,10 @@ agents, backed by FastAPI + SQLite and a React 19 + Vite frontend.
   tail of the conversation).
 - **Agents** — create/edit/delete assistants with their own system prompt,
   model, and temperature. Deleting an agent that is in use is blocked (409).
-- **Threads** — date-grouped sidebar (Today / Yesterday / Previous 7 days /
-  Older); click an agent to start a new thread with it.
+- **Projects & sessions** — the left rail lists projects (real folders). The
+  home view is a searchable, date-grouped session list; **Add project** and the
+  folder picker can browse allowed roots and create folders. Local chats and
+  agents live under **Settings**.
 
 ## Prerequisites
 
@@ -73,6 +75,8 @@ so no CORS setup is needed — keep the backend running alongside it.
 | `GET/POST /api/agents`                       | List / create agents             |
 | `PUT/DELETE /api/agents/{id}`                | Update / delete an agent         |
 | `GET/POST /api/threads`                      | List / create threads            |
+| `GET/POST /api/projects`                     | List / register projects (folders) |
+| `GET/POST /api/opencode/folders`             | Browse / create folders in allowed roots |
 | `GET /api/threads/{id}/messages`             | Messages in a thread             |
 | `POST /api/enhance`                          | Prompt enhancement rewrite       |
 | `POST /api/chat`                             | Send a message (`{thread_id, text}`) — SSE stream |

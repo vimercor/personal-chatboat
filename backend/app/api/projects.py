@@ -1,0 +1,53 @@
+"""HTTP routes for projects (real folders that group OpenCode sessions)."""
+
+from __future__ import annotations
+
+import sqlite3
+from typing import Annotated
+
+import pydantic
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.db import get_db
+from app.models import Project
+from app.services import projects as projects_service
+from app.services import workspaces
+
+router = APIRouter(prefix="/api/projects", tags=["projects"])
+
+Conn = Annotated[sqlite3.Connection, Depends(get_db)]
+
+
+class ProjectCreate(pydantic.BaseModel):
+    """Register an existing folder as a project."""
+
+    path: str
+
+
+@router.get("", response_model=list[Project])
+def list_projects(conn: Conn) -> list[Project]:
+    return projects_service.list_projects(conn)
+
+
+@router.post("", response_model=Project, status_code=status.HTTP_201_CREATED)
+def add_project(body: ProjectCreate, conn: Conn) -> Project:
+    try:
+        return projects_service.add_project(conn, body.path)
+    except workspaces.WorkspaceNotAllowedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    except workspaces.WorkspaceNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+@router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(project_id: int, conn: Conn) -> None:
+    try:
+        projects_service.delete_project(conn, project_id)
+    except projects_service.ProjectNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc

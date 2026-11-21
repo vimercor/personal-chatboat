@@ -5,9 +5,11 @@ import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
 import {
   getOpenCodeCommands,
+  getOpenCodeConfig,
   getOpenCodeModels,
   getOpenCodeSession,
   getOpenCodeSkills,
+  switchOpenCodeAgent,
   switchOpenCodeModel,
 } from '../api/opencode'
 import type {
@@ -40,6 +42,8 @@ export interface ChatViewProps {
   agentName?: string
   /** Thread title for the header's Copy-chat control. */
   threadTitle?: string
+  /** Project name shown before the title, OpenCode-style. */
+  projectName?: string
   /** Which backend answers this thread; OpenCode hides local edit actions. */
   engine?: 'openrouter' | 'opencode'
 }
@@ -51,6 +55,7 @@ export function ChatView({
   onReply,
   agentName,
   threadTitle,
+  projectName,
   engine,
 }: ChatViewProps) {
   const owned = useChat(threadId, engine)
@@ -62,8 +67,6 @@ export function ChatView({
     replyPermission,
     redoMessage,
     editMessage,
-    runCommand,
-    runSkill,
     deleteMessage,
     isStreaming,
     error,
@@ -80,13 +83,11 @@ export function ChatView({
   return (
     <div className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-10)]">
-        {threadTitle && <ChatHeader title={threadTitle} messages={messages} />}
-        {isOpenCode && (
-          <OpenCodeToolbar
-            threadId={threadId}
-            disabled={isStreaming}
-            onRunCommand={(name) => void runCommand(name)}
-            onRunSkill={(skillId) => void runSkill(skillId)}
+        {threadTitle && (
+          <ChatHeader
+            title={threadTitle}
+            projectName={projectName}
+            messages={messages}
           />
         )}
         {messages.map((message, index) => {
@@ -287,8 +288,8 @@ function UsageLine({ usage }: { usage: Usage }) {
   )
 }
 
-/** OpenCode-only controls: model picker, slash commands, and skills. */
-function OpenCodeToolbar({
+/** OpenCode-only controls: agent/model pickers, slash commands, and skills. */
+export function OpenCodeControls({
   threadId,
   disabled,
   onRunCommand,
@@ -302,6 +303,8 @@ function OpenCodeToolbar({
   const [models, setModels] = useState<OpenCodeModel[]>([])
   const [commands, setCommands] = useState<OpenCodeCommand[]>([])
   const [skills, setSkills] = useState<OpenCodeSkill[]>([])
+  const [agents, setAgents] = useState<string[]>([])
+  const [agent, setAgent] = useState('')
   const [model, setModel] = useState('')
   const [error, setError] = useState<string | null>(null)
 
@@ -312,12 +315,15 @@ function OpenCodeToolbar({
       getOpenCodeCommands(),
       getOpenCodeSkills(),
       getOpenCodeSession(threadId),
+      getOpenCodeConfig(),
     ])
-      .then(([modelList, commandList, skillList, session]) => {
+      .then(([modelList, commandList, skillList, session, config]) => {
         if (cancelled) return
         setModels(modelList.models)
         setCommands(commandList.commands)
         setSkills(skillList.skills)
+        setAgents(config.agents)
+        setAgent(session.agent)
         setModel(session.model ?? '')
       })
       .catch((err: unknown) => {
@@ -340,8 +346,38 @@ function OpenCodeToolbar({
     }
   }
 
+  async function handleAgentChange(next: string) {
+    const previous = agent
+    setAgent(next)
+    setError(null)
+    try {
+      await switchOpenCodeAgent(threadId, next)
+    } catch (err) {
+      setAgent(previous)
+      setError(err instanceof Error ? err.message : 'Could not switch agent')
+    }
+  }
+
   return (
     <div className="flex flex-wrap items-center gap-[var(--space-2)] text-xs">
+      <label className="flex items-center gap-1" style={{ color: 'var(--ink-muted)' }}>
+        Agent
+        <select
+          aria-label="OpenCode agent"
+          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
+          style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+          value={agent}
+          disabled={disabled}
+          onChange={(event) => void handleAgentChange(event.target.value)}
+        >
+          {agents.length === 0 && agent && <option value={agent}>{agent}</option>}
+          {agents.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
       <label className="flex items-center gap-1" style={{ color: 'var(--ink-muted)' }}>
         Model
         <select
@@ -403,8 +439,16 @@ function OpenCodeToolbar({
   )
 }
 
-/** Slim header: thread title left, copy-whole-chat right. */
-function ChatHeader({ title, messages }: { title: string; messages: UseChatResult['messages'] }) {
+/** Slim header: project / thread title left, copy-whole-chat right. */
+function ChatHeader({
+  title,
+  projectName,
+  messages,
+}: {
+  title: string
+  projectName?: string
+  messages: UseChatResult['messages']
+}) {
   const { copy, copied } = useCopy()
 
   async function copyChat() {
@@ -416,9 +460,24 @@ function ChatHeader({ title, messages }: { title: string; messages: UseChatResul
 
   return (
     <div className="chat-header" data-testid="chat-header">
-      <h1 className="truncate text-sm font-medium" style={{ color: 'var(--ink)' }}>
-        {title}
-      </h1>
+      <div className="flex min-w-0 items-center gap-[var(--space-1)]">
+        {projectName && (
+          <>
+            <span
+              className="truncate text-xs"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              {projectName}
+            </span>
+            <span aria-hidden="true" style={{ color: 'var(--ink-faint)' }}>
+              /
+            </span>
+          </>
+        )}
+        <h1 className="truncate text-sm font-medium" style={{ color: 'var(--ink)' }}>
+          {title}
+        </h1>
+      </div>
       <button
         type="button"
         className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"

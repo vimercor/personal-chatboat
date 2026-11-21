@@ -589,18 +589,18 @@ def test_unknown_agent_is_rejected(
     assert calls["created"] == []
 
 
-def test_build_agent_gets_explicit_ask_ruleset(
+def test_every_agent_gets_explicit_ask_ruleset(
     client: TestClient, calls: dict
 ) -> None:
-    _create_thread(client, title="Build it")
-    # _create_thread hardcodes plan; create a build thread directly.
-    response = client.post(
-        "/api/opencode/threads", json={"title": "Build it", "agent": "build"}
-    )
-    assert response.status_code == 201, response.text
-    build_call = calls["created"][-1]
-    assert build_call["agent"] == "build"
-    assert build_call["permissions"] == opencode_threads_service.ASK_RULESET
+    """Plan sessions are guarded too, so plan → build switches stay safe."""
+    _create_thread(client)  # plan
+    client.post("/api/opencode/threads", json={"title": "Build it", "agent": "build"})
+
+    assert [call["agent"] for call in calls["created"]] == ["plan", "build"]
+    assert [call["permissions"] for call in calls["created"]] == [
+        opencode_threads_service.ASK_RULESET,
+        opencode_threads_service.ASK_RULESET,
+    ]
 
 
 def test_run_reconciles_local_messages_to_remote_ids(

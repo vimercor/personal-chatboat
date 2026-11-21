@@ -64,6 +64,16 @@ class OpenCodeThreadCreate(BaseModel):
     workspace: str | None = None
 
 
+class Project(BaseModel):
+    """A real directory that groups OpenCode sessions."""
+
+    id: int
+    name: str
+    path: str
+    created_at: str
+    last_opened_at: str
+
+
 class Thread(BaseModel):
     """A conversation thread as stored in SQLite and returned by the API."""
 
@@ -71,6 +81,8 @@ class Thread(BaseModel):
     agent_id: int
     title: str
     engine: Literal["openrouter", "opencode"] = "openrouter"
+    project_id: int | None = None
+    project_name: str | None = None
     created_at: str
 
 

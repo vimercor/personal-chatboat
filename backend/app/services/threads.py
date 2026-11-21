@@ -8,9 +8,11 @@ from app.models import Message, Thread
 DEFAULT_THREAD_TITLE = "New chat"
 
 _THREAD_SELECT = (
-    "SELECT t.id, t.agent_id, t.title, t.created_at, "
+    "SELECT t.id, t.agent_id, t.title, t.created_at, t.project_id, "
+    "p.name AS project_name, "
     "CASE WHEN ot.thread_id IS NULL THEN 'openrouter' ELSE 'opencode' END AS engine "
-    "FROM threads t LEFT JOIN opencode_threads ot ON ot.thread_id = t.id"
+    "FROM threads t LEFT JOIN opencode_threads ot ON ot.thread_id = t.id "
+    "LEFT JOIN projects p ON p.id = t.project_id"
 )
 _MESSAGE_COLUMNS = "id, thread_id, role, content, status, created_at"
 

@@ -1,6 +1,7 @@
 /** Smoke test: the composed app renders sidebar, chat view, and composer together. */
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, waitFor, fireEvent, act, cleanup } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach } from 'vitest'
 import App from './App'
 import type { Agent, ChatEvent, Message, Thread } from './types'
@@ -39,10 +40,33 @@ vi.mock('./api/threads', () => ({
   createThread: vi.fn(),
   getMessages: vi.fn(),
 }))
+vi.mock('./api/projects', () => ({
+  listProjects: vi.fn().mockResolvedValue([]),
+  addProject: vi.fn(),
+  deleteProject: vi.fn(),
+}))
+vi.mock('./api/opencode', () => ({
+  getOpenCodeConfig: vi.fn().mockResolvedValue({
+    workspace: '/sandbox',
+    default_workspace: '/sandbox',
+    allowed_roots: ['/sandbox'],
+    agents: ['build', 'plan'],
+  }),
+  createOpenCodeThread: vi.fn(),
+  forkOpenCode: vi.fn(),
+  listFolders: vi.fn().mockResolvedValue({
+    path: '/sandbox',
+    parent: null,
+    roots: ['/sandbox'],
+    entries: [],
+  }),
+  createFolder: vi.fn(),
+}))
 vi.mock('./api/chat', () => ({
   streamChat: vi.fn(),
   redo: vi.fn(),
   enhancePrompt: vi.fn(),
+  deleteMessage: vi.fn(),
 }))
 
 const agent: Agent = {
@@ -71,26 +95,26 @@ const message: Message = {
 describe('App', () => {
   beforeEach(cleanup)
 
-  it('renders sidebar, chat view, and composer together', async () => {
+  it('shows the project rail and home session list, then opens a session', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
     vi.mocked(listAgents).mockResolvedValue([agent])
     vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(listProjects).mockResolvedValue([])
     vi.mocked(getMessages).mockResolvedValue([message])
 
     render(<App />)
 
-    const sidebar = await screen.findByLabelText('Sidebar')
-    expect(sidebar).toBeTruthy()
-    // Title appears in the sidebar row AND the chat header (getAllByText).
-    expect(screen.getAllByText('First thread').length).toBeGreaterThanOrEqual(1)
-    // Chat view renders the seeded message.
+    expect(await screen.findByLabelText('Projects')).toBeTruthy()
+    await userEvent.click(await screen.findByText('First thread'))
+
+    // Chat view renders the seeded message, composer sits below it.
     await screen.findByText('Hello from the chat view')
-    // Composer is present below the chat view.
     expect(screen.getByPlaceholderText('Ask anything…')).toBeTruthy()
     expect(screen.getByRole('button', { name: /send/i })).toBeTruthy()
     await waitFor(() => {
-      expect(vi.mocked(getMessages)).toHaveBeenCalled()
+      expect(vi.mocked(getMessages)).toHaveBeenCalledWith(10)
     })
   })
 
@@ -115,6 +139,7 @@ describe('App', () => {
 
     render(<App />)
 
+    await userEvent.click(await screen.findByText('First thread'))
     const textarea = await screen.findByPlaceholderText('Ask anything…')
     // No stop affordance before streaming starts.
     expect(screen.queryByRole('button', { name: /stop/i })).toBeNull()

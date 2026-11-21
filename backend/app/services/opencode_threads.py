@@ -10,6 +10,7 @@ from typing import Any
 from app.config import settings
 from app.models import Thread
 from app.providers import opencode
+from app.services import projects as projects_service
 from app.services import threads as threads_service
 from app.services import workspaces
 
@@ -17,8 +18,9 @@ SYSTEM_AGENT_NAME = "OpenCode"
 SYSTEM_AGENT_PROMPT = "Remote OpenCode agent; the real system prompt lives in OpenCode."
 SYSTEM_AGENT_MODEL = "opencode/agent"
 
-# Primary OpenCode agents this app exposes. ``plan`` is read-only; every other
-# agent gets an explicit ``ask`` ruleset so tools cannot run silently.
+# Primary OpenCode agents this app exposes. Every session starts with an
+# explicit ``ask`` ruleset so tools cannot run silently, and so switching from
+# ``plan`` (read-only) to ``build`` mid-session stays guarded.
 ALLOWED_AGENTS = frozenset({"plan", "build"})
 ASK_RULESET = [{"action": "*", "resource": "*", "effect": "ask"}]
 
@@ -126,7 +128,7 @@ async def create_opencode_thread(
         title=clean_title,
         workspace=workspace_path,
         agent=agent_name,
-        permissions=[] if agent_name == "plan" else ASK_RULESET,
+        permissions=ASK_RULESET,
     )
     session_id = session.get("id")
     if not session_id:
@@ -134,11 +136,13 @@ async def create_opencode_thread(
     model_ref = _model_ref(session.get("model"))
 
     agent_id = _ensure_system_agent(conn)
+    project_id = projects_service.ensure_project_for_workspace(conn, workspace_path)
     now = _utc_now()
     try:
         cursor = conn.execute(
-            "INSERT INTO threads (agent_id, title, created_at) VALUES (?, ?, ?)",
-            (agent_id, clean_title, now),
+            "INSERT INTO threads (agent_id, title, project_id, created_at)"
+            " VALUES (?, ?, ?, ?)",
+            (agent_id, clean_title, project_id, now),
         )
         thread_id = int(cursor.lastrowid)
         conn.execute(

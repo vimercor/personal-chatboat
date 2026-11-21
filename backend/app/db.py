@@ -19,10 +19,19 @@ CREATE TABLE IF NOT EXISTS agents (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    last_opened_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS threads (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     agent_id INTEGER NOT NULL REFERENCES agents(id),
     title TEXT NOT NULL,
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL
 );
 
@@ -113,12 +122,60 @@ def _migrate(conn: sqlite3.Connection) -> None:
     opencode_columns = {row[1] for row in conn.execute("PRAGMA table_info(opencode_threads)")}
     if "model" not in opencode_columns:
         conn.execute("ALTER TABLE opencode_threads ADD COLUMN model TEXT")
+    thread_columns = {row[1] for row in conn.execute("PRAGMA table_info(threads)")}
+    if "project_id" not in thread_columns:
+        conn.execute(
+            "ALTER TABLE threads ADD COLUMN project_id INTEGER"
+            " REFERENCES projects(id) ON DELETE SET NULL"
+        )
+    # Created after the column exists: SCHEMA runs before this migration on
+    # databases from older releases.
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_threads_project ON threads(project_id)")
+    _backfill_projects(conn)
+
+
+def _backfill_projects(conn: sqlite3.Connection) -> None:
+    """Create projects for existing OpenCode workspaces and link their threads.
+
+    Idempotent: only threads with no project are considered, and projects are
+    matched by their canonical path.
+    """
+    rows = conn.execute(
+        """
+        SELECT ot.workspace AS workspace, MIN(ot.created_at) AS created_at
+        FROM opencode_threads ot
+        JOIN threads t ON t.id = ot.thread_id
+        WHERE t.project_id IS NULL
+        GROUP BY ot.workspace
+        """
+    ).fetchall()
+    for row in rows:
+        workspace = str(row["workspace"])
+        name = Path(workspace).name or workspace
+        conn.execute(
+            "INSERT OR IGNORE INTO projects (name, path, created_at, last_opened_at)"
+            " VALUES (?, ?, ?, ?)",
+            (name, workspace, row["created_at"], row["created_at"]),
+        )
+        project = conn.execute(
+            "SELECT id FROM projects WHERE path = ?", (workspace,)
+        ).fetchone()
+        if project is None:
+            continue
+        conn.execute(
+            """
+            UPDATE threads SET project_id = ?
+            WHERE id IN (SELECT thread_id FROM opencode_threads WHERE workspace = ?)
+            """,
+            (project["id"], workspace),
+        )
 
 
 def init_db(path: Path) -> None:
     """Create the schema and seed the default agent on first launch. Idempotent."""
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
     try:
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA journal_mode=WAL")

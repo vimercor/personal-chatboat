@@ -13,12 +13,14 @@ vi.mock('../api/opencode', () => ({
   getOpenCodeModels: vi.fn().mockResolvedValue({ models: [] }),
   getOpenCodeCommands: vi.fn().mockResolvedValue({ commands: [] }),
   getOpenCodeSkills: vi.fn().mockResolvedValue({ skills: [] }),
+  getOpenCodeConfig: vi.fn().mockResolvedValue({ workspace: '/tmp', agents: ['build', 'plan'] }),
   getOpenCodeSession: vi.fn().mockResolvedValue({
     thread_id: 9,
     agent: 'plan',
     workspace: '/tmp',
     model: null,
   }),
+  switchOpenCodeAgent: vi.fn().mockResolvedValue(undefined),
   switchOpenCodeModel: vi.fn().mockResolvedValue(undefined),
   getOpenCodeState: vi.fn().mockResolvedValue({
     tool_calls: [],
