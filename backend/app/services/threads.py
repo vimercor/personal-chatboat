@@ -71,8 +71,10 @@ def create_thread(conn: sqlite3.Connection, agent_id: int) -> Thread:
 
 
 def list_threads(conn: sqlite3.Connection) -> list[Thread]:
-    """Return all threads, oldest first."""
-    rows = conn.execute(f"{_THREAD_SELECT} ORDER BY t.id").fetchall()
+    """Return all threads, newest first."""
+    rows = conn.execute(
+        f"{_THREAD_SELECT} ORDER BY t.created_at DESC, t.id DESC"
+    ).fetchall()
     return [_to_thread(row) for row in rows]
 
 

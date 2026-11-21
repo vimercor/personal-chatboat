@@ -43,6 +43,17 @@ def add_project(body: ProjectCreate, conn: Conn) -> Project:
         ) from exc
 
 
+@router.post("/{project_id}/touch", status_code=status.HTTP_204_NO_CONTENT)
+def touch_project(project_id: int, conn: Conn) -> None:
+    """Mark a project as opened now so it sorts first in the rail."""
+    try:
+        projects_service.touch_project(conn, project_id)
+    except projects_service.ProjectNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_project(project_id: int, conn: Conn) -> None:
     try:

@@ -44,6 +44,7 @@ vi.mock('./api/projects', () => ({
   listProjects: vi.fn().mockResolvedValue([]),
   addProject: vi.fn(),
   deleteProject: vi.fn(),
+  touchProject: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('./api/opencode', () => ({
   getOpenCodeConfig: vi.fn().mockResolvedValue({

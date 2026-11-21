@@ -71,6 +71,7 @@ def ensure_project_for_workspace(conn: sqlite3.Connection, workspace: str) -> in
 
 def touch_project(conn: sqlite3.Connection, project_id: int) -> None:
     """Mark a project as opened now, so it sorts first in the rail."""
+    get_project(conn, project_id)
     conn.execute(
         "UPDATE projects SET last_opened_at = ? WHERE id = ?",
         (_utc_now(), project_id),

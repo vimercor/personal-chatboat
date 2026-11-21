@@ -9,7 +9,7 @@ import {
 import { createThread, deleteThread, forkThread, listThreads, renameThread } from './api/threads'
 import { createOpenCodeThread, forkOpenCode, getOpenCodeConfig } from './api/opencode'
 import type { OpenCodeConfig, OpenCodeThreadInput } from './api/opencode'
-import { addProject, deleteProject, listProjects } from './api/projects'
+import { addProject, deleteProject, listProjects, touchProject } from './api/projects'
 import { deleteMessage } from './api/chat'
 import { useChat } from './hooks/useChat'
 import { AgentModal } from './components/AgentModal'
@@ -134,6 +134,16 @@ export default function App() {
   const handleSelectThread = useCallback((threadId: number) => {
     setView({ kind: 'session', threadId })
     setSidebarOpen(false)
+    // Opened from home: bump the thread's project to the front of the rail.
+    const thread = threads.find((item) => item.id === threadId)
+    if (thread?.project_id != null) void touchProject(thread.project_id)
+  }, [threads])
+
+  const handleSelectProject = useCallback((projectId: number | null) => {
+    setSelectedProjectId(projectId)
+    setView({ kind: 'home' })
+    setSidebarOpen(false)
+    if (projectId !== null) void touchProject(projectId)
   }, [])
 
   const handleAbort = useCallback(() => {
@@ -294,11 +304,7 @@ export default function App() {
             setView({ kind: 'home' })
             setSidebarOpen(false)
           }}
-          onSelectProject={(projectId) => {
-            setSelectedProjectId(projectId)
-            setView({ kind: 'home' })
-            setSidebarOpen(false)
-          }}
+          onSelectProject={handleSelectProject}
           onAddProject={() => {
             setAddProjectOpen(true)
             setSidebarOpen(false)

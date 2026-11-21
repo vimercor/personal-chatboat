@@ -89,11 +89,11 @@ def test_list_threads(client: TestClient, conn: sqlite3.Connection) -> None:
     first = create_thread(conn, agent_id)
     second = create_thread(conn, agent_id)
 
-    assert [thread.id for thread in list_threads(conn)] == [first.id, second.id]
+    assert [thread.id for thread in list_threads(conn)] == [second.id, first.id]
 
     response = client.get("/api/threads")
     assert response.status_code == 200, response.text
-    assert [thread["id"] for thread in response.json()] == [first.id, second.id]
+    assert [thread["id"] for thread in response.json()] == [second.id, first.id]
 
 
 def test_get_messages_ordered(client: TestClient, conn: sqlite3.Connection) -> None:

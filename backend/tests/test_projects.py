@@ -142,6 +142,22 @@ def test_delete_unknown_project_is_404(client: TestClient) -> None:
     assert client.delete("/api/projects/999").status_code == 404
 
 
+def test_touch_project_moves_it_to_the_front(client: TestClient, root: Path) -> None:
+    first = client.post("/api/projects", json={"path": str(root / "project-a")}).json()
+    second = client.post("/api/projects", json={"path": str(root / "project-b")}).json()
+
+    response = client.post(f"/api/projects/{first['id']}/touch")
+
+    assert response.status_code == 204
+    names = [project["name"] for project in client.get("/api/projects").json()]
+    assert names == ["project-a", "project-b"]
+    assert second["id"] != first["id"]
+
+
+def test_touch_unknown_project_is_404(client: TestClient) -> None:
+    assert client.post("/api/projects/999/touch").status_code == 404
+
+
 def test_existing_workspaces_are_backfilled_into_projects(
     db_path: Path, root: Path
 ) -> None:
