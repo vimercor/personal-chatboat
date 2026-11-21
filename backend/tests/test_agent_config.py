@@ -79,3 +79,35 @@ def test_list_chat_agents_only_returns_present_files(
         {"model": agent_config.CHAT_MODEL, "variant": "max", "system": "Review."},
     )
     assert agent_config.list_chat_agents() == ["review-chat"]
+
+
+def test_malformed_frontmatter_reads_none(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("OPENCODE_AGENTS_DIR", str(tmp_path))
+    (tmp_path / "ask-chat.md").write_text("---\ndescription: [unclosed\n---\nbody\n")
+    assert agent_config.read_agent("ask-chat") is None
+
+
+def test_none_variant_is_preserved_not_forced(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("OPENCODE_AGENTS_DIR", str(tmp_path))
+    agent_config.write_agent(
+        "ask-chat",
+        {"model": agent_config.CHAT_MODEL, "variant": None, "system": "hi"},
+    )
+    assert agent_config.read_agent("ask-chat")["variant"] is None
+
+
+def test_preserves_unknown_frontmatter_keys(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("OPENCODE_AGENTS_DIR", str(tmp_path))
+    agent_config.write_agent(
+        "ask-chat",
+        {"model": agent_config.CHAT_MODEL, "variant": "high", "system": "hi"},
+    )
+    # Hand-add an extra key, then re-save via the panel-shaped writer.
+    path = tmp_path / "ask-chat.md"
+    path.write_text(path.read_text().replace("model:", "temperature: 0.2\nmodel:"))
+    agent_config.write_agent(
+        "ask-chat",
+        {"model": agent_config.CHAT_MODEL, "variant": "high", "system": "edited"},
+    )
+    meta, _ = agent_config.parse_agent_text(path.read_text())
+    assert meta.get("temperature") == 0.2

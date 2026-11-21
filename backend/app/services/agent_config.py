@@ -27,7 +27,7 @@ DEFAULT_CHAT_AGENT = "ask-chat"
 
 DEFAULT_AGENTS_DIR = Path.home() / ".config/opencode/agents"
 
-_FRONTMATTER_FIELDS = (
+_MANAGED_KEYS = {
     "description",
     "mode",
     "hidden",
@@ -35,7 +35,12 @@ _FRONTMATTER_FIELDS = (
     "variant",
     "permissions",
     "steps",
-)
+}
+
+
+class MalformedAgentError(Exception):
+    """The agent file's frontmatter could not be parsed as a mapping."""
+
 
 
 class UnknownAgentError(Exception):
@@ -65,10 +70,13 @@ def parse_agent_text(text: str) -> tuple[dict[str, Any], str]:
     parts = text.split("---", 2)
     if len(parts) < 3:
         return {}, text.strip()
-    meta = yaml.safe_load(parts[1]) or {}
+    try:
+        meta = yaml.safe_load(parts[1]) or {}
+    except yaml.YAMLError as exc:
+        raise MalformedAgentError("invalid frontmatter") from exc
     if not isinstance(meta, dict):
-        meta = {}
-    return meta, parts[2].lstrip("\n").rstrip()
+        raise MalformedAgentError("frontmatter must be a mapping")
+    return meta, parts[2].lstrip("\n").rstrip("\n")
 
 
 def render_agent_text(data: dict[str, Any], system: str) -> str:
@@ -85,6 +93,10 @@ def render_agent_text(data: dict[str, Any], system: str) -> str:
     }
     if data.get("steps"):
         front["steps"] = int(data["steps"])
+    # Preserve any unrecognized frontmatter keys the file already had.
+    for key, value in data.items():
+        if key not in _MANAGED_KEYS and key not in front and key not in ("name", "system"):
+            front[key] = value
     header = yaml.safe_dump(front, sort_keys=False, default_flow_style=False)
     return f"---\n{header}---\n\n{system.rstrip()}\n"
 
@@ -96,8 +108,12 @@ def read_agent(name: str) -> dict[str, Any] | None:
         text = path.read_text()
     except FileNotFoundError:
         return None
-    meta, system = parse_agent_text(text)
+    try:
+        meta, system = parse_agent_text(text)
+    except MalformedAgentError:
+        return None
     model, _, variant = str(meta.get("model") or "").partition("#")
+    variant = variant or meta.get("variant") or None
     return {
         "name": name,
         "description": meta.get("description") or "",
@@ -120,10 +136,18 @@ def write_agent(name: str, data: dict[str, Any]) -> dict[str, Any]:
         "mode": data.get("mode") or "primary",
         "hidden": bool(data.get("hidden", True)),
         "model": data.get("model") or CHAT_MODEL,
-        "variant": data.get("variant") or CHAT_AGENTS[name],
+        "variant": data.get("variant"),
         "permissions": data.get("permissions") or [],
         "steps": data.get("steps"),
     }
+    extra = {}
+    if path.exists():
+        try:
+            old_meta, _ = parse_agent_text(path.read_text())
+        except MalformedAgentError:
+            old_meta = {}
+        extra = {k: v for k, v in old_meta.items() if k not in _MANAGED_KEYS}
+    merged.update(extra)
     path.write_text(render_agent_text(merged, data.get("system") or ""))
     parsed = read_agent(name)
     assert parsed is not None

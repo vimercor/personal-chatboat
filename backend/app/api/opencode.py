@@ -177,37 +177,41 @@ async def update_chat_agent(name: str, body: AgentUpdateRequest) -> dict:
     """Validate and persist one editable agent to its Markdown file."""
     current = _known_agent(name)
 
-    try:
-        models = await opencode.list_models()
-    except opencode.OpenCodeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
-        ) from exc
+    # Only validate model/variant against the live catalog when they actually
+    # changed: prompt/description-only edits must not require OpenCode to be up.
+    new_variant = body.variant or None
+    if body.model != current["model"] or new_variant != (current["variant"] or None):
+        try:
+            models = await opencode.list_models()
+        except opencode.OpenCodeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+            ) from exc
 
-    match = next(
-        (
-            item
-            for item in models
-            if f"{item.get('providerID')}/{item.get('modelID') or item.get('id')}"
-            == body.model
-        ),
-        None,
-    )
-    if match is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"unknown model: {body.model}",
+        match = next(
+            (
+                item
+                for item in models
+                if f"{item.get('providerID')}/{item.get('modelID') or item.get('id')}"
+                == body.model
+            ),
+            None,
         )
-    variants = {
-        variant.get("id")
-        for variant in (match.get("variants") or [])
-        if isinstance(variant, dict)
-    }
-    if body.variant and body.variant not in variants:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"unknown variant for {body.model}: {body.variant}",
-        )
+        if match is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"unknown model: {body.model}",
+            )
+        variants = {
+            variant.get("id")
+            for variant in (match.get("variants") or [])
+            if isinstance(variant, dict)
+        }
+        if new_variant and new_variant not in variants:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"unknown variant for {body.model}: {new_variant}",
+            )
 
     return agent_config.write_agent(
         name,

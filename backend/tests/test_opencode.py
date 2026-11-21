@@ -1112,3 +1112,43 @@ def test_session_falls_back_to_agent_model(
     monkeypatch.setattr(opencode, "session_info", no_model)
     session = client.get(f"/api/opencode/threads/{thread['id']}/session").json()
     assert session["model"] == "openrouter/deepseek/deepseek-v4.1-flash-1017#high"
+
+
+def test_put_prompt_only_without_catalog(
+    client: TestClient, chat_agents: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A prompt-only edit must not require the live model catalog."""
+    async def boom():
+        raise opencode.OpenCodeError("server down")
+
+    monkeypatch.setattr(opencode, "list_models", boom)
+    response = client.put(
+        "/api/opencode/agents/ask-chat",
+        json={
+            "description": "Ask",
+            "system": "Only the prompt changed.",
+            "model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+            "variant": "high",
+            "permissions": [{"action": "read", "resource": "*", "effect": "allow"}],
+            "steps": 15,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["system"] == "Only the prompt changed."
+
+
+def test_switch_model_persists_variant_and_keeps_agent(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    response = client.post(
+        f"/api/opencode/threads/{thread['id']}/model",
+        json={"model": "openai/gpt-test#high"},
+    )
+    assert response.status_code == 204
+    row = conn.execute(
+        "SELECT model, agent FROM opencode_threads WHERE thread_id = ?",
+        (thread["id"],),
+    ).fetchone()
+    assert row["model"] == "openai/gpt-test#high"
+    assert row["agent"] == "ask-chat"
