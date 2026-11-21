@@ -299,13 +299,13 @@ function UsageLine({ usage }: { usage: Usage }) {
 export function OpenCodeControls({
   threadId,
   disabled,
-  onRunCommand,
+  onCommandSelected,
   onRunSkill,
   onAgentChange,
 }: {
   threadId: number
   disabled: boolean
-  onRunCommand: (name: string) => void
+  onCommandSelected: (name: string) => void
   onRunSkill: (skillId: string) => void
   /** Reports the session's live agent after load and successful switches. */
   onAgentChange?: (agent: string) => void
@@ -467,7 +467,7 @@ export function OpenCodeControls({
         value=""
         disabled={disabled || commands.length === 0}
         onChange={(event) => {
-          if (event.target.value) onRunCommand(event.target.value)
+          if (event.target.value) onCommandSelected(event.target.value)
         }}
       >
         <option value="">Command…</option>

@@ -47,7 +47,7 @@ function setup(overrides: Partial<Parameters<typeof OpenCodeControls>[0]> = {}) 
   const props = {
     threadId: 9,
     disabled: false,
-    onRunCommand: vi.fn(),
+    onCommandSelected: vi.fn(),
     onRunSkill: vi.fn(),
     ...overrides,
   }
@@ -163,7 +163,7 @@ describe('OpenCodeControls', () => {
     const skill = screen.getByLabelText('Use OpenCode skill')
     await userEvent.selectOptions(skill, 'review')
 
-    expect(props.onRunCommand).toHaveBeenCalledWith('init')
+    expect(props.onCommandSelected).toHaveBeenCalledWith('init')
     expect(props.onRunSkill).toHaveBeenCalledWith('review')
     expect(switchOpenCodeModel).not.toHaveBeenCalled()
   })

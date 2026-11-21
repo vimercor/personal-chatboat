@@ -7,8 +7,8 @@ import {
   updateAgent,
 } from './api/agents'
 import { createThread, deleteThread, forkThread, listThreads, renameThread } from './api/threads'
-import { createOpenCodeThread, forkOpenCode, getOpenCodeConfig } from './api/opencode'
-import type { OpenCodeConfig, OpenCodeThreadInput } from './api/opencode'
+import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, parseCommandDraft } from './api/opencode'
+import type { OpenCodeCommand, OpenCodeConfig, OpenCodeThreadInput } from './api/opencode'
 import { addProject, deleteProject, listProjects, touchProject } from './api/projects'
 import { deleteMessage } from './api/chat'
 import { useChat } from './hooks/useChat'
@@ -44,6 +44,7 @@ export default function App() {
   const [openCodeModal, setOpenCodeModal] = useState(false)
   const [addProjectOpen, setAddProjectOpen] = useState(false)
   const [draft, setDraft] = useState('')
+  const [opencodeCommands, setOpencodeCommands] = useState<OpenCodeCommand[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
   const activeThreadId = view.kind === 'session' ? view.threadId : null
@@ -102,6 +103,26 @@ export default function App() {
     })()
   }, [])
 
+  // Slash commands are only meaningful for OpenCode sessions. Load them when
+  // the active engine is OpenCode; other engines clear the list.
+  useEffect(() => {
+    if (engine !== 'opencode') {
+      setOpencodeCommands([])
+      return
+    }
+    let cancelled = false
+    void getOpenCodeCommands()
+      .then((result) => {
+        if (!cancelled) setOpencodeCommands(result.commands)
+      })
+      .catch(() => {
+        // Leave the list empty; unknown slash text is sent as a normal message.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [engine])
+
   const handleNewChat = useCallback(
     async (agent?: Agent) => {
       const chosen = agent ?? agents[0]
@@ -153,9 +174,16 @@ export default function App() {
   const handleSend = useCallback(
     (text: string) => {
       if (activeThreadId === null) return
+      if (engine === 'opencode') {
+        const parsed = parseCommandDraft(text, opencodeCommands)
+        if (parsed) {
+          void chat.runCommand(parsed.name, parsed.args)
+          return
+        }
+      }
       void chat.send(text)
     },
-    [activeThreadId, chat],
+    [activeThreadId, chat, engine, opencodeCommands],
   )
 
   const handleSaveAgent = useCallback(
@@ -409,7 +437,11 @@ export default function App() {
                     <OpenCodeControls
                       threadId={activeThreadId}
                       disabled={chat.isStreaming}
-                      onRunCommand={(name) => void chat.runCommand(name)}
+                      onCommandSelected={(name) =>
+                        setDraft((prev) =>
+                          prev.trim() ? `/${name} ${prev.trim()}` : `/${name} `,
+                        )
+                      }
                       onRunSkill={(skillId) => void chat.runSkill(skillId)}
                       onAgentChange={handleOpenCodeAgentChange}
                     />

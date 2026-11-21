@@ -149,6 +149,22 @@ export function getOpenCodeCommands(): Promise<{ commands: OpenCodeCommand[] }> 
   return getJSON<{ commands: OpenCodeCommand[] }>('/api/opencode/commands')
 }
 
+/**
+ * Parses a composer draft of the form `/name args` when `name` is one of the
+ * known OpenCode commands. Unknown leading slashes (paths, prose) return null
+ * so they are sent as ordinary messages.
+ */
+export function parseCommandDraft(
+  text: string,
+  commands: { name: string }[],
+): { name: string; args: string } | null {
+  const match = /^\/([A-Za-z0-9:_-]+)(?:\s+([\s\S]*))?$/.exec(text.trim())
+  if (!match) return null
+  const name = match[1]
+  if (!commands.some((command) => command.name === name)) return null
+  return { name, args: (match[2] ?? '').trim() }
+}
+
 export function getOpenCodeSkills(): Promise<{ skills: OpenCodeSkill[] }> {
   return getJSON<{ skills: OpenCodeSkill[] }>('/api/opencode/skills')
 }

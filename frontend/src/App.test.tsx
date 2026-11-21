@@ -47,42 +47,48 @@ vi.mock('./api/projects', () => ({
   deleteProject: vi.fn(),
   touchProject: vi.fn().mockResolvedValue(undefined),
 }))
-vi.mock('./api/opencode', () => ({
-  getOpenCodeConfig: vi.fn().mockResolvedValue({
-    workspace: '/sandbox',
-    default_workspace: '/sandbox',
-    allowed_roots: ['/sandbox'],
-    agents: ['ask-chat', 'build-chat'],
-    default_agent: 'ask-chat',
-  }),
-  getOpenCodeAgents: vi.fn().mockResolvedValue({ agents: [] }),
-  createOpenCodeThread: vi.fn(),
-  forkOpenCode: vi.fn(),
-  listFolders: vi.fn().mockResolvedValue({
-    path: '/sandbox',
-    parent: null,
-    roots: ['/sandbox'],
-    entries: [],
-  }),
-  createFolder: vi.fn(),
-  getOpenCodeModels: vi.fn().mockResolvedValue({ models: [] }),
-  getOpenCodeCommands: vi.fn().mockResolvedValue({ commands: [] }),
-  getOpenCodeSkills: vi.fn().mockResolvedValue({ skills: [] }),
-  getOpenCodeState: vi.fn().mockResolvedValue({
-    tool_calls: [],
-    permissions: [],
-    usage: null,
-  }),
-  getOpenCodeSession: vi.fn().mockResolvedValue({
-    thread_id: 10,
-    agent: 'plan',
-    workspace: '/sandbox',
-    model: null,
-  }),
-  switchOpenCodeAgent: vi.fn().mockResolvedValue(undefined),
-  switchOpenCodeModel: vi.fn().mockResolvedValue(undefined),
-  streamOpenCodeChat: vi.fn(),
-}))
+vi.mock('./api/opencode', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./api/opencode')>()
+  return {
+    ...actual,
+    getOpenCodeConfig: vi.fn().mockResolvedValue({
+      workspace: '/sandbox',
+      default_workspace: '/sandbox',
+      allowed_roots: ['/sandbox'],
+      agents: ['ask-chat', 'build-chat'],
+      default_agent: 'ask-chat',
+    }),
+    getOpenCodeAgents: vi.fn().mockResolvedValue({ agents: [] }),
+    createOpenCodeThread: vi.fn(),
+    forkOpenCode: vi.fn(),
+    listFolders: vi.fn().mockResolvedValue({
+      path: '/sandbox',
+      parent: null,
+      roots: ['/sandbox'],
+      entries: [],
+    }),
+    createFolder: vi.fn(),
+    getOpenCodeModels: vi.fn().mockResolvedValue({ models: [] }),
+    getOpenCodeCommands: vi.fn().mockResolvedValue({ commands: [] }),
+    getOpenCodeSkills: vi.fn().mockResolvedValue({ skills: [] }),
+    getOpenCodeState: vi.fn().mockResolvedValue({
+      tool_calls: [],
+      permissions: [],
+      usage: null,
+    }),
+    getOpenCodeSession: vi.fn().mockResolvedValue({
+      thread_id: 10,
+      agent: 'plan',
+      workspace: '/sandbox',
+      model: null,
+    }),
+    switchOpenCodeAgent: vi.fn().mockResolvedValue(undefined),
+    switchOpenCodeModel: vi.fn().mockResolvedValue(undefined),
+    streamOpenCodeChat: vi.fn(),
+    runOpenCodeCommand: vi.fn(),
+    runOpenCodeSkill: vi.fn(),
+  }
+})
 vi.mock('./api/chat', () => ({
   streamChat: vi.fn(),
   redo: vi.fn(),
@@ -216,6 +222,52 @@ describe('App', () => {
       expect(screen.queryAllByText('B', { exact: true }).length).toBeGreaterThan(0)
       expect(screen.queryAllByText('P', { exact: true }).length).toBe(0)
     })
+  })
+
+  it('routes a known slash command draft to runCommand with its arguments', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { getOpenCodeCommands, runOpenCodeCommand, streamOpenCodeChat } =
+      await import('./api/opencode')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeCommands).mockResolvedValue({
+      commands: [{ name: 'init', description: 'Initialize' }],
+    })
+    vi.mocked(runOpenCodeCommand).mockImplementation(() =>
+      (async function* () {})(),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('Code session'))
+
+    // Wait until the commands load into App's state before sending.
+    const commandSelect = (await screen.findByLabelText(
+      'Run OpenCode command',
+    )) as HTMLSelectElement
+    await waitFor(() => expect(commandSelect.options.length).toBe(2))
+
+    const textarea = await screen.findByPlaceholderText('Ask anything…')
+    fireEvent.change(textarea, { target: { value: '/init build the thing' } })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+
+    await waitFor(() => {
+      expect(vi.mocked(runOpenCodeCommand)).toHaveBeenCalledWith(
+        20,
+        'init',
+        'build the thing',
+        expect.any(AbortSignal),
+      )
+    })
+    expect(vi.mocked(streamOpenCodeChat)).not.toHaveBeenCalled()
   })
 
   it('adds a project through the folder picker and filters home', async () => {
