@@ -162,4 +162,4 @@ def test_config_exposes_allowed_roots(client: TestClient, root: Path) -> None:
 
     assert body["allowed_roots"] == [str(root.resolve())]
     assert body["default_workspace"] == str(root.resolve())
-    assert body["agents"] == ["build", "plan"]
+    assert body["agents"] == ["ask-chat", "build-chat", "plan-chat", "review-chat"]

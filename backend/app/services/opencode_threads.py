@@ -13,15 +13,15 @@ from app.providers import opencode
 from app.services import projects as projects_service
 from app.services import threads as threads_service
 from app.services import workspaces
+from app.services.agent_config import CHAT_AGENTS, DEFAULT_CHAT_AGENT
 
 SYSTEM_AGENT_NAME = "OpenCode"
 SYSTEM_AGENT_PROMPT = "Remote OpenCode agent; the real system prompt lives in OpenCode."
 SYSTEM_AGENT_MODEL = "opencode/agent"
 
-# Primary OpenCode agents this app exposes. Every session starts with an
-# explicit ``ask`` ruleset so tools cannot run silently, and so switching from
-# ``plan`` (read-only) to ``build`` mid-session stays guarded.
-ALLOWED_AGENTS = frozenset({"plan", "build"})
+# The chatbot's own editable agents are the only selectable ones. Each session
+# starts with an explicit ``ask`` ruleset so tools cannot run silently.
+ALLOWED_AGENTS = frozenset(CHAT_AGENTS)
 ASK_RULESET = [{"action": "*", "resource": "*", "effect": "ask"}]
 
 
@@ -67,7 +67,7 @@ def _resolve_workspace(workspace: str | None) -> Path:
 
 def _resolve_agent(agent: str | None) -> str:
     """Normalize and validate the requested OpenCode agent name."""
-    name = (agent or "plan").strip().lower() or "plan"
+    name = (agent or DEFAULT_CHAT_AGENT).strip().lower() or DEFAULT_CHAT_AGENT
     if name not in ALLOWED_AGENTS:
         allowed = ", ".join(sorted(ALLOWED_AGENTS))
         raise AgentNotAllowedError(f"agent must be one of: {allowed}; got {name!r}")

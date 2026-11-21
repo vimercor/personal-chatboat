@@ -105,7 +105,7 @@ def test_opencode_thread_is_linked_to_a_project(
 
     response = client.post(
         "/api/opencode/threads",
-        json={"agent": "plan", "workspace": str(root / "project-a")},
+        json={"agent": "ask-chat", "workspace": str(root / "project-a")},
     )
 
     assert response.status_code == 201, response.text

@@ -51,6 +51,28 @@ def conn(db_path: Path):
 
 
 @pytest.fixture
+def chat_agents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the agent files at a temp dir with the four copies seeded."""
+    agents_dir = tmp_path / "agents"
+    monkeypatch.setenv("OPENCODE_AGENTS_DIR", str(agents_dir))
+    from app.services import agent_config
+
+    for name, variant in agent_config.CHAT_AGENTS.items():
+        agent_config.write_agent(
+            name,
+            {
+                "description": f"{name} desc",
+                "model": agent_config.CHAT_MODEL,
+                "variant": variant,
+                "permissions": [{"action": "read", "resource": "*", "effect": "allow"}],
+                "steps": 15,
+                "system": f"You are {name}.",
+            },
+        )
+    return agents_dir
+
+
+@pytest.fixture
 def client(db_path: Path, conn: sqlite3.Connection) -> TestClient:
     app = create_app(Settings(database_path=db_path))
     app.dependency_overrides[get_db] = lambda: conn
@@ -255,7 +277,7 @@ def test_model_ref_includes_variant() -> None:
 
 def _create_thread(client: TestClient, title: str = "Probe") -> dict:
     response = client.post(
-        "/api/opencode/threads", json={"title": title, "agent": "plan"}
+        "/api/opencode/threads", json={"title": title, "agent": "ask-chat"}
     )
     assert response.status_code == 201, response.text
     return response.json()
@@ -301,14 +323,14 @@ def test_create_thread_maps_remote_session(
 
     assert thread["engine"] == "opencode"
     assert thread["title"] == "Plan a trip"
-    assert calls["created"][0]["agent"] == "plan"
+    assert calls["created"][0]["agent"] == "ask-chat"
     assert calls["created"][0]["title"] == "Plan a trip"
 
     mapping = conn.execute(
         "SELECT * FROM opencode_threads WHERE thread_id = ?", (thread["id"],)
     ).fetchone()
     assert mapping["session_id"] == "ses_test"
-    assert mapping["agent"] == "plan"
+    assert mapping["agent"] == "ask-chat"
 
     system_agent = conn.execute(
         "SELECT * FROM agents WHERE name = 'OpenCode'"
@@ -468,11 +490,12 @@ def test_opencode_state_rejects_plain_thread(client: TestClient) -> None:
     assert response.status_code == 404
 
 
-def test_config_exposes_workspace_and_agents(client: TestClient) -> None:
+def test_config_exposes_workspace_and_agents(client: TestClient, chat_agents: Path) -> None:
     response = client.get("/api/opencode/config")
     assert response.status_code == 200
     body = response.json()
-    assert body["agents"] == ["build", "plan"]
+    assert body["agents"] == ["ask-chat", "build-chat", "plan-chat", "review-chat"]
+    assert body["default_agent"] == "ask-chat"
     assert body["workspace"].endswith(".opencode-workspace")
 
 
@@ -643,7 +666,7 @@ def test_workspace_outside_root_is_rejected(
     )
     response = client.post(
         "/api/opencode/threads",
-        json={"agent": "plan", "workspace": str(tmp_path / "outside")},
+        json={"agent": "ask-chat", "workspace": str(tmp_path / "outside")},
     )
     assert response.status_code == 400
     assert "workspace" in response.json()["detail"]
@@ -665,10 +688,10 @@ def test_every_agent_gets_explicit_ask_ruleset(
     client: TestClient, calls: dict
 ) -> None:
     """Plan sessions are guarded too, so plan → build switches stay safe."""
-    _create_thread(client)  # plan
-    client.post("/api/opencode/threads", json={"title": "Build it", "agent": "build"})
+    _create_thread(client)  # ask-chat
+    client.post("/api/opencode/threads", json={"title": "Build it", "agent": "build-chat"})
 
-    assert [call["agent"] for call in calls["created"]] == ["plan", "build"]
+    assert [call["agent"] for call in calls["created"]] == ["ask-chat", "build-chat"]
     assert [call["permissions"] for call in calls["created"]] == [
         opencode_threads_service.ASK_RULESET,
         opencode_threads_service.ASK_RULESET,
@@ -829,14 +852,14 @@ def test_switch_agent_updates_session_and_mapping(
 ) -> None:
     thread = _create_thread(client)
     response = client.post(
-        f"/api/opencode/threads/{thread['id']}/agent", json={"agent": "build"}
+        f"/api/opencode/threads/{thread['id']}/agent", json={"agent": "build-chat"}
     )
     assert response.status_code == 204
-    assert calls["agents"] == [("ses_test", "build")]
+    assert calls["agents"] == [("ses_test", "build-chat")]
     row = conn.execute(
         "SELECT agent FROM opencode_threads WHERE thread_id = ?", (thread["id"],)
     ).fetchone()
-    assert row["agent"] == "build"
+    assert row["agent"] == "build-chat"
 
 
 def test_list_models_commands_and_skills(client: TestClient, calls: dict) -> None:
@@ -993,3 +1016,76 @@ def test_event_bus_shares_one_global_subscription(monkeypatch: pytest.MonkeyPatc
             assert (await anext(second))["data"]["sessionID"] == "ses_b"
 
     asyncio.run(scenario())
+
+
+def test_list_and_get_chat_agents(client: TestClient, chat_agents: Path) -> None:
+    listed = client.get("/api/opencode/agents")
+    assert listed.status_code == 200
+    names = [agent["name"] for agent in listed.json()["agents"]]
+    assert names == ["ask-chat", "build-chat", "plan-chat", "review-chat"]
+
+    one = client.get("/api/opencode/agents/ask-chat")
+    assert one.status_code == 200
+    body = one.json()
+    assert body["system"] == "You are ask-chat."
+    assert body["model"] == "openrouter/deepseek/deepseek-v4.1-flash-1017"
+    assert body["variant"] == "high"
+    assert body["hidden"] is True
+
+
+def test_update_chat_agent_persists(
+    client: TestClient, chat_agents: Path, calls: dict
+) -> None:
+    response = client.put(
+        "/api/opencode/agents/ask-chat",
+        json={
+            "description": "Edited",
+            "system": "New prompt.",
+            "model": "openai/gpt-test",
+            "variant": "high",
+            "permissions": [{"action": "edit", "resource": "*", "effect": "allow"}],
+            "steps": 42,
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["system"] == "New prompt."
+    assert body["model"] == "openai/gpt-test"
+    assert body["variant"] == "high"
+    assert body["steps"] == 42
+    assert (chat_agents / "ask-chat.md").exists()
+
+    reread = client.get("/api/opencode/agents/ask-chat").json()
+    assert reread["system"] == "New prompt."
+
+
+def test_update_rejects_unknown_variant(
+    client: TestClient, chat_agents: Path, calls: dict
+) -> None:
+    response = client.put(
+        "/api/opencode/agents/ask-chat",
+        json={"system": "x", "model": "openai/gpt-test", "variant": "nope"},
+    )
+    assert response.status_code == 400
+    assert "variant" in response.json()["detail"]
+
+
+def test_update_rejects_unknown_model(
+    client: TestClient, chat_agents: Path, calls: dict
+) -> None:
+    response = client.put(
+        "/api/opencode/agents/ask-chat",
+        json={"system": "x", "model": "openai/ghost"},
+    )
+    assert response.status_code == 400
+
+
+def test_unknown_chat_agent_names_return_404(client: TestClient, chat_agents: Path) -> None:
+    assert client.get("/api/opencode/agents/evil").status_code == 404
+    assert (
+        client.put(
+            "/api/opencode/agents/evil",
+            json={"system": "x", "model": "openai/gpt-test"},
+        ).status_code
+        == 404
+    )

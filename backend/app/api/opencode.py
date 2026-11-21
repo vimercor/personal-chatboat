@@ -14,11 +14,10 @@ from app.api.sse import sse_event
 from app.db import get_db
 from app.models import OpenCodeThreadCreate, Thread
 from app.providers import opencode
-from app.services import opencode_chat, opencode_state, workspaces
+from app.services import agent_config, opencode_chat, opencode_state, workspaces
 from app.services import opencode_threads as opencode_threads_service
 from app.services.opencode_chat import EmptyMessageError, RevertTargetError
 from app.services.opencode_threads import (
-    ALLOWED_AGENTS,
     AgentNotAllowedError,
     OpenCodeThreadNotFoundError,
     WorkspaceNotAllowedError,
@@ -100,6 +99,17 @@ class FolderCreateRequest(pydantic.BaseModel):
     name: str
 
 
+class AgentUpdateRequest(pydantic.BaseModel):
+    """Update one of the chatbot's editable OpenCode agents."""
+
+    description: str | None = None
+    system: str | None = None
+    model: str
+    variant: str | None = None
+    permissions: list[dict[str, str]] | None = None
+    steps: int | None = None
+
+
 def _split_model(model: str) -> tuple[str, str, str | None]:
     """Split ``provider/model#variant`` into ``(providerID, modelID, variant)``.
 
@@ -124,14 +134,98 @@ def _model_ref(model: str) -> dict[str, Any]:
 
 @router.get("/config")
 async def opencode_config() -> dict:
-    """Expose workspace roots and supported agents to the thread-creation UI."""
+    """Expose workspace roots and the chatbot's editable agents."""
     workspace = str(workspaces.default_workspace())
     return {
         "workspace": workspace,
         "default_workspace": workspace,
         "allowed_roots": [str(root) for root in workspaces.allowed_roots()],
-        "agents": sorted(ALLOWED_AGENTS),
+        "agents": agent_config.list_chat_agents() or sorted(agent_config.CHAT_AGENTS),
+        "default_agent": agent_config.DEFAULT_CHAT_AGENT,
     }
+
+
+@router.get("/agents")
+async def list_chat_agents() -> dict:
+    """List the chatbot's editable agent copies."""
+    agents = [
+        agent
+        for name in sorted(agent_config.CHAT_AGENTS)
+        for agent in [agent_config.read_agent(name)]
+        if agent is not None
+    ]
+    return {"agents": agents}
+
+
+def _known_agent(name: str) -> dict:
+    if name not in agent_config.CHAT_AGENTS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown agent")
+    agent = agent_config.read_agent(name)
+    if agent is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="agent not found")
+    return agent
+
+
+@router.get("/agents/{name}")
+async def get_chat_agent(name: str) -> dict:
+    """Return one editable agent, including its prompt."""
+    return _known_agent(name)
+
+
+@router.put("/agents/{name}")
+async def update_chat_agent(name: str, body: AgentUpdateRequest) -> dict:
+    """Validate and persist one editable agent to its Markdown file."""
+    current = _known_agent(name)
+
+    try:
+        models = await opencode.list_models()
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+    match = next(
+        (
+            item
+            for item in models
+            if f"{item.get('providerID')}/{item.get('modelID') or item.get('id')}"
+            == body.model
+        ),
+        None,
+    )
+    if match is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"unknown model: {body.model}",
+        )
+    variants = {
+        variant.get("id")
+        for variant in (match.get("variants") or [])
+        if isinstance(variant, dict)
+    }
+    if body.variant and body.variant not in variants:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"unknown variant for {body.model}: {body.variant}",
+        )
+
+    return agent_config.write_agent(
+        name,
+        {
+            "description": current["description"]
+            if body.description is None
+            else body.description,
+            "mode": "primary",
+            "hidden": True,
+            "model": body.model,
+            "variant": body.variant,
+            "permissions": current["permissions"]
+            if body.permissions is None
+            else body.permissions,
+            "steps": current["steps"] if body.steps is None else body.steps,
+            "system": current["system"] if body.system is None else body.system,
+        },
+    )
 
 
 @router.get("/folders")
