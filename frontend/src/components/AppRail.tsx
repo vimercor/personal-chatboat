@@ -78,7 +78,7 @@ export function AppRail({
           {projects.map((project) => {
             const selected = project.id === selectedProjectId
             return (
-              <li key={project.id} className="group flex items-center gap-[var(--space-1)]">
+              <li key={project.id} className="flex items-center gap-[var(--space-1)]">
                 <button
                   type="button"
                   className={itemClass}
@@ -102,7 +102,7 @@ export function AppRail({
                 <button
                   type="button"
                   aria-label={`Remove project ${project.name}`}
-                  className="hidden rounded-[var(--radius-sm)] px-[var(--space-1)] text-xs group-hover:block"
+                  className="shrink-0 rounded-[var(--radius-sm)] px-[var(--space-1)] text-xs"
                   style={{ color: 'var(--ink-muted)' }}
                   onClick={() => {
                     if (
