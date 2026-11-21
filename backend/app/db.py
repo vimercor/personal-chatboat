@@ -1,6 +1,7 @@
 """SQLite access: schema creation, default-agent seed, and the FastAPI dependency."""
 
 import sqlite3
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -206,6 +207,8 @@ def init_db(path: Path) -> None:
 
 
 _db_path: Path | None = None
+_initialized_paths: set[Path] = set()
+_init_lock = threading.Lock()
 
 
 def set_db_path(path: Path) -> None:
@@ -214,10 +217,25 @@ def set_db_path(path: Path) -> None:
     _db_path = path
 
 
+def ensure_initialized(path: Path) -> None:
+    """Run :func:`init_db` once per path, re-initializing a deleted file.
+
+    ``get_db`` would otherwise replay the full schema/migration script on
+    every request. The ``exists`` check keeps the old guarantee that a
+    deleted-and-recreated database file is set up again.
+    """
+    if path in _initialized_paths and path.exists():
+        return
+    with _init_lock:
+        if path not in _initialized_paths or not path.exists():
+            init_db(path)
+            _initialized_paths.add(path)
+
+
 def get_db() -> Iterator[sqlite3.Connection]:
     """FastAPI dependency yielding a connection for one request."""
     path = _db_path or settings.database_path
-    init_db(path)  # idempotent; also covers a deleted/recreated DB file
+    ensure_initialized(path)
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")

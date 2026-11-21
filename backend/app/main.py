@@ -13,7 +13,7 @@ from app.api.opencode import router as opencode_router
 from app.api.projects import router as projects_router
 from app.api.threads import router as threads_router
 from app.config import Settings
-from app.db import init_db, set_db_path
+from app.db import ensure_initialized, set_db_path
 from app.services.chat import mark_stale_streaming_interrupted
 
 
@@ -22,7 +22,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        init_db(settings.database_path)
+        ensure_initialized(settings.database_path)
         set_db_path(settings.database_path)
         conn = sqlite3.connect(settings.database_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
