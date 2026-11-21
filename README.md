@@ -14,6 +14,10 @@ agents, backed by FastAPI + SQLite and a React 19 + Vite frontend.
   tail of the conversation).
 - **Agents** — create/edit/delete assistants with their own system prompt,
   model, and temperature. Deleting an agent that is in use is blocked (409).
+- **OpenCode agents** — four editable copies (`ask-chat`, `plan-chat`,
+  `build-chat`, `review-chat`) of your OpenCode agents, hidden from the TUI.
+  Edit prompt, model, reasoning variant, and permission rules in **Settings →
+  OpenCode agents**. Model variants are selectable per session too.
 - **Projects & sessions** — the left rail lists projects (real folders). The
   home view is a searchable, date-grouped session list; **Add project** and the
   folder picker can browse allowed roots and create folders. Local chats and
@@ -43,6 +47,7 @@ Then edit `.env`:
 | `DATABASE_PATH`       | SQLite file path (default `./app.sqlite3`)                     |
 | `OPENCODE_WORKSPACE`  | Default folder for new OpenCode sessions; always allowed      |
 | `OPENCODE_ALLOWED_ROOTS` | Folders the picker may browse, `:`-separated (default `~`)  |
+| `OPENCODE_AGENTS_DIR` | Where the editable `*-chat.md` agents live (default `~/.config/opencode/agents`) |
 
 ## Run the backend
 
@@ -55,6 +60,13 @@ uv run uvicorn app.main:app --reload
 The API is served on `http://localhost:8000`. On first launch the SQLite
 database is created automatically and seeded with a default **Assistant**
 agent.
+
+To (re)create the four editable OpenCode agents from your live OpenCode
+server, run once:
+
+```sh
+cd backend && uv run python scripts/seed_chat_agents.py
+```
 
 ## Run the frontend
 
@@ -77,6 +89,8 @@ so no CORS setup is needed — keep the backend running alongside it.
 | `GET/POST /api/threads`                      | List / create threads            |
 | `GET/POST /api/projects`                     | List / register projects (folders) |
 | `GET/POST /api/opencode/folders`             | Browse / create folders in allowed roots |
+| `GET /api/opencode/agents`                   | List editable OpenCode agents    |
+| `GET/PUT /api/opencode/agents/{name}`        | Read / update one editable agent |
 | `GET /api/threads/{id}/messages`             | Messages in a thread             |
 | `POST /api/enhance`                          | Prompt enhancement rewrite       |
 | `POST /api/chat`                             | Send a message (`{thread_id, text}`) — SSE stream |

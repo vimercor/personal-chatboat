@@ -151,7 +151,16 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
 
     async def fake_list_agents():
         return [
-            {"id": "ask-chat", "mode": "primary", "hidden": True},
+            {
+                "id": "ask-chat",
+                "mode": "primary",
+                "hidden": True,
+                "model": {
+                    "id": "deepseek/deepseek-v4.1-flash-1017",
+                    "providerID": "openrouter",
+                    "variant": "high",
+                },
+            },
             {"id": "build", "mode": "primary", "hidden": False},
         ]
 
@@ -1089,3 +1098,17 @@ def test_unknown_chat_agent_names_return_404(client: TestClient, chat_agents: Pa
         ).status_code
         == 404
     )
+
+
+def test_session_falls_back_to_agent_model(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """V2 session info omits the model; derive it from the agent catalog."""
+    thread = _create_thread(client)
+
+    async def no_model(_session_id: str):
+        return {"id": "ses_test", "agent": "ask-chat"}
+
+    monkeypatch.setattr(opencode, "session_info", no_model)
+    session = client.get(f"/api/opencode/threads/{thread['id']}/session").json()
+    assert session["model"] == "openrouter/deepseek/deepseek-v4.1-flash-1017#high"

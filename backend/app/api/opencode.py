@@ -498,6 +498,17 @@ async def get_session(thread_id: int, conn: Conn) -> dict:
     except OpenCodeThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     model = mapping["model"]
+    if not model:
+        # V2 sessions don't echo the agent's model, so read it from the agent.
+        try:
+            agents = await opencode.list_agents()
+            match = next(
+                (item for item in agents if item.get("id") == mapping["agent"]), None
+            )
+            if match:
+                model = opencode_threads_service._model_ref(match.get("model")) or model
+        except opencode.OpenCodeError:
+            pass
     try:
         info = await opencode.session_info(str(mapping["session_id"]))
         model = opencode_threads_service._model_ref(info.get("model")) or model
