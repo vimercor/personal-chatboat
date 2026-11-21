@@ -52,8 +52,10 @@ vi.mock('./api/opencode', () => ({
     workspace: '/sandbox',
     default_workspace: '/sandbox',
     allowed_roots: ['/sandbox'],
-    agents: ['build', 'plan'],
+    agents: ['ask-chat', 'build-chat'],
+    default_agent: 'ask-chat',
   }),
+  getOpenCodeAgents: vi.fn().mockResolvedValue({ agents: [] }),
   createOpenCodeThread: vi.fn(),
   forkOpenCode: vi.fn(),
   listFolders: vi.fn().mockResolvedValue({
@@ -209,7 +211,7 @@ describe('App', () => {
 
     // Switch the session's agent and the badge follows.
     const agentSelect = await screen.findByLabelText('OpenCode agent')
-    await userEvent.selectOptions(agentSelect, 'build')
+    await userEvent.selectOptions(agentSelect, 'build-chat')
     await waitFor(() => {
       expect(screen.queryAllByText('B', { exact: true }).length).toBeGreaterThan(0)
       expect(screen.queryAllByText('P', { exact: true }).length).toBe(0)

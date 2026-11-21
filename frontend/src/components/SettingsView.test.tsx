@@ -4,6 +4,10 @@ import userEvent from '@testing-library/user-event'
 import { SettingsView } from './SettingsView'
 import type { Agent, Thread } from '../types'
 
+vi.mock('./OpenCodeAgentPanel', () => ({
+  OpenCodeAgentPanel: () => <div data-testid="opencode-agent-panel" />,
+}))
+
 const agent: Agent = {
   id: 1,
   name: 'Assistant',
@@ -29,7 +33,8 @@ function setup(overrides: Partial<Parameters<typeof SettingsView>[0]> = {}) {
       workspace: '/home/vito',
       default_workspace: '/home/vito/.opencode-workspace',
       allowed_roots: ['/home/vito'],
-      agents: ['build', 'plan'],
+      agents: ['ask-chat', 'build-chat', 'plan-chat', 'review-chat'],
+      default_agent: 'ask-chat',
     },
     onNewChat: vi.fn(),
     onNewAgent: vi.fn(),
@@ -54,6 +59,7 @@ describe('SettingsView', () => {
     expect(screen.getByText('Assistant')).toBeTruthy()
     expect(screen.getByText('/home/vito/.opencode-workspace')).toBeTruthy()
     expect(screen.getByText('/home/vito')).toBeTruthy()
+    expect(screen.getByTestId('opencode-agent-panel')).toBeTruthy()
   })
 
   it('test_agent_actions_are_wired', async () => {

@@ -12,6 +12,7 @@ vi.mock('../api/opencode', () => ({
         providerID: 'openai',
         modelID: 'gpt-test',
         status: 'active',
+        variants: ['low', 'high'],
       },
     ],
   }),
@@ -23,13 +24,14 @@ vi.mock('../api/opencode', () => ({
   }),
   getOpenCodeConfig: vi.fn().mockResolvedValue({
     workspace: '/tmp',
-    agents: ['build', 'plan'],
+    agents: ['ask-chat', 'build-chat'],
+    default_agent: 'ask-chat',
   }),
   getOpenCodeSession: vi.fn().mockResolvedValue({
     thread_id: 9,
-    agent: 'plan',
+    agent: 'ask-chat',
     workspace: '/tmp',
-    model: 'openai/gpt-test',
+    model: 'openai/gpt-test#high',
   }),
   switchOpenCodeAgent: vi.fn().mockResolvedValue(undefined),
   switchOpenCodeModel: vi.fn().mockResolvedValue(undefined),
@@ -64,12 +66,12 @@ describe('OpenCodeControls', () => {
     setup()
 
     const agent = (await screen.findByLabelText('OpenCode agent')) as HTMLSelectElement
-    await waitFor(() => expect(agent.value).toBe('plan'))
+    await waitFor(() => expect(agent.value).toBe('ask-chat'))
 
-    await userEvent.selectOptions(agent, 'build')
+    await userEvent.selectOptions(agent, 'build-chat')
 
-    await waitFor(() => expect(switchOpenCodeAgent).toHaveBeenCalledWith(9, 'build'))
-    expect(agent.value).toBe('build')
+    await waitFor(() => expect(switchOpenCodeAgent).toHaveBeenCalledWith(9, 'build-chat'))
+    expect(agent.value).toBe('build-chat')
   })
 
   it('test_model_picker_switches_the_session_model', async () => {
@@ -88,12 +90,12 @@ describe('OpenCodeControls', () => {
     setup()
 
     const agent = (await screen.findByLabelText('OpenCode agent')) as HTMLSelectElement
-    await waitFor(() => expect(agent.value).toBe('plan'))
+    await waitFor(() => expect(agent.value).toBe('ask-chat'))
 
-    await userEvent.selectOptions(agent, 'build')
+    await userEvent.selectOptions(agent, 'build-chat')
 
     expect(await screen.findByText('agent locked')).toBeTruthy()
-    expect(agent.value).toBe('plan')
+    expect(agent.value).toBe('ask-chat')
     // Session fetch still happened once for the initial state.
     expect(getOpenCodeSession).toHaveBeenCalledWith(9)
   })
@@ -103,12 +105,12 @@ describe('OpenCodeControls', () => {
     const onAgentChange = props.onAgentChange as ReturnType<typeof vi.fn>
 
     const agent = (await screen.findByLabelText('OpenCode agent')) as HTMLSelectElement
-    await waitFor(() => expect(agent.value).toBe('plan'))
-    await waitFor(() => expect(onAgentChange).toHaveBeenCalledWith('plan'))
+    await waitFor(() => expect(agent.value).toBe('ask-chat'))
+    await waitFor(() => expect(onAgentChange).toHaveBeenCalledWith('ask-chat'))
 
-    await userEvent.selectOptions(agent, 'build')
+    await userEvent.selectOptions(agent, 'build-chat')
 
-    await waitFor(() => expect(onAgentChange).toHaveBeenLastCalledWith('build'))
+    await waitFor(() => expect(onAgentChange).toHaveBeenLastCalledWith('build-chat'))
   })
 
   it('does not report the agent when a switch fails', async () => {
@@ -117,13 +119,26 @@ describe('OpenCodeControls', () => {
     const onAgentChange = props.onAgentChange as ReturnType<typeof vi.fn>
 
     const agent = (await screen.findByLabelText('OpenCode agent')) as HTMLSelectElement
-    await waitFor(() => expect(agent.value).toBe('plan'))
+    await waitFor(() => expect(agent.value).toBe('ask-chat'))
     onAgentChange.mockClear()
 
-    await userEvent.selectOptions(agent, 'build')
+    await userEvent.selectOptions(agent, 'build-chat')
 
     expect(await screen.findByText('agent locked')).toBeTruthy()
-    expect(onAgentChange).not.toHaveBeenCalledWith('build')
+    expect(onAgentChange).not.toHaveBeenCalledWith('build-chat')
+  })
+
+  it('test_variant_picker_switches_with_model', async () => {
+    setup()
+
+    const variant = (await screen.findByLabelText('OpenCode variant')) as HTMLSelectElement
+    await waitFor(() => expect(variant.value).toBe('high'))
+
+    await userEvent.selectOptions(variant, 'low')
+
+    await waitFor(() =>
+      expect(switchOpenCodeModel).toHaveBeenCalledWith(9, 'openai/gpt-test#low'),
+    )
   })
 
   it('test_commands_and_skills_are_offered', async () => {

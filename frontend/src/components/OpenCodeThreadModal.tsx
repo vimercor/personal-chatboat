@@ -16,8 +16,8 @@ export function OpenCodeThreadModal({
   onCreate,
   onClose,
 }: OpenCodeThreadModalProps) {
-  const [agent, setAgent] = useState('plan')
-  const [agents, setAgents] = useState<string[]>(['plan', 'build'])
+  const [agent, setAgent] = useState('ask-chat')
+  const [agents, setAgents] = useState<string[]>(['ask-chat'])
   const [workspace, setWorkspace] = useState(initialWorkspace ?? '')
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -29,6 +29,7 @@ export function OpenCodeThreadModal({
       try {
         const config = await getOpenCodeConfig()
         setAgents(config.agents)
+        setAgent(config.default_agent ?? config.agents[0] ?? 'ask-chat')
         if (!initialWorkspace) {
           setWorkspace(config.default_workspace ?? config.workspace)
         }

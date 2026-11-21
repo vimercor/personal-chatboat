@@ -7,7 +7,7 @@ import type {
   ToolCall,
   Usage,
 } from '../types'
-import { getJSON, postJSON, postVoid } from './client'
+import { getJSON, postJSON, postVoid, putJSON } from './client'
 import { streamSSE } from './chat'
 
 export interface OpenCodeThreadInput {
@@ -21,6 +21,7 @@ export interface OpenCodeConfig {
   default_workspace?: string
   allowed_roots?: string[]
   agents: string[]
+  default_agent?: string
 }
 
 export interface FolderEntry {
@@ -41,6 +42,34 @@ export interface OpenCodeModel {
   providerID: string
   modelID: string
   status?: string
+  variants?: string[]
+}
+
+export interface PermissionRule {
+  action: string
+  resource: string
+  effect: 'allow' | 'ask' | 'deny'
+}
+
+export interface OpenCodeAgent {
+  name: string
+  description: string
+  mode: string
+  hidden: boolean
+  model: string
+  variant: string | null
+  permissions: PermissionRule[]
+  steps: number | null
+  system: string
+}
+
+export interface OpenCodeAgentInput {
+  description: string
+  system: string
+  model: string
+  variant: string | null
+  permissions: PermissionRule[]
+  steps: number | null
 }
 
 export interface OpenCodeCommand {
@@ -79,6 +108,21 @@ export function createOpenCodeThread(
 
 export function getOpenCodeConfig(): Promise<OpenCodeConfig> {
   return getJSON<OpenCodeConfig>('/api/opencode/config')
+}
+
+export function getOpenCodeAgents(): Promise<{ agents: OpenCodeAgent[] }> {
+  return getJSON<{ agents: OpenCodeAgent[] }>('/api/opencode/agents')
+}
+
+export function getOpenCodeAgent(name: string): Promise<OpenCodeAgent> {
+  return getJSON<OpenCodeAgent>(`/api/opencode/agents/${encodeURIComponent(name)}`)
+}
+
+export function updateOpenCodeAgent(
+  name: string,
+  input: OpenCodeAgentInput,
+): Promise<OpenCodeAgent> {
+  return putJSON<OpenCodeAgent>(`/api/opencode/agents/${encodeURIComponent(name)}`, input)
 }
 
 export function listFolders(path?: string): Promise<FolderListing> {

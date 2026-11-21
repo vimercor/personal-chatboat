@@ -20,7 +20,8 @@ describe('OpenCodeThreadModal', () => {
       workspace: '/sandbox',
       default_workspace: '/sandbox',
       allowed_roots: ['/sandbox'],
-      agents: ['build', 'plan'],
+      agents: ['ask-chat', 'build-chat'],
+      default_agent: 'ask-chat',
     })
     vi.mocked(listFolders).mockImplementation(async (path?: string) =>
       path === '/sandbox/project'
@@ -46,7 +47,7 @@ describe('OpenCodeThreadModal', () => {
 
     await waitFor(() => expect(screen.getByDisplayValue('/sandbox')).toBeTruthy())
 
-    await userEvent.selectOptions(screen.getByLabelText(/agent/i), 'build')
+    await userEvent.selectOptions(screen.getByLabelText(/agent/i), 'build-chat')
     await userEvent.click(screen.getByRole('button', { name: /browse/i }))
     await userEvent.click(
       await screen.findByRole('button', { name: 'Open folder project' }),
@@ -56,7 +57,7 @@ describe('OpenCodeThreadModal', () => {
 
     await waitFor(() =>
       expect(onCreate).toHaveBeenCalledWith({
-        agent: 'build',
+        agent: 'build-chat',
         workspace: '/sandbox/project',
         title: undefined,
       }),

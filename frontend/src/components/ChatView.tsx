@@ -309,6 +309,7 @@ export function OpenCodeControls({
   const [agents, setAgents] = useState<string[]>([])
   const [agent, setAgent] = useState('')
   const [model, setModel] = useState('')
+  const [variant, setVariant] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -327,7 +328,9 @@ export function OpenCodeControls({
         setSkills(skillList.skills)
         setAgents(config.agents)
         setAgent(session.agent)
-        setModel(session.model ?? '')
+        const [base, selectedVariant = ''] = (session.model ?? '').split('#')
+        setModel(base)
+        setVariant(selectedVariant)
         onAgentChange?.(session.agent)
       })
       .catch((err: unknown) => {
@@ -340,13 +343,27 @@ export function OpenCodeControls({
     }
   }, [threadId, onAgentChange])
 
+  const variants =
+    models.find((item) => item.id === model)?.variants ?? []
+
   async function handleModelChange(next: string) {
     setModel(next)
+    setVariant('')
     setError(null)
     try {
       await switchOpenCodeModel(threadId, next)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not switch model')
+    }
+  }
+
+  async function handleVariantChange(next: string) {
+    setVariant(next)
+    setError(null)
+    try {
+      await switchOpenCodeModel(threadId, next ? `${model}#${next}` : model)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not switch variant')
     }
   }
 
@@ -401,6 +418,26 @@ export function OpenCodeControls({
           ))}
         </select>
       </label>
+      {variants.length > 0 && (
+        <label className="flex items-center gap-1" style={{ color: 'var(--ink-muted)' }}>
+          Variant
+          <select
+            aria-label="OpenCode variant"
+            className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
+            style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+            value={variant}
+            disabled={disabled}
+            onChange={(event) => void handleVariantChange(event.target.value)}
+          >
+            <option value="">Default</option>
+            {variants.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <select
         aria-label="Run OpenCode command"
         className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
