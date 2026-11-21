@@ -50,6 +50,14 @@ EVENT_TYPES = (
 class OpenCodeError(Exception):
     """The OpenCode server is unreachable, unauthenticated, or returned an error."""
 
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class PermissionGoneError(OpenCodeError):
+    """The remote permission request no longer exists (expired or restarted)."""
+
 
 def _service() -> tuple[str, str]:
     """Return (base_url, password) from settings or the service registration."""
@@ -110,7 +118,8 @@ async def _request(
     if response.status_code >= 400:
         raise OpenCodeError(
             f"OpenCode {method} {path} returned HTTP {response.status_code}: "
-            f"{response.text[:300]}"
+            f"{response.text[:300]}",
+            status_code=response.status_code,
         )
     if response.status_code == 204 or not response.content:
         return None
@@ -163,11 +172,16 @@ async def interrupt(session_id: str) -> None:
 
 async def reply_permission(session_id: str, request_id: str, decision: str) -> None:
     """Answer a pending permission request (once | always | reject)."""
-    await _request(
-        "POST",
-        f"/api/session/{session_id}/permission/{request_id}/reply",
-        json_body={"decision": decision},
-    )
+    try:
+        await _request(
+            "POST",
+            f"/api/session/{session_id}/permission/{request_id}/reply",
+            json_body={"decision": decision},
+        )
+    except OpenCodeError as exc:
+        if exc.status_code == 404:
+            raise PermissionGoneError(str(exc), status_code=404) from exc
+        raise
 
 
 async def delete_session(session_id: str) -> None:

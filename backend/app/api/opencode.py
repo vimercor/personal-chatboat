@@ -421,6 +421,13 @@ async def reply_permission(
         await opencode.reply_permission(
             str(mapping["session_id"]), body.request_id, body.decision
         )
+    except opencode.PermissionGoneError:
+        # The remote request expired (OpenCode restarted). Clearing the
+        # local row prevents a permanent dead-end card.
+        opencode_state.resolve_permission(
+            conn, thread_id, body.request_id, body.decision
+        )
+        return
     except opencode.OpenCodeError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)

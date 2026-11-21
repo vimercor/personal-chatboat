@@ -11,7 +11,7 @@ import app.providers.opencode as opencode
 from app.config import Settings
 from app.db import get_db, init_db
 from app.main import create_app
-from app.services import opencode_chat
+from app.services import opencode_chat, opencode_state
 from app.services import opencode_threads as opencode_threads_service
 
 
@@ -429,6 +429,66 @@ def test_permission_request_is_surfaced_and_replied(
             "decision": "once",
         }
     ]
+
+
+def test_reply_permission_maps_http_404_to_permission_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def gone(*args, **kwargs):
+        raise opencode.OpenCodeError(
+            "OpenCode POST ... returned HTTP 404: PermissionNotFoundError",
+            status_code=404,
+        )
+
+    monkeypatch.setattr(opencode, "_request", gone)
+    with pytest.raises(opencode.PermissionGoneError):
+        asyncio.run(opencode.reply_permission("ses_test", "per_gone", "reject"))
+
+
+def test_permission_reply_clears_local_row_when_remote_request_is_gone(
+    client: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    opencode_state.upsert_permission(
+        conn, thread["id"], "per_gone", "shell", ["echo hi"], None, "pending"
+    )
+
+    async def gone(session_id, request_id, decision):
+        raise opencode.PermissionGoneError("PermissionNotFoundError", status_code=404)
+
+    monkeypatch.setattr(opencode, "reply_permission", gone)
+    reply = client.post(
+        f"/api/opencode/permissions/{thread['id']}",
+        json={"request_id": "per_gone", "decision": "reject"},
+    )
+    assert reply.status_code == 204
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["permissions"] == [
+        {
+            "id": "per_gone",
+            "action": "shell",
+            "resources": ["echo hi"],
+            "message": None,
+            "status": "resolved",
+            "decision": "reject",
+        }
+    ]
+
+
+def test_permission_reply_keeps_503_for_other_errors(
+    client: TestClient, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+
+    async def broken(session_id, request_id, decision):
+        raise opencode.OpenCodeError("OpenCode POST ... returned HTTP 500")
+
+    monkeypatch.setattr(opencode, "reply_permission", broken)
+    reply = client.post(
+        f"/api/opencode/permissions/{thread['id']}",
+        json={"request_id": "per_fail", "decision": "once"},
+    )
+    assert reply.status_code == 503
 
 
 def test_tool_call_events_are_forwarded(
