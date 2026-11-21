@@ -4,6 +4,7 @@ import { render, screen, waitFor, fireEvent, act, cleanup } from '@testing-libra
 import userEvent from '@testing-library/user-event'
 import { beforeEach } from 'vitest'
 import App from './App'
+import { ApiError } from './api/client'
 import type { Agent, ChatEvent, Message, Thread } from './types'
 
 /** Generator that yields events then blocks until the signal aborts, then throws AbortError. */
@@ -212,6 +213,113 @@ describe('App', () => {
     await waitFor(() => {
       expect(screen.queryAllByText('B', { exact: true }).length).toBeGreaterThan(0)
       expect(screen.queryAllByText('P', { exact: true }).length).toBe(0)
+    })
+  })
+
+  it('adds a project through the folder picker and filters home', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listProjects, addProject } = await import('./api/projects')
+    const { listFolders } = await import('./api/opencode')
+    const createdProject = {
+      id: 7,
+      name: 'project-a',
+      path: '/sandbox/project-a',
+      created_at: '2026-01-01T00:00:00Z',
+      last_opened_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects)
+      .mockResolvedValueOnce([]) // initial load: no projects yet
+      .mockResolvedValueOnce([createdProject]) // after addProject
+    vi.mocked(addProject).mockResolvedValue(createdProject)
+    vi.mocked(listFolders).mockImplementation(async (path?: string) => ({
+      path: path ?? '/sandbox',
+      parent: null,
+      roots: ['/sandbox'],
+      entries:
+        (path ?? '/sandbox') === '/sandbox'
+          ? [{ name: 'project-a', path: '/sandbox/project-a' }]
+          : [],
+    }))
+
+    render(<App />)
+
+    // Rail → Add project → browse into project-a → select it.
+    await userEvent.click(
+      (await screen.findAllByRole('button', { name: 'Add project' }))[0],
+    )
+    await userEvent.click(await screen.findByText('project-a'))
+    await userEvent.click(screen.getByRole('button', { name: 'Select folder' }))
+
+    await waitFor(() => {
+      expect(vi.mocked(addProject)).toHaveBeenCalledWith('/sandbox/project-a')
+    })
+    // Home now filters on the new project.
+    expect(await screen.findByText('/sandbox/project-a')).toBeTruthy()
+
+    // Opening the new-session modal preselects the filtered project folder.
+    await userEvent.click(screen.getByRole('button', { name: '+ New session' }))
+    const workspace = await screen.findByLabelText('Workspace') as HTMLInputElement
+    expect(workspace.value).toBe('/sandbox/project-a')
+  })
+
+  it('selecting a project and a project thread touches the project', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listProjects, touchProject } = await import('./api/projects')
+    const { listThreads } = await import('./api/threads')
+    const project = {
+      id: 7,
+      name: 'project-a',
+      path: '/sandbox/project-a',
+      created_at: '2026-01-01T00:00:00Z',
+      last_opened_at: '2026-01-01T00:00:00Z',
+    }
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      project_id: 7,
+      project_name: 'project-a',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([project])
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+
+    render(<App />)
+
+    // Selecting the project in the rail bumps its recency.
+    await userEvent.click(await screen.findByRole('button', { name: 'project-a' }))
+    await waitFor(() => {
+      expect(vi.mocked(touchProject)).toHaveBeenCalledWith(7)
+    })
+
+    // Opening a thread that belongs to the project bumps it again.
+    await userEvent.click(await screen.findByText('Code session'))
+    await waitFor(() => {
+      expect(vi.mocked(touchProject)).toHaveBeenCalledWith(7)
+    })
+  })
+
+  it('surfaces the 409 detail when deleting an agent in use', async () => {
+    const { listAgents, deleteAgent } = await import('./api/agents')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(deleteAgent).mockRejectedValue(
+      new ApiError(409, 'Agent is in use by existing chats'),
+    )
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Delete agent Assistant' }),
+    )
+
+    await waitFor(() => {
+      expect(alert).toHaveBeenCalledWith('Agent is in use by existing chats')
     })
   })
 })
