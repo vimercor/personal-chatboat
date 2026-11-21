@@ -956,6 +956,62 @@ def test_fork_copies_messages_and_maps_new_session(
     assert {r["remote_message_id"] for r in mappings} == {"msg_fu1", "msg_fa1"}
 
 
+def test_fork_skips_unmapped_row_and_uses_next_mapped_one(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    u1 = opencode_chat._insert_message(conn, thread["id"], "user", "q1", "complete")
+    a1 = opencode_chat._insert_message(conn, thread["id"], "assistant", "a1", "complete")
+    # Unmapped row: the aborted turn's user message.
+    opencode_chat._insert_message(conn, thread["id"], "user", "q2", "complete")
+    a2 = opencode_chat._insert_message(conn, thread["id"], "assistant", "a2", "complete")
+    opencode_state.upsert_message_mapping(conn, thread["id"], u1, "m_u1", "user")
+    opencode_state.upsert_message_mapping(conn, thread["id"], a1, "m_a1", "assistant")
+    opencode_state.upsert_message_mapping(conn, thread["id"], a2, "m_a2", "assistant")
+    conn.commit()
+    calls["transcripts"]["ses_fork"] = [
+        {"type": "user", "id": "mf_u1"},
+        {"type": "assistant", "id": "mf_a1"},
+    ]
+
+    response = client.post(
+        f"/api/opencode/threads/{thread['id']}/fork", json={"message_id": a1}
+    )
+    assert response.status_code == 201, response.text
+    assert calls["forks"] == [("ses_test", "m_a2")]
+    copied = conn.execute(
+        "SELECT role, content FROM messages WHERE thread_id = ? ORDER BY id",
+        (response.json()["id"],),
+    ).fetchall()
+    assert [(r["role"], r["content"]) for r in copied] == [
+        ("user", "q1"),
+        ("assistant", "a1"),
+    ]
+
+
+def test_fork_falls_back_to_end_when_no_later_mapping(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    u1 = opencode_chat._insert_message(conn, thread["id"], "user", "q1", "complete")
+    a1 = opencode_chat._insert_message(conn, thread["id"], "assistant", "a1", "complete")
+    # Unmapped row with no later mappings at all.
+    opencode_chat._insert_message(conn, thread["id"], "user", "q2", "complete")
+    opencode_state.upsert_message_mapping(conn, thread["id"], u1, "m_u1", "user")
+    opencode_state.upsert_message_mapping(conn, thread["id"], a1, "m_a1", "assistant")
+    conn.commit()
+    calls["transcripts"]["ses_fork"] = [
+        {"type": "user", "id": "mf_u1"},
+        {"type": "assistant", "id": "mf_a1"},
+    ]
+
+    response = client.post(
+        f"/api/opencode/threads/{thread['id']}/fork", json={"message_id": a1}
+    )
+    assert response.status_code == 201, response.text
+    assert calls["forks"] == [("ses_test", None)]
+
+
 def test_switch_agent_updates_session_and_mapping(
     client: TestClient, conn: sqlite3.Connection, calls: dict
 ) -> None:

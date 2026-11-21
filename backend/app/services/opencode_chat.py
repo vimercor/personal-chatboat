@@ -549,17 +549,20 @@ async def fork(conn: sqlite3.Connection, thread_id: int, message_id: int) -> Thr
     if target is None:
         raise RevertTargetError("Fork target does not exist in this thread.")
 
-    # Fork "before" the next message so the target message is included, matching
-    # the local fork semantics (copy everything up to and including the target).
-    next_row = conn.execute(
-        "SELECT id FROM messages WHERE thread_id = ? AND id > ? ORDER BY id LIMIT 1",
+    # Fork "before" the first message after the target that has a remote mapping,
+    # so the target is included (matching local fork semantics) and unmapped rows
+    # left behind by an interrupted/failed turn are skipped. If nothing after the
+    # target is mapped, fork at the end.
+    rows_after = conn.execute(
+        "SELECT id FROM messages WHERE thread_id = ? AND id > ? ORDER BY id",
         (thread_id, message_id),
-    ).fetchone()
+    ).fetchall()
     before: str | None = None
-    if next_row is not None:
-        before = opencode_state.get_remote_message_id(conn, int(next_row["id"]))
-        if before is None:
-            raise RevertTargetError("Fork boundary has no remote mapping.")
+    for row in rows_after:
+        remote = opencode_state.get_remote_message_id(conn, int(row["id"]))
+        if remote is not None:
+            before = remote
+            break
 
     forked = await opencode.fork_session(str(mapping["session_id"]), before)
     new_session_id = str(forked.get("id") or "")
