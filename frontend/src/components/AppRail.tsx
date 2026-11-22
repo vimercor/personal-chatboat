@@ -1,5 +1,6 @@
-/** Left rail: projects, add project, settings, and help. */
-import type { Project } from '../types'
+/** Left rail: projects, their folders, add project, settings, and help. */
+import { useState } from 'react'
+import type { Folder, Project } from '../types'
 
 export type RailSection = 'home' | 'settings' | 'help'
 
@@ -7,12 +8,22 @@ export interface AppRailProps {
   projects: Project[]
   selectedProjectId: number | null
   section: RailSection
+  folders: Folder[]
+  /** Unfiled session count per project id. */
+  unfiledCounts: Record<number, number>
+  selectedFolderId: number | null
+  folderFilter: number | 'unfiled' | null
   onHome: () => void
   onSelectProject: (projectId: number | null) => void
   onAddProject: () => void
   onSettings: () => void
   onHelp: () => void
   onDeleteProject: (project: Project) => void | Promise<void>
+  onSelectFolder: (projectId: number, folderId: number) => void
+  onSelectUnfiled: (projectId: number) => void
+  onCreateFolder: (projectId: number, name: string) => void | Promise<void>
+  onRenameFolder: (folderId: number, name: string) => void | Promise<void>
+  onDeleteFolder: (folder: Folder) => void | Promise<void>
 }
 
 const itemClass =
@@ -22,13 +33,43 @@ export function AppRail({
   projects,
   selectedProjectId,
   section,
+  folders,
+  unfiledCounts,
+  selectedFolderId,
+  folderFilter,
   onHome,
   onSelectProject,
   onAddProject,
   onSettings,
   onHelp,
   onDeleteProject,
+  onSelectFolder,
+  onSelectUnfiled,
+  onCreateFolder,
+  onRenameFolder,
+  onDeleteFolder,
 }: AppRailProps) {
+  const [expandedProjectId, setExpandedProjectId] = useState<number | null>(null)
+  const [newFolderFor, setNewFolderFor] = useState<number | null>(null)
+  const [newFolderName, setNewFolderName] = useState('')
+  const [renamingFolderId, setRenamingFolderId] = useState<number | null>(null)
+  const [renameDraft, setRenameDraft] = useState('')
+  const [menuFolderId, setMenuFolderId] = useState<number | null>(null)
+
+  function submitNewFolder(projectId: number) {
+    const name = newFolderName.trim()
+    if (name) void onCreateFolder(projectId, name)
+    setNewFolderName('')
+    setNewFolderFor(null)
+  }
+
+  function submitRename(folder: Folder) {
+    const name = renameDraft.trim()
+    if (name && name !== folder.name) void onRenameFolder(folder.id, name)
+    setRenameDraft('')
+    setRenamingFolderId(null)
+  }
+
   return (
     <aside
       aria-label="Projects"
@@ -77,45 +118,257 @@ export function AppRail({
         <ul>
           {projects.map((project) => {
             const selected = project.id === selectedProjectId
+            const expanded = expandedProjectId === project.id
+            const projectFolders = folders
+              .filter((folder) => folder.project_id === project.id)
+              .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+            const unfiled = unfiledCounts[project.id] ?? 0
             return (
-              <li key={project.id} className="flex items-center gap-[var(--space-1)]">
-                <button
-                  type="button"
-                  className={itemClass}
-                  title={project.path}
-                  style={{
-                    backgroundColor: selected ? 'var(--surface)' : 'transparent',
-                    color: selected ? 'var(--ink)' : 'var(--ink-muted)',
-                  }}
-                  onClick={() => onSelectProject(project.id)}
-                >
-                  <span
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-xs uppercase"
-                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                    aria-hidden="true"
-                  >
-                    {(project.name.replace(/^[.]+/, '').charAt(0) ||
-                      project.name.charAt(0)).toUpperCase()}
-                  </span>
-                  <span className="truncate">{project.name}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Remove project ${project.name}`}
-                  className="shrink-0 rounded-[var(--radius-sm)] px-[var(--space-1)] text-xs"
-                  style={{ color: 'var(--ink-muted)' }}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `Remove project "${project.name}"? Sessions stay, but lose their project label.`,
-                      )
-                    ) {
-                      void onDeleteProject(project)
+              <li key={project.id}>
+                <div className="flex items-center gap-[var(--space-1)]">
+                  <button
+                    type="button"
+                    aria-label={`Toggle folders for ${project.name}`}
+                    aria-expanded={expanded}
+                    className="shrink-0 rounded-[var(--radius-sm)] px-[var(--space-1)] text-xs"
+                    style={{ color: 'var(--ink-muted)' }}
+                    onClick={() =>
+                      setExpandedProjectId(expanded ? null : project.id)
                     }
-                  }}
-                >
-                  ×
-                </button>
+                  >
+                    {expanded ? '▾' : '▸'}
+                  </button>
+                  <button
+                    type="button"
+                    className={itemClass}
+                    title={project.path}
+                    style={{
+                      backgroundColor: selected ? 'var(--surface)' : 'transparent',
+                      color: selected ? 'var(--ink)' : 'var(--ink-muted)',
+                    }}
+                    onClick={() => onSelectProject(project.id)}
+                  >
+                    <span
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-xs uppercase"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        color: 'var(--accent)',
+                      }}
+                      aria-hidden="true"
+                    >
+                      {(project.name.replace(/^[.]+/, '').charAt(0) ||
+                        project.name.charAt(0)).toUpperCase()}
+                    </span>
+                    <span className="truncate">{project.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Remove project ${project.name}`}
+                    className="shrink-0 rounded-[var(--radius-sm)] px-[var(--space-1)] text-xs"
+                    style={{ color: 'var(--ink-muted)' }}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `Remove project "${project.name}"? Sessions stay, but lose their project label.`,
+                        )
+                      ) {
+                        void onDeleteProject(project)
+                      }
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+
+                {expanded && (
+                  <ul className="mb-[var(--space-1)] ml-[var(--space-4)] mt-[var(--space-1)] flex flex-col gap-[1px]">
+                    {projectFolders.map((folder) => {
+                      const active =
+                        selectedFolderId === folder.id || folderFilter === folder.id
+                      if (renamingFolderId === folder.id) {
+                        return (
+                          <li key={folder.id}>
+                            <input
+                              aria-label={`Rename folder ${folder.name}`}
+                              className="w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
+                              style={{
+                                borderColor: 'var(--edge)',
+                                backgroundColor: 'var(--bg)',
+                                color: 'var(--ink)',
+                              }}
+                              value={renameDraft}
+                              autoFocus
+                              onChange={(event) => setRenameDraft(event.target.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') submitRename(folder)
+                                if (event.key === 'Escape') {
+                                  setRenamingFolderId(null)
+                                  setRenameDraft('')
+                                }
+                              }}
+                              onBlur={() => submitRename(folder)}
+                            />
+                          </li>
+                        )
+                      }
+                      return (
+                        <li
+                          key={folder.id}
+                          className="flex items-center gap-[var(--space-1)]"
+                        >
+                          <button
+                            type="button"
+                            aria-label={folder.name}
+                            className="flex min-w-0 flex-1 items-center gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                            style={{
+                              backgroundColor: active
+                                ? 'var(--surface)'
+                                : 'transparent',
+                              color: active
+                                ? 'var(--accent)'
+                                : 'var(--ink-muted)',
+                            }}
+                            onClick={() => onSelectFolder(project.id, folder.id)}
+                          >
+                            <span className="min-w-0 flex-1 truncate">
+                              {folder.name}
+                            </span>
+                            {folder.session_count > 0 && (
+                              <span
+                                className="shrink-0 text-xs"
+                                style={{ color: 'var(--ink-faint)' }}
+                              >
+                                {folder.session_count}
+                              </span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Folder actions for ${folder.name}`}
+                            aria-haspopup="menu"
+                            aria-expanded={menuFolderId === folder.id}
+                            className="shrink-0 rounded-[var(--radius-sm)] px-[var(--space-1)] leading-none"
+                            style={{ color: 'var(--ink-muted)' }}
+                            onClick={() =>
+                              setMenuFolderId(
+                                menuFolderId === folder.id ? null : folder.id,
+                              )
+                            }
+                          >
+                            ⋯
+                          </button>
+                          {menuFolderId === folder.id && (
+                            <div
+                              role="menu"
+                              className="absolute z-20 min-w-[8.5rem] rounded-[var(--radius-md)] border p-[var(--space-1)]"
+                              style={{
+                                backgroundColor: 'var(--surface)',
+                                borderColor: 'var(--edge)',
+                                boxShadow: 'var(--shadow)',
+                              }}
+                            >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="block w-full rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                                style={{ color: 'var(--ink)' }}
+                                onClick={() => {
+                                  setMenuFolderId(null)
+                                  setRenameDraft(folder.name)
+                                  setRenamingFolderId(folder.id)
+                                }}
+                              >
+                                Rename
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="block w-full rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                                style={{ color: 'var(--danger)' }}
+                                onClick={() => {
+                                  setMenuFolderId(null)
+                                  if (
+                                    window.confirm(
+                                      `Delete folder "${folder.name}"? Sessions in it become unfiled.`,
+                                    )
+                                  ) {
+                                    void onDeleteFolder(folder)
+                                  }
+                                }}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          )}
+                        </li>
+                      )
+                    })}
+
+                    {unfiled > 0 && (
+                      <li>
+                        <button
+                          type="button"
+                          className="flex w-full items-center rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                          style={{
+                            backgroundColor:
+                              folderFilter === 'unfiled'
+                                ? 'var(--surface)'
+                                : 'transparent',
+                            color:
+                              folderFilter === 'unfiled'
+                                ? 'var(--accent)'
+                                : 'var(--ink-muted)',
+                          }}
+                          onClick={() => onSelectUnfiled(project.id)}
+                        >
+                          Unfiled · {unfiled}
+                        </button>
+                      </li>
+                    )}
+
+                    <li>
+                      {newFolderFor === project.id ? (
+                        <input
+                          aria-label="Folder name"
+                          className="w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
+                          style={{
+                            borderColor: 'var(--edge)',
+                            backgroundColor: 'var(--bg)',
+                            color: 'var(--ink)',
+                          }}
+                          placeholder="Folder name"
+                          value={newFolderName}
+                          autoFocus
+                          onChange={(event) => setNewFolderName(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') submitNewFolder(project.id)
+                            if (event.key === 'Escape') {
+                              setNewFolderFor(null)
+                              setNewFolderName('')
+                            }
+                          }}
+                          onBlur={() => {
+                            setNewFolderFor(null)
+                            setNewFolderName('')
+                          }}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label={`New folder in ${project.name}`}
+                          className="w-full rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-xs"
+                          style={{ color: 'var(--ink-faint)' }}
+                          onClick={() => {
+                            setNewFolderFor(project.id)
+                            setNewFolderName('')
+                          }}
+                        >
+                          + New folder
+                        </button>
+                      )}
+                    </li>
+                  </ul>
+                )}
               </li>
             )
           })}

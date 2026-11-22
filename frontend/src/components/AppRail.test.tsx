@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AppRail } from './AppRail'
-import type { Project } from '../types'
+import type { Folder, Project } from '../types'
 
 const project: Project = {
   id: 1,
@@ -12,17 +12,46 @@ const project: Project = {
   last_opened_at: '2026-01-01T00:00:00Z',
 }
 
+const folderA: Folder = {
+  id: 5,
+  project_id: 1,
+  name: 'Work',
+  parent_id: null,
+  position: 0,
+  created_at: '2026-01-01T00:00:00Z',
+  session_count: 2,
+}
+
+const folderB: Folder = {
+  id: 6,
+  project_id: 1,
+  name: 'Home',
+  parent_id: null,
+  position: 1,
+  created_at: '2026-01-01T00:00:00Z',
+  session_count: 0,
+}
+
 function setup(overrides: Partial<Parameters<typeof AppRail>[0]> = {}) {
   const props = {
     projects: [project],
     selectedProjectId: null,
     section: 'home' as const,
+    folders: [] as Folder[],
+    unfiledCounts: {} as Record<number, number>,
+    selectedFolderId: null,
+    folderFilter: null,
     onHome: vi.fn(),
     onSelectProject: vi.fn(),
     onAddProject: vi.fn(),
     onSettings: vi.fn(),
     onHelp: vi.fn(),
     onDeleteProject: vi.fn(),
+    onSelectFolder: vi.fn(),
+    onSelectUnfiled: vi.fn(),
+    onCreateFolder: vi.fn(),
+    onRenameFolder: vi.fn(),
+    onDeleteFolder: vi.fn(),
     ...overrides,
   }
   render(<AppRail {...props} />)
@@ -63,5 +92,66 @@ describe('AppRail', () => {
     )
 
     expect(props.onDeleteProject).toHaveBeenCalledWith(project)
+  })
+
+  it('test_expands_a_project_to_show_folders_and_counts', async () => {
+    setup({ folders: [folderA, folderB] })
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Toggle folders for personal-chatbot' }),
+    )
+    expect(screen.getByRole('button', { name: 'Work' })).toBeTruthy()
+    expect(screen.getByText('2')).toBeTruthy()
+  })
+
+  it('test_selects_a_folder_and_unfiled', async () => {
+    const props = setup({ folders: [folderA], unfiledCounts: { 1: 1 } })
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Toggle folders for personal-chatbot' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Work' }))
+    expect(props.onSelectFolder).toHaveBeenCalledWith(1, folderA.id)
+
+    await userEvent.click(screen.getByRole('button', { name: /Unfiled/ }))
+    expect(props.onSelectUnfiled).toHaveBeenCalledWith(1)
+  })
+
+  it('test_creates_a_folder_inline', async () => {
+    const props = setup({ folders: [] })
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Toggle folders for personal-chatbot' }),
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'New folder in personal-chatbot' }),
+    )
+    await userEvent.type(screen.getByLabelText('Folder name'), 'Inbox{Enter}')
+    expect(props.onCreateFolder).toHaveBeenCalledWith(1, 'Inbox')
+  })
+
+  it('test_deletes_a_folder_after_confirmation', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const props = setup({ folders: [folderA] })
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Toggle folders for personal-chatbot' }),
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Folder actions for Work' }),
+    )
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    expect(props.onDeleteFolder).toHaveBeenCalledWith(folderA)
+  })
+
+  it('test_renames_a_folder_inline', async () => {
+    const props = setup({ folders: [folderA] })
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Toggle folders for personal-chatbot' }),
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Folder actions for Work' }),
+    )
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const input = screen.getByLabelText('Rename folder Work')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'Inbox{Enter}')
+    expect(props.onRenameFolder).toHaveBeenCalledWith(folderA.id, 'Inbox')
   })
 })

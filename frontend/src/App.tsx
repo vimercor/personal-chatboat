@@ -341,6 +341,15 @@ export default function App() {
         <AppRail
           projects={projects}
           selectedProjectId={selectedProjectId}
+          folders={[]}
+          unfiledCounts={{}}
+          selectedFolderId={null}
+          folderFilter={null}
+          onSelectFolder={() => {}}
+          onSelectUnfiled={() => {}}
+          onCreateFolder={() => {}}
+          onRenameFolder={() => {}}
+          onDeleteFolder={() => {}}
           section={
             view.kind === 'settings'
               ? 'settings'
