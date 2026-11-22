@@ -202,6 +202,28 @@ async def transcript(session_id: str) -> list[dict[str, Any]]:
     return items if isinstance(items, list) else []
 
 
+async def transcript_pages(session_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
+    """Return the full transcript, oldest first, following cursor pagination."""
+    items: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        params = (
+            [("limit", str(limit)), ("order", "asc")]
+            if cursor is None
+            else [("limit", str(limit)), ("cursor", cursor)]
+        )
+        result = await _request(
+            "GET", f"/api/session/{session_id}/message", params=params
+        )
+        data = result.get("data") if isinstance(result, dict) else None
+        items.extend(data if isinstance(data, list) else [])
+        cursor = ((result.get("cursor") or {}).get("next")) if isinstance(result, dict) else None
+        if not cursor or len(items) >= 5000:
+            break
+    items.sort(key=lambda message: ((message.get("time") or {}).get("created") or 0))
+    return items
+
+
 async def fork_session(session_id: str, before: str | None) -> dict[str, Any]:
     """Fork a session before *before* (or the whole session when None)."""
     result = await _request(
