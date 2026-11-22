@@ -383,6 +383,43 @@ def test_chat_streams_and_persists_reply(
     ]
 
 
+def test_chat_streams_reasoning_events(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {"type": "session.reasoning.started", "data": {"sessionID": "ses_test"}},
+        {
+            "type": "session.reasoning.delta",
+            "data": {"sessionID": "ses_test", "delta": "Weighing "},
+        },
+        {
+            "type": "session.reasoning.delta",
+            "data": {"sessionID": "ses_test", "delta": "the options."},
+        },
+        {"type": "session.reasoning.ended", "data": {"sessionID": "ses_test"}},
+        *_events("ses_test", "Done")[1:],
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "think"}
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    assert "event: REASONING_START" in body
+    assert "event: REASONING_CONTENT" in body
+    assert "Weighing " in body
+    assert "the options." in body
+    assert "event: REASONING_END" in body
+    # The normal assistant answer still completes after reasoning.
+    assert "event: TEXT_MESSAGE_CONTENT" in body
+    assert "event: TEXT_MESSAGE_END" in body
+    assert "event: RUN_FINISHED" in body
+
+
 def test_permission_request_is_surfaced_and_replied(
     client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:

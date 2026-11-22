@@ -19,6 +19,7 @@ import type {
 } from '../api/opencode'
 import type { PermissionRequest, ToolCall, Usage } from '../types'
 import { MessageRow } from './MessageRow'
+import { ThinkingBlock } from './ThinkingBlock'
 
 export interface ChatViewProps {
   threadId: number
@@ -62,6 +63,7 @@ export function ChatView({
   const {
     messages,
     toolCalls,
+    reasoning,
     permissions,
     usage,
     redoMessage,
@@ -147,6 +149,7 @@ export function ChatView({
         })}
         {isOpenCode && (
           <div className="flex flex-col gap-[var(--space-2)]">
+            <ThinkingBlock text={reasoning} streaming={isStreaming} />
             {permissions
               .filter((request) => request.status === 'resolved')
               .map((request) => (

@@ -76,6 +76,9 @@ export type ChatEvent =
   | { type: 'TEXT_MESSAGE_CONTENT'; messageId: number; delta: string }
   | { type: 'TEXT_MESSAGE_REPLACE'; messageId: number; text: string }
   | { type: 'TEXT_MESSAGE_END'; messageId: number }
+  | { type: 'REASONING_START' }
+  | { type: 'REASONING_CONTENT'; delta: string }
+  | { type: 'REASONING_END' }
   | {
       type: 'TOOL_CALL_START'
       toolCallId: string

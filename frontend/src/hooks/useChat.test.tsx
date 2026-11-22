@@ -564,4 +564,47 @@ describe('useChat', () => {
 
     expect(deleteOpenCodeMessage).toHaveBeenCalledWith(1, 12)
   })
+
+  it('test_reasoning_deltas_accumulate_and_next_send_resets', async () => {
+    vi.mocked(streamChat).mockImplementationOnce(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        { type: 'REASONING_START' },
+        { type: 'REASONING_CONTENT', delta: 'thinking' },
+        { type: 'REASONING_CONTENT', delta: ' harder' },
+        { type: 'REASONING_END' },
+        { type: 'TEXT_MESSAGE_START', messageId: 101 },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'Answer' },
+        { type: 'TEXT_MESSAGE_END', messageId: 101 },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.send('hi there')
+    })
+
+    expect(result.current.reasoning).toBe('thinking harder')
+
+    // A second send starts with no reasoning; the old text is cleared at once.
+    const manual = manualGen()
+    vi.mocked(streamChat).mockImplementationOnce(() => manual.stream)
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('again')
+    })
+    manual.push({ type: 'RUN_STARTED', runId: 'r2' })
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+    expect(result.current.reasoning).toBe('')
+
+    manual.push({ type: 'RUN_FINISHED', runId: 'r2' })
+    manual.finish()
+    await act(async () => {
+      await pending
+    })
+  })
 })

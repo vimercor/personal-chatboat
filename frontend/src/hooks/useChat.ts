@@ -24,6 +24,7 @@ import type {
 export interface UseChatResult {
   messages: Message[]
   toolCalls: ToolCall[]
+  reasoning: string
   permissions: PermissionRequest[]
   usage: Usage | null
   send: (text: string) => Promise<void>
@@ -56,6 +57,7 @@ export function useChat(
 ): UseChatResult {
   const [messages, setMessages] = useState<Message[]>([])
   const [toolCalls, setToolCalls] = useState<ToolCall[]>([])
+  const [reasoning, setReasoning] = useState('')
   const [permissions, setPermissions] = useState<PermissionRequest[]>([])
   const [usage, setUsage] = useState<Usage | null>(null)
   const [isStreaming, setIsStreaming] = useState(false)
@@ -73,6 +75,7 @@ export function useChat(
     setIsStreaming(false)
     setError(null)
     setToolCalls([])
+    setReasoning('')
     setPermissions([])
     setUsage(null)
   }, [threadId])
@@ -155,6 +158,10 @@ export function useChat(
                   : message,
               ),
             )
+          } else if (event.type === 'REASONING_START') {
+            setReasoning('')
+          } else if (event.type === 'REASONING_CONTENT') {
+            setReasoning((prev) => prev + event.delta)
           } else if (event.type === 'TOOL_CALL_START') {
             setToolCalls((prev) =>
               prev.some((call) => call.id === event.toolCallId)
@@ -263,6 +270,7 @@ export function useChat(
     async (text: string) => {
       if (isStreaming) return
       setError(null)
+      setReasoning('')
       setToolCalls([])
       setPermissions([])
       setIsStreaming(true)
@@ -294,6 +302,7 @@ export function useChat(
     async (messageId: number) => {
       if (isStreaming) return
       setError(null)
+      setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
@@ -311,6 +320,7 @@ export function useChat(
     async (messageId: number, content: string) => {
       if (isStreaming) return
       setError(null)
+      setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
@@ -328,6 +338,7 @@ export function useChat(
     async (name: string, text = '') => {
       if (isStreaming) return
       setError(null)
+      setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
@@ -356,6 +367,7 @@ export function useChat(
     async (skillId: string) => {
       if (isStreaming) return
       setError(null)
+      setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
@@ -420,6 +432,7 @@ export function useChat(
   return {
     messages,
     toolCalls,
+    reasoning,
     permissions,
     usage,
     send,

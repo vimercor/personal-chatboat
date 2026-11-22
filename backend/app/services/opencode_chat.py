@@ -291,6 +291,20 @@ async def stream_run(
                         }
                     continue
 
+                if event_type == "session.reasoning.started":
+                    yield {**base, "type": "REASONING_START"}
+                    continue
+
+                if event_type == "session.reasoning.delta":
+                    delta = data.get("delta") or ""
+                    if delta:
+                        yield {**base, "type": "REASONING_CONTENT", "delta": delta}
+                    continue
+
+                if event_type == "session.reasoning.ended":
+                    yield {**base, "type": "REASONING_END"}
+                    continue
+
                 if event_type == "session.text.delta":
                     delta = data.get("delta") or ""
                     message_key = _message_key(data)

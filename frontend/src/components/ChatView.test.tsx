@@ -50,6 +50,7 @@ function makeChat(
   return {
     messages,
     toolCalls: [],
+    reasoning: '',
     permissions: [],
     usage: null,
     send: vi.fn().mockResolvedValue(undefined),
@@ -132,6 +133,21 @@ describe('ChatView', () => {
     const triggers = screen.getAllByRole('button', { name: 'Message actions' })
     await user.click(triggers[triggers.length - 1])
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeTruthy()
+  })
+
+  it('test_opencode_reasoning_renders_thinking_block', () => {
+    render(
+      <ChatView
+        threadId={9}
+        engine="opencode"
+        chat={makeChat([u('q1'), a('r1')], {
+          reasoning: 'weighing the options',
+        })}
+      />,
+    )
+    const block = screen.getByTestId('thinking-block')
+    expect(block.textContent).toContain('weighing the options')
+    expect(screen.getByText('Thinking')).toBeTruthy()
   })
 
   it('test_opencode_usage_is_rendered', () => {

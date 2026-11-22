@@ -91,6 +91,22 @@ describe('SSE chunk parser', () => {
     ])
   })
 
+  it('passes through reasoning events', () => {
+    const evs = events([
+      'event: REASONING_START\ndata: {}\n\n',
+      'event: REASONING_CONTENT\ndata: {"delta":"thinking"}\n\n',
+      'event: REASONING_CONTENT\ndata: {"delta":" harder"}\n\n',
+      'event: REASONING_END\ndata: {}\n\n',
+    ])
+
+    expect(evs).toEqual([
+      { type: 'REASONING_START' },
+      { type: 'REASONING_CONTENT', delta: 'thinking' },
+      { type: 'REASONING_CONTENT', delta: ' harder' },
+      { type: 'REASONING_END' },
+    ])
+  })
+
   it('ignores unknown event types and empty blocks', () => {
     const evs = events([
       'event: SOMETHING_ELSE\ndata: {"x":1}\n\n',
