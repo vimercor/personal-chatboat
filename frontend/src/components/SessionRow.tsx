@@ -1,31 +1,44 @@
-/** One session row: title, optional project label, rename and delete actions. */
+/** One session row: title, optional project label, rename/delete/move actions. */
 import { useEffect, useRef, useState } from 'react'
-import type { Thread } from '../types'
+import type { Folder, Thread } from '../types'
 
 export interface SessionRowProps {
   thread: Thread
   active?: boolean
   /** Show the project name next to the title (home list). */
   showProject?: boolean
+  /** Folders available for "Move to folder"; only for project-backed threads. */
+  folders?: Folder[]
   onSelect: (threadId: number) => void
   onRename?: (threadId: number, title: string) => void | Promise<void>
   onDelete?: (threadId: number) => void | Promise<void>
+  onMove?: (threadId: number, folderId: number | null) => void | Promise<void>
 }
 
 /** Always-visible kebab menu: Rename / Delete (touch-friendly, no hover-only). */
 function RowMenu({
   thread,
+  folders,
   onRename,
   onDelete,
+  onMove,
   onEditing,
 }: {
   thread: Thread
+  folders: Folder[]
   onRename?: (threadId: number, title: string) => void | Promise<void>
   onDelete?: (threadId: number) => void | Promise<void>
+  onMove?: (threadId: number, folderId: number | null) => void | Promise<void>
   onEditing: (editing: boolean) => void
 }) {
   const [open, setOpen] = useState(false)
+  const [moving, setMoving] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const moveTargets = folders.filter(
+    (folder) => folder.project_id === thread.project_id,
+  )
+  const canMove =
+    onMove !== undefined && thread.project_id != null && moveTargets.length > 0
 
   useEffect(() => {
     if (!open) return
@@ -43,7 +56,13 @@ function RowMenu({
     }
   }, [open])
 
-  if (!onRename && !onDelete) return null
+  if (!onRename && !onDelete && !canMove) return null
+
+  function selectFolder(folderId: number | null) {
+    setOpen(false)
+    setMoving(false)
+    void onMove?.(thread.id, folderId)
+  }
 
   return (
     <div ref={rootRef} className="relative shrink-0">
@@ -54,7 +73,10 @@ function RowMenu({
         aria-label={`Session actions for ${thread.title}`}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          setMoving(false)
+          setOpen((value) => !value)
+        }}
       >
         ⋯
       </button>
@@ -68,7 +90,54 @@ function RowMenu({
             boxShadow: '0 8px 24px rgba(43, 43, 46, 0.12)',
           }}
         >
-          {onRename && (
+          {moving && (
+            <>
+              {moveTargets.map((folder) => (
+                <button
+                  key={folder.id}
+                  type="button"
+                  role="menuitem"
+                  aria-current={thread.folder_id === folder.id || undefined}
+                  className="block w-full rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                  style={{ color: 'var(--ink)' }}
+                  onClick={() => selectFolder(folder.id)}
+                >
+                  {folder.name}
+                </button>
+              ))}
+              <button
+                type="button"
+                role="menuitem"
+                aria-current={thread.folder_id == null || undefined}
+                className="block w-full rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                style={{ color: 'var(--ink)' }}
+                onClick={() => selectFolder(null)}
+              >
+                Unfiled
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="block w-full rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                style={{ color: 'var(--ink-muted)' }}
+                onClick={() => setMoving(false)}
+              >
+                Back
+              </button>
+            </>
+          )}
+          {!moving && canMove && (
+            <button
+              type="button"
+              role="menuitem"
+              className="block w-full rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+              style={{ color: 'var(--ink)' }}
+              onClick={() => setMoving(true)}
+            >
+              Move to folder
+            </button>
+          )}
+          {!moving && onRename && (
             <button
               type="button"
               role="menuitem"
@@ -82,7 +151,7 @@ function RowMenu({
               Rename
             </button>
           )}
-          {onDelete && (
+          {!moving && onDelete && (
             <button
               type="button"
               role="menuitem"
@@ -112,9 +181,11 @@ export function SessionRow({
   thread,
   active,
   showProject,
+  folders = [],
   onSelect,
   onRename,
   onDelete,
+  onMove,
 }: SessionRowProps) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(thread.title)
@@ -172,8 +243,10 @@ export function SessionRow({
       </button>
       <RowMenu
         thread={thread}
+        folders={folders}
         onRename={onRename}
         onDelete={onDelete}
+        onMove={onMove}
         onEditing={(next) => {
           setDraft(thread.title)
           setEditing(next)

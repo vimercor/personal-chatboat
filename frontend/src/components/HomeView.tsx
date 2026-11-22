@@ -15,6 +15,7 @@ export interface HomeViewProps {
   onSelectFolder: (folderId: number | null) => void
   onSelectUnfiled: () => void
   onCreateFolder: (projectId: number, name: string) => void | Promise<void>
+  onMoveThread: (threadId: number, folderId: number | null) => void | Promise<void>
   onSelectThread: (threadId: number) => void
   onNewSession: () => void
   onNewChat: () => void
@@ -41,6 +42,7 @@ export function HomeView({
   onClearProject,
   onSelectFolder,
   onCreateFolder,
+  onMoveThread,
   onSelectThread,
   onNewSession,
   onNewChat,
@@ -217,9 +219,11 @@ export function HomeView({
                           key={thread.id}
                           thread={thread}
                           active={thread.id === activeThreadId}
+                          folders={folders}
                           onSelect={onSelectThread}
                           onRename={onRenameThread}
                           onDelete={onDeleteThread}
+                          onMove={onMoveThread}
                         />
                       ))}
                     </ul>
@@ -255,9 +259,11 @@ export function HomeView({
                         key={thread.id}
                         thread={thread}
                         active={thread.id === activeThreadId}
+                        folders={folders}
                         onSelect={onSelectThread}
                         onRename={onRenameThread}
                         onDelete={onDeleteThread}
+                        onMove={onMoveThread}
                       />
                     ))}
                   </ul>
@@ -314,9 +320,11 @@ export function HomeView({
                   key={thread.id}
                   thread={thread}
                   active={thread.id === activeThreadId}
+                  folders={folders}
                   onSelect={onSelectThread}
                   onRename={onRenameThread}
                   onDelete={onDeleteThread}
+                  onMove={onMoveThread}
                 />
               ))}
             </ul>
@@ -350,9 +358,11 @@ export function HomeView({
                       thread={thread}
                       active={thread.id === activeThreadId}
                       showProject
+                      folders={folders}
                       onSelect={onSelectThread}
                       onRename={onRenameThread}
                       onDelete={onDeleteThread}
+                      onMove={onMoveThread}
                     />
                   ))}
                 </ul>

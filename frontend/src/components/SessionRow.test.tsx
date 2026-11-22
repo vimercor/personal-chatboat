@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SessionRow } from './SessionRow'
-import type { Thread } from '../types'
+import type { Folder, Thread } from '../types'
 
 const thread: Thread = {
   id: 10,
@@ -13,9 +13,30 @@ const thread: Thread = {
   created_at: new Date().toISOString(),
 }
 
+const folderWork: Folder = {
+  id: 2,
+  project_id: 1,
+  name: 'Work',
+  parent_id: null,
+  position: 0,
+  created_at: '2026-01-01T00:00:00Z',
+  session_count: 0,
+}
+
+const folderHome: Folder = {
+  id: 3,
+  project_id: 1,
+  name: 'Home',
+  parent_id: null,
+  position: 1,
+  created_at: '2026-01-01T00:00:00Z',
+  session_count: 0,
+}
+
 function setup(overrides: Partial<Parameters<typeof SessionRow>[0]> = {}) {
   const props = {
     thread,
+    folders: [] as Folder[],
     onSelect: vi.fn(),
     onRename: vi.fn(),
     onDelete: vi.fn(),
@@ -86,5 +107,38 @@ describe('SessionRow', () => {
     expect(
       screen.queryByRole('button', { name: /session actions/i }),
     ).toBeNull()
+  })
+
+  it('test_move_menu_only_for_project_threads_and_unfiles', async () => {
+    const onMove = vi.fn()
+    setup({
+      thread: { ...thread, project_id: 1, folder_id: 2 },
+      folders: [folderWork, folderHome],
+      onMove,
+    })
+
+    await userEvent.click(
+      screen.getByRole('button', { name: `Session actions for ${thread.title}` }),
+    )
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Move to folder' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Home' }))
+    expect(onMove).toHaveBeenCalledWith(thread.id, folderHome.id)
+
+    await userEvent.click(
+      screen.getByRole('button', { name: `Session actions for ${thread.title}` }),
+    )
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Move to folder' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Unfiled' }))
+    expect(onMove).toHaveBeenCalledWith(thread.id, null)
+  })
+
+  it('test_no_move_action_without_a_project', () => {
+    setup({
+      thread: { ...thread, project_id: null },
+      folders: [folderWork],
+      onMove: vi.fn(),
+    })
+
+    expect(screen.queryByRole('menuitem', { name: 'Move to folder' })).toBeNull()
   })
 })

@@ -390,6 +390,7 @@ export default function App() {
             onSelectFolder={() => {}}
             onSelectUnfiled={() => {}}
             onCreateFolder={() => {}}
+            onMoveThread={() => {}}
             onClearProject={() => setSelectedProjectId(null)}
             onSelectThread={handleSelectThread}
             onNewSession={() => setOpenCodeModal(true)}

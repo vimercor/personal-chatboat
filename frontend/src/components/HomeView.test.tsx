@@ -81,6 +81,7 @@ function setup(overrides: Partial<Parameters<typeof HomeView>[0]> = {}) {
     onSelectFolder: vi.fn(),
     onSelectUnfiled: vi.fn(),
     onCreateFolder: vi.fn(),
+    onMoveThread: vi.fn(),
     onSelectThread: vi.fn(),
     onNewSession: vi.fn(),
     onNewChat: vi.fn(),
