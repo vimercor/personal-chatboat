@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import settings
+from app.services import app_settings
 
 
 class WorkspaceNotAllowedError(Exception):
@@ -40,6 +41,11 @@ def allowed_roots(extra: tuple[Path, ...] = ()) -> tuple[Path, ...]:
     """
     roots: list[Path] = []
     for root in extra:
+        resolved = Path(root).expanduser().resolve()
+        if resolved not in roots:
+            roots.append(resolved)
+    for raw in app_settings.runtime_allowed_roots():
+        root = Path(raw).expanduser().resolve()
         if root not in roots:
             roots.append(root)
     for raw in settings.opencode_allowed_roots:

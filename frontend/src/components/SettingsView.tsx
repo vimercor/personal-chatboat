@@ -5,6 +5,7 @@ import type { Agent, Thread } from '../types'
 import { EnhanceSettings } from './EnhanceSettings'
 import { OpenCodeAgentPanel } from './OpenCodeAgentPanel'
 import { SessionRow } from './SessionRow'
+import { WorkspaceRootsSettings } from './WorkspaceRootsSettings'
 
 export interface SettingsViewProps {
   agents: Agent[]
@@ -178,6 +179,10 @@ export function SettingsView({
               )}
             </dd>
           </dl>
+        </Section>
+
+        <Section title="Workspace folders">
+          <WorkspaceRootsSettings />
         </Section>
 
         <Section title="OpenCode agents">

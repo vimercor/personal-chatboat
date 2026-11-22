@@ -12,6 +12,10 @@ vi.mock('./EnhanceSettings', () => ({
   EnhanceSettings: () => <div data-testid="enhance-settings" />,
 }))
 
+vi.mock('./WorkspaceRootsSettings', () => ({
+  WorkspaceRootsSettings: () => <div data-testid="workspace-roots-settings" />,
+}))
+
 const agent: Agent = {
   id: 1,
   name: 'Assistant',

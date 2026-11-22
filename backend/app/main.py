@@ -15,6 +15,7 @@ from app.api.settings import router as settings_router
 from app.api.threads import router as threads_router
 from app.config import Settings
 from app.db import ensure_initialized, set_db_path
+from app.services import app_settings
 from app.services.chat import mark_stale_streaming_interrupted
 
 
@@ -29,6 +30,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         conn.row_factory = sqlite3.Row
         try:
             mark_stale_streaming_interrupted(conn)
+            app_settings.load_allowed_roots(conn)
         finally:
             conn.close()
         yield

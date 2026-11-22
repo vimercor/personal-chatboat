@@ -1,6 +1,7 @@
-"""HTTP routes for persisted app settings (Enhance model and instruction)."""
+"""HTTP routes for persisted app settings (Enhance and workspace roots)."""
 
 import sqlite3
+from pathlib import Path
 from typing import Annotated
 
 import pydantic
@@ -8,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.config import validate_model_id
 from app.db import get_db
-from app.services import app_settings
+from app.services import app_settings, workspaces
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -20,6 +21,57 @@ class EnhanceSettingsRequest(pydantic.BaseModel):
 
     model: str
     prompt: str
+
+
+class WorkspaceRootsRequest(pydantic.BaseModel):
+    """Body for saving user-added allowed workspace roots."""
+
+    roots: list[str]
+
+
+def _workspaces_response(conn: sqlite3.Connection) -> dict[str, object]:
+    return {
+        "roots": app_settings.get_allowed_roots(conn),
+        "allowed": [str(root) for root in workspaces.allowed_roots()],
+        "workspace": str(workspaces.default_workspace()),
+    }
+
+
+def _validated_roots(roots: list[str]) -> list[str]:
+    """Validate every root, returning canonical deduped paths or raising 400."""
+    cleaned: list[Path] = []
+    for raw in roots:
+        value = raw.strip()
+        if not value:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{raw!r}: path is required",
+            )
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{raw!r}: path must be absolute",
+            )
+        if path == Path("/"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{raw!r}: refusing to allow the filesystem root",
+            )
+        if not path.exists():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{raw!r}: path does not exist",
+            )
+        if not path.is_dir():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{raw!r}: path is not a directory",
+            )
+        resolved = path.resolve()
+        if resolved not in cleaned:
+            cleaned.append(resolved)
+    return [str(path) for path in cleaned]
 
 
 @router.get("/enhance")
@@ -49,3 +101,19 @@ def put_enhance_settings(
 @router.delete("/enhance")
 def delete_enhance_settings(conn: Conn) -> dict[str, str]:
     return app_settings.clear_enhance(conn)
+
+
+@router.get("/workspaces")
+def get_workspace_roots(conn: Conn) -> dict[str, object]:
+    """Return user-added roots, the effective allowed list, and the workspace."""
+    return _workspaces_response(conn)
+
+
+@router.put("/workspaces")
+def put_workspace_roots(
+    body: WorkspaceRootsRequest, conn: Conn
+) -> dict[str, object]:
+    """Validate and persist user-added allowed workspace roots."""
+    roots = _validated_roots(body.roots)
+    app_settings.set_allowed_roots(conn, roots)
+    return _workspaces_response(conn)

@@ -23,3 +23,22 @@ export function resetEnhanceSettings(): Promise<EnhanceSettingsValues> {
     method: 'DELETE',
   })
 }
+
+export interface WorkspaceRootsValues {
+  /** User-added roots persisted in Settings. */
+  roots: string[]
+  /** Every effective root, including env roots and the workspace. */
+  allowed: string[]
+  /** Default workspace folder. */
+  workspace: string
+}
+
+export function getWorkspaceRoots(): Promise<WorkspaceRootsValues> {
+  return getJSON<WorkspaceRootsValues>('/api/settings/workspaces')
+}
+
+export function updateWorkspaceRoots(
+  roots: string[],
+): Promise<WorkspaceRootsValues> {
+  return putJSON<WorkspaceRootsValues>('/api/settings/workspaces', { roots })
+}

@@ -1,17 +1,68 @@
-"""Persisted app settings (currently the Enhance model and instruction)."""
+"""Persisted app settings (Enhance model/instruction and allowed roots)."""
 
+import os
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 
 from app.config import settings
 from app.providers.openrouter import ENHANCE_INSTRUCTION
 
 ENHANCE_MODEL_KEY = "enhance_model"
 ENHANCE_PROMPT_KEY = "enhance_prompt"
+ALLOWED_ROOTS_KEY = "allowed_roots"
+
+# Extra roots saved in Settings, loaded at startup and on save so folder
+# browsing sees them immediately without restarting the process.
+_runtime_roots: tuple[Path, ...] = ()
 
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _set(conn: sqlite3.Connection, key: str, value: str) -> None:
+    """Upsert one ``app_settings`` row."""
+    conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)"
+        " ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+        " updated_at = excluded.updated_at",
+        (key, value, _utc_now()),
+    )
+
+
+def runtime_allowed_roots() -> tuple[Path, ...]:
+    """Return the process-wide extra roots loaded from the database."""
+    return _runtime_roots
+
+
+def set_runtime_allowed_roots(roots: tuple[Path, ...] | list[Path]) -> None:
+    """Replace the process-wide extra roots."""
+    global _runtime_roots
+    _runtime_roots = tuple(roots)
+
+
+def get_allowed_roots(conn: sqlite3.Connection) -> list[str]:
+    """Return the user-added workspace roots stored in ``app_settings``."""
+    row = conn.execute(
+        "SELECT value FROM app_settings WHERE key = ?", (ALLOWED_ROOTS_KEY,)
+    ).fetchone()
+    if row is None:
+        return []
+    return [part for part in str(row["value"]).split(os.pathsep) if part]
+
+
+def set_allowed_roots(conn: sqlite3.Connection, roots: list[str]) -> list[str]:
+    """Persist the user-added roots and update the process-wide cache."""
+    _set(conn, ALLOWED_ROOTS_KEY, os.pathsep.join(roots))
+    conn.commit()
+    set_runtime_allowed_roots([Path(root) for root in roots])
+    return get_allowed_roots(conn)
+
+
+def load_allowed_roots(conn: sqlite3.Connection) -> None:
+    """Load the persisted extra roots into the process-wide cache."""
+    set_runtime_allowed_roots([Path(root) for root in get_allowed_roots(conn)])
 
 
 def get_enhance(conn: sqlite3.Connection) -> dict[str, str]:
@@ -29,17 +80,8 @@ def get_enhance(conn: sqlite3.Connection) -> dict[str, str]:
 
 def set_enhance(conn: sqlite3.Connection, model: str, prompt: str) -> dict[str, str]:
     """Upsert both Enhance settings and return the effective values."""
-    now = _utc_now()
-    for key, value in (
-        (ENHANCE_MODEL_KEY, model),
-        (ENHANCE_PROMPT_KEY, prompt),
-    ):
-        conn.execute(
-            "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)"
-            " ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
-            " updated_at = excluded.updated_at",
-            (key, value, now),
-        )
+    _set(conn, ENHANCE_MODEL_KEY, model)
+    _set(conn, ENHANCE_PROMPT_KEY, prompt)
     conn.commit()
     return get_enhance(conn)
 
