@@ -5,15 +5,21 @@ import userEvent from '@testing-library/user-event'
 vi.mock('../api/settings', () => ({
   getEnhanceSettings: vi.fn(),
   updateEnhanceSettings: vi.fn(),
+  resetEnhanceSettings: vi.fn(),
 }))
 
 import { EnhanceSettings } from './EnhanceSettings'
-import { getEnhanceSettings, updateEnhanceSettings } from '../api/settings'
+import {
+  getEnhanceSettings,
+  resetEnhanceSettings,
+  updateEnhanceSettings,
+} from '../api/settings'
 
 beforeEach(() => {
   cleanup()
   vi.mocked(getEnhanceSettings).mockReset()
   vi.mocked(updateEnhanceSettings).mockReset()
+  vi.mocked(resetEnhanceSettings).mockReset()
   vi.mocked(getEnhanceSettings).mockResolvedValue({
     model: 'test/model',
     prompt: 'Rewrite this:',
@@ -49,6 +55,29 @@ describe('EnhanceSettings', () => {
       prompt: 'Rewrite differently:',
     })
     expect(await screen.findByText('Saved')).toBeTruthy()
+  })
+
+  it('resets to defaults and fills the fields with the returned values', async () => {
+    vi.mocked(resetEnhanceSettings).mockResolvedValue({
+      model: 'env/default-model',
+      prompt: 'Default instruction.\n\nText:\n',
+    })
+    const user = userEvent.setup()
+    render(<EnhanceSettings />)
+
+    await screen.findByDisplayValue('test/model')
+    await user.click(screen.getByRole('button', { name: /reset to defaults/i }))
+
+    expect(resetEnhanceSettings).toHaveBeenCalledTimes(1)
+    expect(
+      await screen.findByDisplayValue('env/default-model'),
+    ).toBeTruthy()
+    const promptField = screen.getByLabelText(
+      'Enhance instruction',
+    ) as HTMLTextAreaElement
+    expect(promptField.value).toBe('Default instruction.\n\nText:\n')
+    const status = await screen.findByRole('status')
+    expect(status.textContent).toBe('Reset to defaults')
   })
 
   it('shows the error when saving fails', async () => {

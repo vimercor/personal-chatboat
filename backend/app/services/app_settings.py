@@ -42,3 +42,13 @@ def set_enhance(conn: sqlite3.Connection, model: str, prompt: str) -> dict[str, 
         )
     conn.commit()
     return get_enhance(conn)
+
+
+def clear_enhance(conn: sqlite3.Connection) -> dict[str, str]:
+    """Delete stored Enhance overrides and return the effective defaults."""
+    conn.execute(
+        "DELETE FROM app_settings WHERE key IN (?, ?)",
+        (ENHANCE_MODEL_KEY, ENHANCE_PROMPT_KEY),
+    )
+    conn.commit()
+    return get_enhance(conn)

@@ -1,6 +1,6 @@
 /** Edit the model and instruction used by the Enhance rewrite. */
 import { useEffect, useState } from 'react'
-import { getEnhanceSettings, updateEnhanceSettings } from '../api/settings'
+import { getEnhanceSettings, resetEnhanceSettings, updateEnhanceSettings } from '../api/settings'
 
 const inputClass =
   'w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm'
@@ -58,6 +58,22 @@ export function EnhanceSettings() {
     }
   }
 
+  async function reset() {
+    setSaving(true)
+    setError(null)
+    setStatus(null)
+    try {
+      const values = await resetEnhanceSettings()
+      setModel(values.model)
+      setPrompt(values.prompt)
+      setStatus('Reset to defaults')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not reset settings')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <form className="flex flex-col gap-[var(--space-2)]" onSubmit={save}>
       <label className="flex flex-col gap-[var(--space-1)] text-xs" style={{ color: 'var(--ink-muted)' }}>
@@ -90,6 +106,15 @@ export function EnhanceSettings() {
           style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
         >
           {saving ? 'Saving…' : 'Save'}
+        </button>
+        <button
+          type="button"
+          onClick={reset}
+          disabled={saving}
+          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs disabled:opacity-50"
+          style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+        >
+          Reset to defaults
         </button>
         {status && (
           <span role="status" className="text-xs" style={{ color: 'var(--ink-muted)' }}>

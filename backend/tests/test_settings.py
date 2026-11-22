@@ -86,6 +86,30 @@ def test_put_empty_prompt_returns_400_and_persists_nothing(
     assert _rows(db_path) == []
 
 
+def test_put_preserves_prompt_whitespace(client: TestClient) -> None:
+    prompt = "Rewrite X:\n\nText:\n"
+    response = client.put(
+        "/api/settings/enhance", json={"model": "test/m", "prompt": prompt}
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["prompt"] == prompt
+    assert client.get("/api/settings/enhance").json()["prompt"] == prompt
+
+
+def test_delete_clears_overrides(client: TestClient, db_path: Path) -> None:
+    client.put("/api/settings/enhance", json={"model": "test/m", "prompt": "p:"})
+
+    response = client.delete("/api/settings/enhance")
+
+    assert response.status_code == 200, response.text
+    body = client.get("/api/settings/enhance").json()
+    assert body["model"] != "test/m"
+    assert body["prompt"].endswith("Text:\n")
+    assert _rows(db_path) == []
+    assert client.app.state  # no-op guard; do not remove
+
+
 def test_put_same_keys_twice_updates_in_place(client: TestClient, db_path: Path) -> None:
     first = client.put(
         "/api/settings/enhance",
