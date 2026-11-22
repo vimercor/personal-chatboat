@@ -29,6 +29,12 @@ class WorkspaceRootsRequest(pydantic.BaseModel):
     roots: list[str]
 
 
+class ThemeSettingsRequest(pydantic.BaseModel):
+    """Body for saving the selected built-in theme."""
+
+    theme: str
+
+
 def _workspaces_response(conn: sqlite3.Connection) -> dict[str, object]:
     return {
         "roots": app_settings.get_allowed_roots(conn),
@@ -101,6 +107,21 @@ def put_enhance_settings(
 @router.delete("/enhance")
 def delete_enhance_settings(conn: Conn) -> dict[str, str]:
     return app_settings.clear_enhance(conn)
+
+
+@router.get("/theme")
+def get_theme_setting(conn: Conn) -> dict[str, str]:
+    return {"theme": app_settings.get_theme(conn)}
+
+
+@router.put("/theme")
+def put_theme_setting(body: ThemeSettingsRequest, conn: Conn) -> dict[str, str]:
+    try:
+        return {"theme": app_settings.set_theme(conn, body.theme)}
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
 
 
 @router.get("/workspaces")

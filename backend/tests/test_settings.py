@@ -129,3 +129,35 @@ def test_put_same_keys_twice_updates_in_place(client: TestClient, db_path: Path)
         "enhance_model": "test/second",
         "enhance_prompt": "Second prompt:",
     }
+
+
+def test_theme_defaults_to_light(client: TestClient) -> None:
+    assert client.get("/api/settings/theme").json() == {"theme": "light"}
+
+
+def test_theme_round_trip(client: TestClient) -> None:
+    saved = client.put("/api/settings/theme", json={"theme": "dark-warm"})
+    assert saved.status_code == 200
+    assert saved.json() == {"theme": "dark-warm"}
+    assert client.get("/api/settings/theme").json() == {"theme": "dark-warm"}
+
+
+def test_unknown_theme_rejected(client: TestClient) -> None:
+    assert (
+        client.put("/api/settings/theme", json={"theme": "sepia"}).status_code == 422
+    )
+
+
+def test_stored_unknown_theme_reads_as_light(
+    client: TestClient, db_path: Path
+) -> None:
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)"
+            " VALUES ('theme', 'sepia', 'now')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert client.get("/api/settings/theme").json() == {"theme": "light"}
