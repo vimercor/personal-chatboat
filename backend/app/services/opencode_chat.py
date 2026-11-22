@@ -464,6 +464,31 @@ def _preceding_user(
     ).fetchone()
 
 
+def validate_edit_target(
+    conn: sqlite3.Connection, thread_id: int, message_id: int
+) -> None:
+    """Raise before streaming when *message_id* cannot be edited in this thread."""
+    row = conn.execute(
+        "SELECT id, role FROM messages WHERE id = ? AND thread_id = ?",
+        (message_id, thread_id),
+    ).fetchone()
+    if row is None or row["role"] != "user":
+        raise RevertTargetError("Edit target must be a user message in this thread.")
+    if opencode_state.get_remote_message_id(conn, message_id) is None:
+        raise RevertTargetError("Message has no remote OpenCode mapping.")
+
+
+def validate_redo_target(
+    conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
+) -> None:
+    """Raise before streaming when the reply has no replayable mapped user turn."""
+    preceding = _preceding_user(conn, thread_id, assistant_message_id)
+    if preceding is None:
+        raise RevertTargetError("No preceding user message to replay.")
+    if opencode_state.get_remote_message_id(conn, int(preceding["id"])) is None:
+        raise RevertTargetError("Message has no remote OpenCode mapping.")
+
+
 async def delete_from(
     conn: sqlite3.Connection, thread_id: int, message_id: int
 ) -> None:
@@ -491,6 +516,7 @@ async def regenerate(
 ) -> AsyncIterator[dict]:
     """Redo an OpenCode reply: revert remotely, then replay the user text."""
     validate_chat(conn, thread_id)
+    validate_redo_target(conn, thread_id, assistant_message_id)
     preceding = _preceding_user(conn, thread_id, assistant_message_id)
     if preceding is None:
         raise RevertTargetError("No preceding user message to replay.")
@@ -515,12 +541,7 @@ async def edit_and_regenerate(
     validate_chat(conn, thread_id)
     if not new_text.strip():
         raise EmptyMessageError("text is required")
-    row = conn.execute(
-        "SELECT id, role FROM messages WHERE id = ? AND thread_id = ?",
-        (message_id, thread_id),
-    ).fetchone()
-    if row is None or row["role"] != "user":
-        raise RevertTargetError("Edit target must be a user message in this thread.")
+    validate_edit_target(conn, thread_id, message_id)
     remote_id = opencode_state.get_remote_message_id(conn, message_id)
     if remote_id is None:
         raise RevertTargetError("Message has no remote OpenCode mapping.")

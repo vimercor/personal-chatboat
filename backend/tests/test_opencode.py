@@ -909,6 +909,45 @@ def test_edit_reverts_remotely_and_uses_new_text(
     assert calls["prompts"][-1] == ("ses_test", "changed")
 
 
+def test_edit_unmapped_message_returns_400(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    user_id = opencode_chat._insert_message(
+        conn, thread["id"], "user", "hello", "complete"
+    )
+
+    response = client.post(
+        f"/api/opencode/chat/{thread['id']}/edit",
+        json={"message_id": user_id, "text": "changed"},
+    )
+
+    assert response.status_code == 400
+    assert "no remote OpenCode mapping" in response.json()["detail"]
+    assert calls["reverts"] == []
+    assert calls["prompts"] == []
+
+
+def test_redo_unmapped_message_returns_400(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    opencode_chat._insert_message(conn, thread["id"], "user", "hello", "complete")
+    assistant_id = opencode_chat._insert_message(
+        conn, thread["id"], "assistant", "hi", "complete"
+    )
+
+    response = client.post(
+        f"/api/opencode/chat/{thread['id']}/redo",
+        json={"message_id": assistant_id},
+    )
+
+    assert response.status_code == 400
+    assert "no remote OpenCode mapping" in response.json()["detail"]
+    assert calls["reverts"] == []
+    assert calls["prompts"] == []
+
+
 def test_fork_copies_messages_and_maps_new_session(
     client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:

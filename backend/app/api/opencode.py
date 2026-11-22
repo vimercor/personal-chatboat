@@ -473,8 +473,11 @@ async def redo_reply(
     """Redo an OpenCode reply: revert remotely, then replay the user text."""
     try:
         opencode_chat.validate_chat(conn, thread_id)
+        opencode_chat.validate_redo_target(conn, thread_id, body.message_id)
     except OpenCodeThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RevertTargetError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     async def stream() -> AsyncIterator[str]:
         async for event in opencode_chat.regenerate(conn, thread_id, body.message_id):
@@ -490,8 +493,11 @@ async def edit_message(
     """Edit an OpenCode user message: revert remotely, then regenerate."""
     try:
         opencode_chat.validate_chat(conn, thread_id)
+        opencode_chat.validate_edit_target(conn, thread_id, body.message_id)
     except OpenCodeThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RevertTargetError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     async def stream() -> AsyncIterator[str]:
         async for event in opencode_chat.edit_and_regenerate(
