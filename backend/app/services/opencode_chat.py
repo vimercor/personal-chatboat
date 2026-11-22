@@ -481,26 +481,30 @@ def _preceding_user(
 def validate_edit_target(
     conn: sqlite3.Connection, thread_id: int, message_id: int
 ) -> None:
-    """Raise before streaming when *message_id* cannot be edited in this thread."""
+    """Raise when *message_id* is not a user message in this thread.
+
+    A missing remote mapping is not an error: the turn never reached OpenCode
+    (for example it was interrupted), so there is nothing to revert remotely.
+    """
     row = conn.execute(
         "SELECT id, role FROM messages WHERE id = ? AND thread_id = ?",
         (message_id, thread_id),
     ).fetchone()
     if row is None or row["role"] != "user":
         raise RevertTargetError("Edit target must be a user message in this thread.")
-    if opencode_state.get_remote_message_id(conn, message_id) is None:
-        raise RevertTargetError("Message has no remote OpenCode mapping.")
 
 
 def validate_redo_target(
     conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
 ) -> None:
-    """Raise before streaming when the reply has no replayable mapped user turn."""
+    """Raise when the reply has no preceding user turn to replay.
+
+    The preceding user message does not need a remote mapping; an interrupted
+    turn can be replayed locally without reverting anything remotely.
+    """
     preceding = _preceding_user(conn, thread_id, assistant_message_id)
     if preceding is None:
         raise RevertTargetError("No preceding user message to replay.")
-    if opencode_state.get_remote_message_id(conn, int(preceding["id"])) is None:
-        raise RevertTargetError("Message has no remote OpenCode mapping.")
 
 
 async def delete_from(
@@ -515,9 +519,8 @@ async def delete_from(
     if row is None:
         raise RevertTargetError("Delete target does not exist in this thread.")
     remote_id = opencode_state.get_remote_message_id(conn, message_id)
-    if remote_id is None:
-        raise RevertTargetError("Message has no remote OpenCode mapping.")
-    await _revert_remote(conn, thread_id, remote_id)
+    if remote_id is not None:
+        await _revert_remote(conn, thread_id, remote_id)
     conn.execute(
         "DELETE FROM messages WHERE thread_id = ? AND id >= ?", (thread_id, message_id)
     )
@@ -528,21 +531,20 @@ async def delete_from(
 async def regenerate(
     conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
 ) -> AsyncIterator[dict]:
-    """Redo an OpenCode reply: revert remotely, then replay the user text."""
+    """Redo an OpenCode reply: revert remotely when mapped, then replay the text."""
     validate_chat(conn, thread_id)
     validate_redo_target(conn, thread_id, assistant_message_id)
     preceding = _preceding_user(conn, thread_id, assistant_message_id)
     if preceding is None:
         raise RevertTargetError("No preceding user message to replay.")
     remote_id = opencode_state.get_remote_message_id(conn, int(preceding["id"]))
-    if remote_id is None:
-        raise RevertTargetError("Message has no remote OpenCode mapping.")
-    await _revert_remote(conn, thread_id, remote_id)
+    if remote_id is not None:
+        await _revert_remote(conn, thread_id, remote_id)
+        opencode_state.delete_mappings_from(conn, thread_id, int(preceding["id"]))
     conn.execute(
         "DELETE FROM messages WHERE thread_id = ? AND id >= ?",
         (thread_id, preceding["id"]),
     )
-    opencode_state.delete_mappings_from(conn, thread_id, int(preceding["id"]))
     conn.commit()
     async for event in stream_run(conn, thread_id, str(preceding["content"])):
         yield event
@@ -551,19 +553,21 @@ async def regenerate(
 async def edit_and_regenerate(
     conn: sqlite3.Connection, thread_id: int, message_id: int, new_text: str
 ) -> AsyncIterator[dict]:
-    """Edit an OpenCode user message: revert remotely, then replay new text."""
+    """Edit an OpenCode user message: revert remotely when mapped, then replay."""
     validate_chat(conn, thread_id)
     if not new_text.strip():
         raise EmptyMessageError("text is required")
     validate_edit_target(conn, thread_id, message_id)
     remote_id = opencode_state.get_remote_message_id(conn, message_id)
-    if remote_id is None:
-        raise RevertTargetError("Message has no remote OpenCode mapping.")
-    await _revert_remote(conn, thread_id, remote_id)
+    if remote_id is not None:
+        await _revert_remote(conn, thread_id, remote_id)
+        opencode_state.delete_mappings_from(conn, thread_id, message_id)
+    # No remote mapping: nothing to revert. The remote session may still contain
+    # the aborted prompt, so the model can see it as context on later turns; we
+    # accept that rather than failing the edit.
     conn.execute(
         "DELETE FROM messages WHERE thread_id = ? AND id >= ?", (thread_id, message_id)
     )
-    opencode_state.delete_mappings_from(conn, thread_id, message_id)
     conn.commit()
     async for event in stream_run(conn, thread_id, new_text):
         yield event

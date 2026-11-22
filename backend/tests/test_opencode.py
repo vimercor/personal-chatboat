@@ -949,7 +949,69 @@ def test_edit_reverts_remotely_and_uses_new_text(
     assert calls["prompts"][-1] == ("ses_test", "changed")
 
 
-def test_edit_unmapped_message_returns_400(
+def test_edit_unmapped_message_runs_without_revert(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    user_id = opencode_chat._insert_message(
+        conn, thread["id"], "user", "hello", "complete"
+    )
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Hi!"))
+    )
+
+    with client.stream(
+        "POST",
+        f"/api/opencode/chat/{thread['id']}/edit",
+        json={"message_id": user_id, "text": "changed"},
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    assert "event: RUN_FINISHED" in body
+    assert calls["reverts"] == []
+    assert calls["prompts"][-1] == ("ses_test", "changed")
+    rows = conn.execute(
+        "SELECT role, content FROM messages WHERE thread_id = ? ORDER BY id",
+        (thread["id"],),
+    ).fetchall()
+    assert [(r["role"], r["content"]) for r in rows] == [
+        ("user", "changed"),
+        ("assistant", "Hi!"),
+    ]
+    assert all(r["role"] != "user" or r["content"] != "hello" for r in rows)
+
+
+def test_redo_unmapped_reply_runs_without_revert(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    opencode_chat._insert_message(conn, thread["id"], "user", "hello", "complete")
+    assistant_id = opencode_chat._insert_message(
+        conn, thread["id"], "assistant", "partial", "interrupted"
+    )
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Hi!"))
+    )
+
+    with client.stream(
+        "POST",
+        f"/api/opencode/chat/{thread['id']}/redo",
+        json={"message_id": assistant_id},
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    assert "event: RUN_FINISHED" in body
+    assert calls["reverts"] == []
+    assert calls["prompts"][-1] == ("ses_test", "hello")
+    rows = conn.execute(
+        "SELECT role FROM messages WHERE thread_id = ? ORDER BY id", (thread["id"],)
+    ).fetchall()
+    assert [r["role"] for r in rows] == ["user", "assistant"]
+
+
+def test_delete_unmapped_message_deletes_locally(
     client: TestClient, conn: sqlite3.Connection, calls: dict
 ) -> None:
     thread = _create_thread(client)
@@ -958,34 +1020,16 @@ def test_edit_unmapped_message_returns_400(
     )
 
     response = client.post(
-        f"/api/opencode/chat/{thread['id']}/edit",
-        json={"message_id": user_id, "text": "changed"},
+        f"/api/opencode/chat/{thread['id']}/delete",
+        json={"message_id": user_id},
     )
 
-    assert response.status_code == 400
-    assert "no remote OpenCode mapping" in response.json()["detail"]
+    assert response.status_code == 204
     assert calls["reverts"] == []
-    assert calls["prompts"] == []
-
-
-def test_redo_unmapped_message_returns_400(
-    client: TestClient, conn: sqlite3.Connection, calls: dict
-) -> None:
-    thread = _create_thread(client)
-    opencode_chat._insert_message(conn, thread["id"], "user", "hello", "complete")
-    assistant_id = opencode_chat._insert_message(
-        conn, thread["id"], "assistant", "hi", "complete"
-    )
-
-    response = client.post(
-        f"/api/opencode/chat/{thread['id']}/redo",
-        json={"message_id": assistant_id},
-    )
-
-    assert response.status_code == 400
-    assert "no remote OpenCode mapping" in response.json()["detail"]
-    assert calls["reverts"] == []
-    assert calls["prompts"] == []
+    remaining = conn.execute(
+        "SELECT id FROM messages WHERE thread_id = ?", (thread["id"],)
+    ).fetchall()
+    assert remaining == []
 
 
 def test_fork_copies_messages_and_maps_new_session(
