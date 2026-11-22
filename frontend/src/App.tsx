@@ -16,6 +16,7 @@ import { AgentModal } from './components/AgentModal'
 import { AppRail } from './components/AppRail'
 import { ChatView, OpenCodeControls } from './components/ChatView'
 import { Composer } from './components/Composer'
+import { PermissionBar } from './components/PermissionBar'
 import { FolderPicker } from './components/FolderPicker'
 import { HomeView } from './components/HomeView'
 import { OpenCodeThreadModal } from './components/OpenCodeThreadModal'
@@ -425,6 +426,10 @@ export default function App() {
               </div>
             )}
             <div className="mx-auto w-full max-w-[945px]">
+              <PermissionBar
+                permissions={chat.permissions}
+                onReply={(id, decision) => void chat.replyPermission(id, decision)}
+              />
               <Composer
                 draft={draft}
                 onDraftChange={setDraft}

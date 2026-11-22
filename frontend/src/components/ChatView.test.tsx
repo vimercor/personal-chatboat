@@ -188,6 +188,36 @@ describe('ChatView', () => {
     confirm.mockRestore()
   })
 
+  it('keeps resolved permissions inline but leaves pending ones to the bar', () => {
+    render(
+      <ChatView
+        threadId={9}
+        engine="opencode"
+        chat={makeChat([u('q1'), a('r1')], {
+          permissions: [
+            {
+              id: 'per_1',
+              action: 'bash',
+              resources: ['npm test'],
+              status: 'pending',
+            },
+            {
+              id: 'per_2',
+              action: 'edit',
+              resources: ['src/App.tsx'],
+              status: 'resolved',
+              decision: 'once',
+            },
+          ],
+        })}
+      />,
+    )
+
+    expect(screen.queryByText(/Permission requested/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull()
+    expect(screen.getByText('Permission edit · once')).toBeTruthy()
+  })
+
   it('edits the last user message without a truncation prompt', async () => {
     const user = userEvent.setup()
     const first = u('q1')

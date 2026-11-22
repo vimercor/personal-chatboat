@@ -17,7 +17,7 @@ import type {
   OpenCodeModel,
   OpenCodeSkill,
 } from '../api/opencode'
-import type { PermissionDecision, PermissionRequest, ToolCall, Usage } from '../types'
+import type { PermissionRequest, ToolCall, Usage } from '../types'
 import { MessageRow } from './MessageRow'
 
 export interface ChatViewProps {
@@ -64,7 +64,6 @@ export function ChatView({
     toolCalls,
     permissions,
     usage,
-    replyPermission,
     redoMessage,
     editMessage,
     deleteMessage,
@@ -148,13 +147,11 @@ export function ChatView({
         })}
         {isOpenCode && (
           <div className="flex flex-col gap-[var(--space-2)]">
-            {permissions.map((request) => (
-              <PermissionCard
-                key={request.id}
-                request={request}
-                onReply={(decision) => void replyPermission(request.id, decision)}
-              />
-            ))}
+            {permissions
+              .filter((request) => request.status === 'resolved')
+              .map((request) => (
+                <ResolvedPermissionLine key={request.id} request={request} />
+              ))}
             {toolCalls.map((call) => (
               <ToolCallCard key={call.id} call={call} />
             ))}
@@ -175,69 +172,14 @@ export function ChatView({
   )
 }
 
-/** Inline permission request with Allow once / Always allow / Deny. */
-function PermissionCard({
-  request,
-  onReply,
-}: {
-  request: PermissionRequest
-  onReply: (decision: PermissionDecision) => void
-}) {
-  if (request.status === 'resolved') {
-    return (
-      <div
-        className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-xs"
-        style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
-      >
-        Permission {request.action} · {request.decision ?? 'resolved'}
-      </div>
-    )
-  }
+/** Quiet inline line for an already-answered permission request. */
+function ResolvedPermissionLine({ request }: { request: PermissionRequest }) {
   return (
     <div
-      role="alert"
-      className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-sm"
-      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+      className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-xs"
+      style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
     >
-      <p className="font-medium" style={{ color: 'var(--ink)' }}>
-        Permission requested: {request.action}
-      </p>
-      {request.resources.length > 0 && (
-        <pre className="mt-[var(--space-1)] overflow-x-auto text-xs" style={{ color: 'var(--ink-muted)' }}>
-          {request.resources.join('\n')}
-        </pre>
-      )}
-      {request.message && (
-        <p className="mt-[var(--space-1)] text-xs" style={{ color: 'var(--ink-muted)' }}>
-          {request.message}
-        </p>
-      )}
-      <div className="mt-[var(--space-2)] flex gap-[var(--space-2)]">
-        <button
-          type="button"
-          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-          style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
-          onClick={() => onReply('once')}
-        >
-          Allow once
-        </button>
-        <button
-          type="button"
-          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-          style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
-          onClick={() => onReply('always')}
-        >
-          Always allow
-        </button>
-        <button
-          type="button"
-          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-          style={{ borderColor: 'var(--edge)', color: 'var(--accent)' }}
-          onClick={() => onReply('reject')}
-        >
-          Deny
-        </button>
-      </div>
+      Permission {request.action} · {request.decision ?? 'resolved'}
     </div>
   )
 }
