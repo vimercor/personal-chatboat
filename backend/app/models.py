@@ -74,6 +74,18 @@ class Project(BaseModel):
     last_opened_at: str
 
 
+class Folder(BaseModel):
+    """A named drawer inside a project; never changes a session's workspace."""
+
+    id: int
+    project_id: int
+    name: str
+    parent_id: int | None = None
+    position: int
+    created_at: str
+    session_count: int = 0
+
+
 class Thread(BaseModel):
     """A conversation thread as stored in SQLite and returned by the API."""
 
