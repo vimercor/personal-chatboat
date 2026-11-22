@@ -51,6 +51,8 @@ export interface ToolCall {
   status: ToolCallStatus
   output?: unknown
   error?: unknown
+  /** ISO timestamp; absent on older payloads and live streaming events. */
+  created_at?: string
 }
 
 export type PermissionDecision = 'once' | 'always' | 'reject'

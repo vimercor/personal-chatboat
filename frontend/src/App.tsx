@@ -22,6 +22,7 @@ import { FolderPicker } from './components/FolderPicker'
 import { HomeView } from './components/HomeView'
 import { OpenCodeThreadModal } from './components/OpenCodeThreadModal'
 import { SettingsView } from './components/SettingsView'
+import { currentRunCalls } from './lib/toolCalls'
 import type { Agent, Project, Thread } from './types'
 
 /** Open agent modal: `agent` is the agent to edit, or null to create one. */
@@ -427,7 +428,7 @@ export default function App() {
               </div>
             )}
             <div className="mx-auto w-full max-w-[945px]">
-              <ActivityDrawer calls={chat.toolCalls} />
+              <ActivityDrawer calls={currentRunCalls(chat.toolCalls, chat.messages)} />
               <PermissionBar
                 permissions={chat.permissions}
                 onReply={(id, decision) => void chat.replyPermission(id, decision)}

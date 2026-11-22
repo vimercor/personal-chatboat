@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -578,16 +579,18 @@ def test_tool_call_events_are_forwarded(
         "cost": 0.0012,
         "tokens": {"input": 10, "output": 4},
     }
-    assert state["tool_calls"] == [
-        {
-            "id": "call_1",
-            "name": "shell",
-            "status": "success",
-            "input": {"command": "echo hi"},
-            "output": "hi",
-            "error": None,
-        }
-    ]
+    assert len(state["tool_calls"]) == 1
+    call = state["tool_calls"][0]
+    assert {key: call[key] for key in ("id", "name", "status", "input", "output", "error")} == {
+        "id": "call_1",
+        "name": "shell",
+        "status": "success",
+        "input": {"command": "echo hi"},
+        "output": "hi",
+        "error": None,
+    }
+    # Timestamps let the UI separate this turn's calls from older ones.
+    assert datetime.fromisoformat(call["created_at"]).tzinfo is not None
 
 
 def test_opencode_state_rejects_plain_thread(client: TestClient) -> None:

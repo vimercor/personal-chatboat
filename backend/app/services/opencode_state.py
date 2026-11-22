@@ -74,7 +74,7 @@ def upsert_tool_call(
 def list_tool_calls(conn: sqlite3.Connection, thread_id: int) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
-        SELECT tool_call_id, name, status, input, output, error
+        SELECT tool_call_id, name, status, input, output, error, created_at
         FROM opencode_tool_calls WHERE thread_id = ? ORDER BY id
         """,
         (thread_id,),
@@ -87,6 +87,7 @@ def list_tool_calls(conn: sqlite3.Connection, thread_id: int) -> list[dict[str, 
             "input": _loads(row["input"]),
             "output": _loads(row["output"]),
             "error": _loads(row["error"]),
+            "created_at": row["created_at"],
         }
         for row in rows
     ]
