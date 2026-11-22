@@ -28,11 +28,21 @@ CREATE TABLE IF NOT EXISTS projects (
     last_opened_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    parent_id INTEGER REFERENCES folders(id) ON DELETE SET NULL,
+    position INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS threads (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     agent_id INTEGER NOT NULL REFERENCES agents(id),
     title TEXT NOT NULL,
     project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL
 );
 
@@ -105,6 +115,9 @@ CREATE TABLE IF NOT EXISTS app_settings (
     updated_at TEXT NOT NULL
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_folders_name
+    ON folders(project_id, name COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_folders_project ON folders(project_id);
 CREATE INDEX IF NOT EXISTS idx_threads_agent ON threads(agent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_thread ON opencode_tool_calls(thread_id);
@@ -135,9 +148,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "ALTER TABLE threads ADD COLUMN project_id INTEGER"
             " REFERENCES projects(id) ON DELETE SET NULL"
         )
+    if "folder_id" not in thread_columns:
+        conn.execute(
+            "ALTER TABLE threads ADD COLUMN folder_id INTEGER"
+            " REFERENCES folders(id) ON DELETE SET NULL"
+        )
     # Created after the column exists: SCHEMA runs before this migration on
     # databases from older releases.
     conn.execute("CREATE INDEX IF NOT EXISTS idx_threads_project ON threads(project_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_threads_folder ON threads(folder_id)")
     _backfill_projects(conn)
 
 
