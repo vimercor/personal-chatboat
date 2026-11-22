@@ -91,6 +91,14 @@ export function ChatView({
     }
   }
 
+  // The reasoning belongs to the turn's reply: show it just above that reply
+  // while there is one, otherwise directly under the question being answered.
+  const firstAssistantAfterLastUser = messages.findIndex(
+    (message, index) => index > lastUserIndex && message.role === 'assistant',
+  )
+  const thinkingBeforeIndex = firstAssistantAfterLastUser
+  const thinkingAfterIndex = firstAssistantAfterLastUser === -1 ? lastUserIndex : -1
+
   return (
     <div className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-10)]">
@@ -127,6 +135,9 @@ export function ChatView({
                   }}
                 />
               )}
+              {index === thinkingBeforeIndex && (
+                <ThinkingBlock text={reasoning} streaming={isStreaming} />
+              )}
               <MessageRow
                 message={message}
                 agentName={agentName}
@@ -144,12 +155,14 @@ export function ChatView({
                     : undefined
                 }
               />
+              {index === thinkingAfterIndex && (
+                <ThinkingBlock text={reasoning} streaming={isStreaming} />
+              )}
             </div>
           )
         })}
         {isOpenCode && (
           <div className="flex flex-col gap-[var(--space-2)]">
-            <ThinkingBlock text={reasoning} streaming={isStreaming} />
             {permissions
               .filter((request) => request.status === 'resolved')
               .map((request) => (

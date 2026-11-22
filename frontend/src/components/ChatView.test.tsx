@@ -150,6 +150,54 @@ describe('ChatView', () => {
     expect(screen.getByText('Thinking')).toBeTruthy()
   })
 
+  it('test_thinking_block_sits_before_the_assistant_answer', () => {
+    render(
+      <ChatView
+        threadId={9}
+        engine="opencode"
+        chat={makeChat([u('q1'), a('r1')], {
+          reasoning: 'thinking text',
+        })}
+      />,
+    )
+    const thinking = screen.getByTestId('thinking-block')
+    const assistant = document.querySelector('[data-role="assistant"]')
+    expect(assistant).not.toBeNull()
+    expect(
+      thinking.compareDocumentPosition(assistant!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it('test_thinking_block_sits_after_the_question_while_waiting', () => {
+    render(
+      <ChatView
+        threadId={9}
+        engine="opencode"
+        chat={makeChat([u('q1')], {
+          reasoning: 'thinking text',
+          isStreaming: true,
+        })}
+      />,
+    )
+    const thinking = screen.getByTestId('thinking-block')
+    const userRow = document.querySelector('[data-role="user"]')
+    expect(userRow).not.toBeNull()
+    expect(
+      thinking.compareDocumentPosition(userRow!) & Node.DOCUMENT_POSITION_PRECEDING,
+    ).toBeTruthy()
+  })
+
+  it('test_empty_reasoning_renders_no_thinking_block', () => {
+    render(
+      <ChatView
+        threadId={9}
+        engine="opencode"
+        chat={makeChat([u('q1'), a('r1')], { reasoning: '' })}
+      />,
+    )
+    expect(screen.queryByTestId('thinking-block')).toBeNull()
+  })
+
   it('test_opencode_usage_is_rendered', () => {
     render(
       <ChatView
