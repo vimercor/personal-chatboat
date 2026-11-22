@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HomeView } from './HomeView'
-import type { Project, Thread } from '../types'
+import type { Folder, Project, Thread } from '../types'
 
 const now = new Date().toISOString()
 
@@ -35,13 +35,52 @@ const threads: Thread[] = [
   },
 ]
 
+const folderWork: Folder = {
+  id: 5,
+  project_id: 1,
+  name: 'Work',
+  parent_id: null,
+  position: 0,
+  created_at: now,
+  session_count: 1,
+}
+
+const folderHome: Folder = {
+  id: 6,
+  project_id: 1,
+  name: 'Home',
+  parent_id: null,
+  position: 1,
+  created_at: now,
+  session_count: 1,
+}
+
+const threadA: Thread = {
+  ...threads[0],
+  folder_id: folderWork.id,
+  folder_name: folderWork.name,
+}
+
+const threadB: Thread = {
+  ...threads[0],
+  id: 11,
+  title: 'Other session',
+  folder_id: folderHome.id,
+  folder_name: folderHome.name,
+}
+
 function setup(overrides: Partial<Parameters<typeof HomeView>[0]> = {}) {
   const props = {
     threads,
     projects: [project],
     selectedProjectId: null,
     activeThreadId: null,
+    folders: [] as Folder[],
+    folderFilter: null as number | 'unfiled' | null,
     onClearProject: vi.fn(),
+    onSelectFolder: vi.fn(),
+    onSelectUnfiled: vi.fn(),
+    onCreateFolder: vi.fn(),
     onSelectThread: vi.fn(),
     onNewSession: vi.fn(),
     onNewChat: vi.fn(),
@@ -100,5 +139,55 @@ describe('HomeView', () => {
 
     expect(props.onNewSession).toHaveBeenCalled()
     expect(props.onNewChat).toHaveBeenCalled()
+  })
+
+  it('test_groups_sessions_by_folder_when_a_project_is_selected', () => {
+    setup({
+      selectedProjectId: 1,
+      folders: [folderWork, folderHome],
+      threads: [
+        threadA,
+        { ...threadB, folder_id: null, folder_name: null },
+      ],
+    })
+
+    expect(screen.getByRole('heading', { name: /Work/ })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: /Unfiled/ })).toBeTruthy()
+    expect(screen.getByText(threadA.title)).toBeTruthy()
+  })
+
+  it('test_folder_filter_shows_only_that_folder_and_a_clear_chip', async () => {
+    const props = setup({
+      selectedProjectId: 1,
+      folderFilter: folderWork.id,
+      folders: [folderWork, folderHome],
+      threads: [threadA, threadB],
+    })
+
+    expect(screen.getByText(threadA.title)).toBeTruthy()
+    expect(screen.queryByText(threadB.title)).toBeNull()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear folder' }))
+    expect(props.onSelectFolder).toHaveBeenCalledWith(null)
+  })
+
+  it('test_search_is_scoped_to_the_selected_folder', async () => {
+    setup({
+      selectedProjectId: 1,
+      folderFilter: folderWork.id,
+      folders: [folderWork],
+      threads: [
+        threadA,
+        { ...threadB, title: 'Work notes', folder_id: null },
+      ],
+    })
+
+    await userEvent.type(
+      screen.getByRole('searchbox', { name: 'Search sessions' }),
+      'Work',
+    )
+
+    expect(screen.getByText(threadA.title)).toBeTruthy()
+    expect(screen.queryByText('Work notes')).toBeNull()
   })
 })

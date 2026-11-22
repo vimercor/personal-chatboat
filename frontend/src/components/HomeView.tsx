@@ -1,7 +1,7 @@
-/** Home: searchable, date-grouped session list with project labels. */
+/** Home: searchable sessions, date-grouped or grouped by folder. */
 import { useMemo, useState } from 'react'
 import { groupThreads } from '../lib/dates'
-import type { Project, Thread } from '../types'
+import type { Folder, Project, Thread } from '../types'
 import { SessionRow } from './SessionRow'
 
 export interface HomeViewProps {
@@ -9,7 +9,12 @@ export interface HomeViewProps {
   projects: Project[]
   selectedProjectId: number | null
   activeThreadId: number | null
+  folders: Folder[]
+  folderFilter: number | 'unfiled' | null
   onClearProject: () => void
+  onSelectFolder: (folderId: number | null) => void
+  onSelectUnfiled: () => void
+  onCreateFolder: (projectId: number, name: string) => void | Promise<void>
   onSelectThread: (threadId: number) => void
   onNewSession: () => void
   onNewChat: () => void
@@ -17,12 +22,25 @@ export interface HomeViewProps {
   onDeleteThread: (threadId: number) => void | Promise<void>
 }
 
+function newestFirst(threads: Thread[]): Thread[] {
+  return [...threads].sort((a, b) => {
+    if (a.created_at !== b.created_at) {
+      return a.created_at < b.created_at ? 1 : -1
+    }
+    return b.id - a.id
+  })
+}
+
 export function HomeView({
   threads,
   projects,
   selectedProjectId,
   activeThreadId,
+  folders,
+  folderFilter,
   onClearProject,
+  onSelectFolder,
+  onCreateFolder,
   onSelectThread,
   onNewSession,
   onNewChat,
@@ -30,21 +48,57 @@ export function HomeView({
   onDeleteThread,
 }: HomeViewProps) {
   const [query, setQuery] = useState('')
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const [creatingFolder, setCreatingFolder] = useState(false)
+  const [folderName, setFolderName] = useState('')
   const selectedProject =
     projects.find((project) => project.id === selectedProjectId) ?? null
 
-  const groups = useMemo(() => {
+  const projectFolders = useMemo(() => {
+    if (!selectedProject) return []
+    return folders
+      .filter((folder) => folder.project_id === selectedProject.id)
+      .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+  }, [folders, selectedProject])
+
+  const scoped = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    const filtered = threads.filter((thread) => {
+    return threads.filter((thread) => {
       if (selectedProject && thread.project_id !== selectedProject.id) return false
+      if (typeof folderFilter === 'number' && thread.folder_id !== folderFilter) {
+        return false
+      }
+      if (folderFilter === 'unfiled' && thread.folder_id != null) return false
       if (!needle) return true
       return (
         thread.title.toLowerCase().includes(needle) ||
         (thread.project_name ?? '').toLowerCase().includes(needle)
       )
     })
-    return groupThreads(filtered)
-  }, [query, selectedProject, threads])
+  }, [query, folderFilter, selectedProject, threads])
+
+  const groups = useMemo(
+    () => (selectedProject ? [] : groupThreads(scoped)),
+    [scoped, selectedProject],
+  )
+
+  const activeFolder =
+    typeof folderFilter === 'number'
+      ? (folders.find((folder) => folder.id === folderFilter) ?? null)
+      : null
+  const unfiledVisible = scoped.filter((thread) => thread.folder_id == null)
+
+  function toggle(key: string) {
+    setCollapsed((current) => ({ ...current, [key]: !current[key] }))
+  }
+
+  function submitFolder(event: React.FormEvent) {
+    event.preventDefault()
+    const name = folderName.trim()
+    if (name && selectedProject) void onCreateFolder(selectedProject.id, name)
+    setFolderName('')
+    setCreatingFolder(false)
+  }
 
   return (
     <main className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
@@ -65,7 +119,7 @@ export function HomeView({
             <button
               type="button"
               className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-sm font-medium"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
               onClick={onNewSession}
             >
               + New session
@@ -84,7 +138,10 @@ export function HomeView({
         />
 
         {selectedProject && (
-          <div className="flex items-center gap-[var(--space-2)] text-xs" style={{ color: 'var(--ink-muted)' }}>
+          <div
+            className="flex flex-wrap items-center gap-[var(--space-2)] text-xs"
+            style={{ color: 'var(--ink-muted)' }}
+          >
             <span className="truncate">{selectedProject.path}</span>
             <button
               type="button"
@@ -94,32 +151,169 @@ export function HomeView({
             >
               Clear
             </button>
+            {activeFolder && (
+              <span
+                className="flex items-center gap-[var(--space-1)] rounded-[var(--radius-sm)] border px-[var(--space-2)]"
+                style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+              >
+                {activeFolder.name}
+                <button
+                  type="button"
+                  aria-label="Clear folder"
+                  onClick={() => onSelectFolder(null)}
+                >
+                  ×
+                </button>
+              </span>
+            )}
+            {folderFilter === 'unfiled' && (
+              <span
+                className="flex items-center gap-[var(--space-1)] rounded-[var(--radius-sm)] border px-[var(--space-2)]"
+                style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+              >
+                Unfiled
+                <button
+                  type="button"
+                  aria-label="Clear folder"
+                  onClick={() => onSelectFolder(null)}
+                >
+                  ×
+                </button>
+              </span>
+            )}
           </div>
         )}
 
-        {groups.length === 0 && (
-          <p className="py-[var(--space-6)] text-center text-sm" style={{ color: 'var(--ink-faint)' }}>
-            {threads.length === 0
-              ? 'No sessions yet. Start a new session or add a project.'
-              : 'No sessions match this search.'}
-          </p>
+        {selectedProject && folderFilter === null && (
+          <div className="flex flex-col gap-[var(--space-2)]">
+            {projectFolders.map((folder) => {
+              const key = `folder-${folder.id}`
+              const rows = newestFirst(
+                scoped.filter((thread) => thread.folder_id === folder.id),
+              )
+              const isCollapsed = collapsed[key] ?? false
+              return (
+                <section key={folder.id}>
+                  <h2
+                    className="mb-[var(--space-1)] text-xs font-medium uppercase tracking-wide"
+                    style={{ color: 'var(--ink-faint)' }}
+                  >
+                    <button
+                      type="button"
+                      aria-expanded={!isCollapsed}
+                      className="flex items-center gap-[var(--space-1)]"
+                      style={{ color: 'inherit' }}
+                      onClick={() => toggle(key)}
+                    >
+                      <span aria-hidden="true">{isCollapsed ? '▸' : '▾'}</span>
+                      {folder.name}
+                      <span>({rows.length})</span>
+                    </button>
+                  </h2>
+                  {!isCollapsed && (
+                    <ul>
+                      {rows.map((thread) => (
+                        <SessionRow
+                          key={thread.id}
+                          thread={thread}
+                          active={thread.id === activeThreadId}
+                          onSelect={onSelectThread}
+                          onRename={onRenameThread}
+                          onDelete={onDeleteThread}
+                        />
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )
+            })}
+
+            {unfiledVisible.length > 0 && (
+              <section>
+                <h2
+                  className="mb-[var(--space-1)] text-xs font-medium uppercase tracking-wide"
+                  style={{ color: 'var(--ink-faint)' }}
+                >
+                  <button
+                    type="button"
+                    aria-expanded={!(collapsed.unfiled ?? false)}
+                    className="flex items-center gap-[var(--space-1)]"
+                    style={{ color: 'inherit' }}
+                    onClick={() => toggle('unfiled')}
+                  >
+                    <span aria-hidden="true">
+                      {collapsed.unfiled ? '▸' : '▾'}
+                    </span>
+                    Unfiled
+                    <span>({unfiledVisible.length})</span>
+                  </button>
+                </h2>
+                {!(collapsed.unfiled ?? false) && (
+                  <ul>
+                    {newestFirst(unfiledVisible).map((thread) => (
+                      <SessionRow
+                        key={thread.id}
+                        thread={thread}
+                        active={thread.id === activeThreadId}
+                        onSelect={onSelectThread}
+                        onRename={onRenameThread}
+                        onDelete={onDeleteThread}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {creatingFolder ? (
+              <form onSubmit={submitFolder}>
+                <input
+                  aria-label="New folder name"
+                  className="w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
+                  style={{
+                    borderColor: 'var(--edge)',
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--ink)',
+                  }}
+                  placeholder="Folder name"
+                  value={folderName}
+                  autoFocus
+                  onChange={(event) => setFolderName(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      setCreatingFolder(false)
+                      setFolderName('')
+                    }
+                  }}
+                />
+              </form>
+            ) : (
+              <button
+                type="button"
+                className="self-start rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
+                style={{ color: 'var(--ink-muted)' }}
+                onClick={() => setCreatingFolder(true)}
+              >
+                + New folder
+              </button>
+            )}
+          </div>
         )}
 
-        {groups.map((group) => (
-          <section key={group.label}>
+        {selectedProject && folderFilter !== null && (
+          <section>
             <h2
               className="mb-[var(--space-1)] text-xs font-medium uppercase tracking-wide"
               style={{ color: 'var(--ink-faint)' }}
             >
-              {group.label}
+              {activeFolder ? activeFolder.name : 'Unfiled'}
             </h2>
             <ul>
-              {group.threads.map((thread) => (
+              {newestFirst(scoped).map((thread) => (
                 <SessionRow
                   key={thread.id}
                   thread={thread}
                   active={thread.id === activeThreadId}
-                  showProject
                   onSelect={onSelectThread}
                   onRename={onRenameThread}
                   onDelete={onDeleteThread}
@@ -127,7 +321,57 @@ export function HomeView({
               ))}
             </ul>
           </section>
-        ))}
+        )}
+
+        {!selectedProject && (
+          <>
+            {groups.length === 0 && (
+              <p
+                className="py-[var(--space-6)] text-center text-sm"
+                style={{ color: 'var(--ink-faint)' }}
+              >
+                {threads.length === 0
+                  ? 'No sessions yet. Start a new session or add a project.'
+                  : 'No sessions match this search.'}
+              </p>
+            )}
+            {groups.map((group) => (
+              <section key={group.label}>
+                <h2
+                  className="mb-[var(--space-1)] text-xs font-medium uppercase tracking-wide"
+                  style={{ color: 'var(--ink-faint)' }}
+                >
+                  {group.label}
+                </h2>
+                <ul>
+                  {group.threads.map((thread) => (
+                    <SessionRow
+                      key={thread.id}
+                      thread={thread}
+                      active={thread.id === activeThreadId}
+                      showProject
+                      onSelect={onSelectThread}
+                      onRename={onRenameThread}
+                      onDelete={onDeleteThread}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </>
+        )}
+
+        {selectedProject &&
+          folderFilter === null &&
+          scoped.length === 0 &&
+          projectFolders.length === 0 && (
+            <p
+              className="py-[var(--space-6)] text-center text-sm"
+              style={{ color: 'var(--ink-faint)' }}
+            >
+              No sessions yet. Start a new session or make a folder.
+            </p>
+          )}
       </div>
     </main>
   )

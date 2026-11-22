@@ -385,6 +385,11 @@ export default function App() {
             projects={projects}
             selectedProjectId={selectedProjectId}
             activeThreadId={activeThreadId}
+            folders={[]}
+            folderFilter={null}
+            onSelectFolder={() => {}}
+            onSelectUnfiled={() => {}}
+            onCreateFolder={() => {}}
             onClearProject={() => setSelectedProjectId(null)}
             onSelectThread={handleSelectThread}
             onNewSession={() => setOpenCodeModal(true)}
