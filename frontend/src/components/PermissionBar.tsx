@@ -70,7 +70,7 @@ export function PermissionBar({
               style={{
                 borderColor: 'var(--accent)',
                 backgroundColor: 'var(--accent)',
-                color: 'var(--surface)',
+                color: 'var(--on-accent)',
               }}
               onClick={() => onReply(request.id, 'once')}
             >

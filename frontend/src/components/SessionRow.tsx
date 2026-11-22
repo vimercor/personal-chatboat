@@ -87,7 +87,7 @@ function RowMenu({
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--edge)',
-            boxShadow: '0 8px 24px rgba(43, 43, 46, 0.12)',
+            boxShadow: '0 8px 24px var(--shadow)',
           }}
         >
           {moving && (
@@ -156,7 +156,7 @@ function RowMenu({
               type="button"
               role="menuitem"
               className="block w-full rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
-              style={{ color: '#a33a2a' }}
+              style={{ color: 'var(--danger)' }}
               onClick={() => {
                 setOpen(false)
                 if (

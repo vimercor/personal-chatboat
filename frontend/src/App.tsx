@@ -438,7 +438,7 @@ export default function App() {
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-30 md:hidden"
-          style={{ backgroundColor: 'rgba(0,0,0,0.35)' }}
+          style={{ backgroundColor: 'var(--overlay)' }}
           onClick={() => setSidebarOpen(false)}
           role="presentation"
         />

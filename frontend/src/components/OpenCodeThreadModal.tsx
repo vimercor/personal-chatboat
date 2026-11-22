@@ -85,7 +85,8 @@ export function OpenCodeThreadModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-[var(--space-4)]"
+      className="fixed inset-0 z-50 flex items-center justify-center px-[var(--space-4)]"
+      style={{ backgroundColor: 'var(--overlay)' }}
       role="presentation"
       onClick={onClose}
     >
@@ -190,7 +191,7 @@ export function OpenCodeThreadModal({
             type="submit"
             disabled={saving}
             className="rounded-[var(--radius-sm)] px-[var(--space-3)] py-[var(--space-1)] text-sm"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
           >
             {saving ? 'Creating…' : 'Create'}
           </button>

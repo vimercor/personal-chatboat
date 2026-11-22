@@ -289,7 +289,7 @@ export function Composer({
         <button
           type="button"
           className="rounded-[var(--radius-sm)] px-[var(--space-3)] py-[var(--space-1)] text-sm font-medium disabled:opacity-50"
-          style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+          style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
           onClick={send}
           disabled={disabled || draft.trim() === ''}
         >

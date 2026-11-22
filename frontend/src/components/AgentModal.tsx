@@ -113,7 +113,7 @@ export function AgentModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-[var(--space-4)]"
-      style={{ backgroundColor: 'rgba(0,0,0,0.35)' }}
+      style={{ backgroundColor: 'var(--overlay)' }}
       onClick={onClose}
       role="presentation"
     >
@@ -226,7 +226,7 @@ export function AgentModal({
             <button
               type="submit"
               className="rounded-[var(--radius-sm)] px-[var(--space-3)] py-[var(--space-1)] text-sm font-medium disabled:opacity-50"
-              style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
               disabled={busy}
             >
               Save

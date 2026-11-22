@@ -22,6 +22,11 @@
   --accent: #c2703d;        /* one subtle terracotta accent */
   --accent-soft: #f3e2d5;   /* accent tint for backgrounds */
   --surface: #ffffff;       /* cards / bubbles on the background */
+  --on-accent: #ffffff;     /* text on --accent backgrounds */
+  --danger: #a33a2a;        /* destructive text */
+  --danger-soft: #f6e4e0;   /* destructive hover background */
+  --shadow: rgba(43, 43, 46, 0.12);
+  --overlay: rgba(0, 0, 0, 0.35);
 
   /* Spacing scale (rem) */
   --space-1: 0.25rem;
@@ -288,7 +293,7 @@ body {
   background-color: var(--surface);
   border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(43, 43, 46, 0.12);
+  box-shadow: 0 8px 24px var(--shadow);
   padding: var(--space-1);
 }
 
@@ -308,10 +313,10 @@ body {
 }
 
 .msg-menu-item[data-danger='true'] {
-  color: #a33a2a;
+  color: var(--danger);
 }
 
 .msg-menu-item[data-danger='true']:hover {
-  background-color: #f6e4e0;
-  color: #a33a2a;
+  background-color: var(--danger-soft);
+  color: var(--danger);
 }

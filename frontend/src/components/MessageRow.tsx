@@ -213,7 +213,7 @@ export function MessageRow({
           <button
             type="button"
             className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] font-medium disabled:opacity-50"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
             disabled={!draft.trim()}
             onClick={() => {
               if (editWarning && !window.confirm(editWarning)) return

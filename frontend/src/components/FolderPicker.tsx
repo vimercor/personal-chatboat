@@ -121,7 +121,8 @@ export function FolderPicker({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-[var(--space-4)]"
+      className="fixed inset-0 z-50 flex items-center justify-center px-[var(--space-4)]"
+      style={{ backgroundColor: 'var(--overlay)' }}
       role="presentation"
       onClick={(event) => {
         event.stopPropagation()
@@ -295,7 +296,7 @@ export function FolderPicker({
             type="button"
             disabled={!listing}
             className="rounded-[var(--radius-sm)] px-[var(--space-3)] py-[var(--space-1)] text-sm disabled:opacity-40"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
             onClick={() => listing && onSelect(listing.path)}
           >
             Select folder
