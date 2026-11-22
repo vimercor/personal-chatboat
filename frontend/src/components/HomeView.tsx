@@ -53,6 +53,7 @@ export function HomeView({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [folderName, setFolderName] = useState('')
+  const [folderError, setFolderError] = useState<string | null>(null)
   const selectedProject =
     projects.find((project) => project.id === selectedProjectId) ?? null
 
@@ -94,12 +95,20 @@ export function HomeView({
     setCollapsed((current) => ({ ...current, [key]: !current[key] }))
   }
 
-  function submitFolder(event: React.FormEvent) {
+  async function submitFolder(event: React.FormEvent) {
     event.preventDefault()
     const name = folderName.trim()
-    if (name && selectedProject) void onCreateFolder(selectedProject.id, name)
-    setFolderName('')
-    setCreatingFolder(false)
+    if (!name || !selectedProject) return
+    try {
+      await onCreateFolder(selectedProject.id, name)
+      setFolderName('')
+      setCreatingFolder(false)
+      setFolderError(null)
+    } catch (error) {
+      setFolderError(
+        error instanceof Error ? error.message : 'Could not create the folder.',
+      )
+    }
   }
 
   return (
@@ -289,16 +298,29 @@ export function HomeView({
                     if (event.key === 'Escape') {
                       setCreatingFolder(false)
                       setFolderName('')
+                      setFolderError(null)
                     }
                   }}
                 />
+                {folderError && (
+                  <p
+                    role="alert"
+                    className="mt-[var(--space-1)] text-xs"
+                    style={{ color: 'var(--danger)' }}
+                  >
+                    {folderError}
+                  </p>
+                )}
               </form>
             ) : (
               <button
                 type="button"
                 className="self-start rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
                 style={{ color: 'var(--ink-muted)' }}
-                onClick={() => setCreatingFolder(true)}
+                onClick={() => {
+                  setFolderError(null)
+                  setCreatingFolder(true)
+                }}
               >
                 + New folder
               </button>

@@ -363,3 +363,10 @@ def test_create_session_with_folder(client, root, monkeypatch) -> None:
     )
     assert other.status_code == 201
     assert other.json()["folder_id"] is None
+
+
+def test_duplicate_name_is_unicode_case_insensitive(conn: sqlite3.Connection) -> None:
+    project_id = _project(conn)
+    folders_service.create_folder(conn, project_id, "Éclair")
+    with pytest.raises(FolderNameConflictError):
+        folders_service.create_folder(conn, project_id, "éclair")

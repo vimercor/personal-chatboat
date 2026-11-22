@@ -140,6 +140,51 @@ describe('AppRail', () => {
     expect(props.onDeleteFolder).toHaveBeenCalledWith(folderA)
   })
 
+  it('test_folder_create_error_is_shown_and_input_kept', async () => {
+    const onCreateFolder = vi
+      .fn()
+      .mockRejectedValue(
+        new Error('A folder named "Work" already exists in this project.'),
+      )
+    setup({ folders: [], onCreateFolder })
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Toggle folders for personal-chatbot' }),
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'New folder in personal-chatbot' }),
+    )
+    await userEvent.type(screen.getByLabelText('Folder name'), 'Work{Enter}')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('already exists')
+    expect((screen.getByLabelText('Folder name') as HTMLInputElement).value).toBe(
+      'Work',
+    )
+  })
+
+  it('test_folder_rename_error_is_shown_and_input_kept', async () => {
+    const onRenameFolder = vi
+      .fn()
+      .mockRejectedValue(new Error('A folder named "Home" already exists.'))
+    setup({ folders: [folderA], onRenameFolder })
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Toggle folders for personal-chatbot' }),
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Folder actions for Work' }),
+    )
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+    const input = screen.getByLabelText('Rename folder Work')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'Home{Enter}')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('already exists')
+    expect(
+      (screen.getByLabelText('Rename folder Work') as HTMLInputElement).value,
+    ).toBe('Home')
+  })
+
   it('test_renames_a_folder_inline', async () => {
     const props = setup({ folders: [folderA] })
     await userEvent.click(

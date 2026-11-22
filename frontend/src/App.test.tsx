@@ -451,6 +451,36 @@ describe('App', () => {
     )
   })
 
+  it('test_failed_move_surfaces_the_error', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, moveThread } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const { listFolders } = await import('./api/folders')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([project])
+    vi.mocked(listThreads).mockResolvedValue([
+      { ...thread, project_id: 1, folder_id: null },
+    ])
+    vi.mocked(listFolders).mockResolvedValue([folder])
+    vi.mocked(moveThread).mockRejectedValue(new Error('Folder 5 does not exist.'))
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
+
+    render(<App />)
+    await userEvent.click(await screen.findByText(thread.title))
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: `Session actions for ${thread.title}`,
+      }),
+    )
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Move to folder' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Work' }))
+
+    await waitFor(() =>
+      expect(alert).toHaveBeenCalledWith('Folder 5 does not exist.'),
+    )
+  })
+
   it('test_new_session_in_a_folder_passes_folder_id', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads } = await import('./api/threads')

@@ -257,8 +257,14 @@ export default function App() {
 
   const handleMoveThread = useCallback(
     async (threadId: number, folderId: number | null) => {
-      await moveThread(threadId, folderId)
-      await refreshThreads()
+      try {
+        await moveThread(threadId, folderId)
+        await refreshThreads()
+      } catch (error) {
+        window.alert(
+          error instanceof Error ? error.message : 'Could not move the session.',
+        )
+      }
     },
     [refreshThreads],
   )

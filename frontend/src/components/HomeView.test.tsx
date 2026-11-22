@@ -172,6 +172,30 @@ describe('HomeView', () => {
     expect(props.onSelectFolder).toHaveBeenCalledWith(null)
   })
 
+  it('test_folder_create_error_keeps_the_form_open', async () => {
+    const onCreateFolder = vi
+      .fn()
+      .mockRejectedValue(new Error('A folder named "Work" already exists.'))
+    setup({
+      selectedProjectId: 1,
+      folders: [],
+      threads: [],
+      onCreateFolder,
+    })
+
+    await userEvent.click(screen.getByRole('button', { name: '+ New folder' }))
+    await userEvent.type(
+      screen.getByLabelText('New folder name'),
+      'Work{Enter}',
+    )
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('already exists')
+    expect(
+      (screen.getByLabelText('New folder name') as HTMLInputElement).value,
+    ).toBe('Work')
+  })
+
   it('test_search_is_scoped_to_the_selected_folder', async () => {
     setup({
       selectedProjectId: 1,

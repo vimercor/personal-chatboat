@@ -55,19 +55,40 @@ export function AppRail({
   const [renamingFolderId, setRenamingFolderId] = useState<number | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const [menuFolderId, setMenuFolderId] = useState<number | null>(null)
+  const [folderError, setFolderError] = useState<string | null>(null)
 
-  function submitNewFolder(projectId: number) {
-    const name = newFolderName.trim()
-    if (name) void onCreateFolder(projectId, name)
-    setNewFolderName('')
-    setNewFolderFor(null)
+  function message(error: unknown): string {
+    return error instanceof Error ? error.message : 'Could not save the folder.'
   }
 
-  function submitRename(folder: Folder) {
+  async function submitNewFolder(projectId: number) {
+    const name = newFolderName.trim()
+    if (!name) return
+    try {
+      await onCreateFolder(projectId, name)
+      setNewFolderName('')
+      setNewFolderFor(null)
+      setFolderError(null)
+    } catch (error) {
+      setFolderError(message(error))
+    }
+  }
+
+  async function submitRename(folder: Folder) {
     const name = renameDraft.trim()
-    if (name && name !== folder.name) void onRenameFolder(folder.id, name)
-    setRenameDraft('')
-    setRenamingFolderId(null)
+    if (!name || name === folder.name) {
+      setRenameDraft('')
+      setRenamingFolderId(null)
+      return
+    }
+    try {
+      await onRenameFolder(folder.id, name)
+      setRenameDraft('')
+      setRenamingFolderId(null)
+      setFolderError(null)
+    } catch (error) {
+      setFolderError(message(error))
+    }
   }
 
   return (
@@ -200,13 +221,14 @@ export function AppRail({
                               autoFocus
                               onChange={(event) => setRenameDraft(event.target.value)}
                               onKeyDown={(event) => {
-                                if (event.key === 'Enter') submitRename(folder)
+                                if (event.key === 'Enter') void submitRename(folder)
                                 if (event.key === 'Escape') {
                                   setRenamingFolderId(null)
                                   setRenameDraft('')
+                                  setFolderError(null)
                                 }
                               }}
-                              onBlur={() => submitRename(folder)}
+                              onBlur={() => void submitRename(folder)}
                             />
                           </li>
                         )
@@ -274,6 +296,7 @@ export function AppRail({
                                 style={{ color: 'var(--ink)' }}
                                 onClick={() => {
                                   setMenuFolderId(null)
+                                  setFolderError(null)
                                   setRenameDraft(folder.name)
                                   setRenamingFolderId(folder.id)
                                 }}
@@ -341,15 +364,20 @@ export function AppRail({
                           autoFocus
                           onChange={(event) => setNewFolderName(event.target.value)}
                           onKeyDown={(event) => {
-                            if (event.key === 'Enter') submitNewFolder(project.id)
+                            if (event.key === 'Enter') {
+                              void submitNewFolder(project.id)
+                            }
                             if (event.key === 'Escape') {
                               setNewFolderFor(null)
                               setNewFolderName('')
+                              setFolderError(null)
                             }
                           }}
                           onBlur={() => {
-                            setNewFolderFor(null)
-                            setNewFolderName('')
+                            if (folderError === null) {
+                              setNewFolderFor(null)
+                              setNewFolderName('')
+                            }
                           }}
                         />
                       ) : (
@@ -359,6 +387,7 @@ export function AppRail({
                           className="w-full rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-xs"
                           style={{ color: 'var(--ink-faint)' }}
                           onClick={() => {
+                            setFolderError(null)
                             setNewFolderFor(project.id)
                             setNewFolderName('')
                           }}
@@ -367,6 +396,17 @@ export function AppRail({
                         </button>
                       )}
                     </li>
+                    {folderError && (
+                      <li>
+                        <p
+                          role="alert"
+                          className="px-[var(--space-2)] py-[var(--space-1)] text-xs"
+                          style={{ color: 'var(--danger)' }}
+                        >
+                          {folderError}
+                        </p>
+                      </li>
+                    )}
                   </ul>
                 )}
               </li>

@@ -58,14 +58,16 @@ def _clean_name(
     cleaned = name.strip()
     if not cleaned:
         raise FolderValidationError("Folder name must not be empty.")
-    row = conn.execute(
-        "SELECT id FROM folders WHERE project_id = ? AND name = ? COLLATE NOCASE",
-        (project_id, cleaned),
-    ).fetchone()
-    if row is not None and int(row["id"]) != exclude:
-        raise FolderNameConflictError(
-            f"A folder named {cleaned!r} already exists in this project."
-        )
+    # SQLite NOCASE folds ASCII only; casefold() covers Unicode names too.
+    # The unique index stays as a second, ASCII-only backstop.
+    wanted = cleaned.casefold()
+    for row in conn.execute(
+        "SELECT id, name FROM folders WHERE project_id = ?", (project_id,)
+    ).fetchall():
+        if int(row["id"]) != exclude and str(row["name"]).casefold() == wanted:
+            raise FolderNameConflictError(
+                f"A folder named {cleaned!r} already exists in this project."
+            )
     return cleaned
 
 
