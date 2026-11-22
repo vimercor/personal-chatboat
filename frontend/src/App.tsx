@@ -218,8 +218,16 @@ export default function App() {
       setView({ kind: 'home' })
       setSidebarOpen(false)
       void touchProject(projectId)
+      // A folder holding exactly one session opens it straight away; anything
+      // else stays on the filtered list.
+      const inside = threads.filter(
+        (item) => item.project_id === projectId && item.folder_id === folderId,
+      )
+      if (inside.length === 1) {
+        setView({ kind: 'session', threadId: inside[0].id })
+      }
     },
-    [],
+    [threads],
   )
 
   const handleSelectUnfiled = useCallback((projectId: number) => {

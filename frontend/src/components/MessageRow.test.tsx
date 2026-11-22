@@ -45,6 +45,22 @@ describe('MessageRow', () => {
   })
 })
 
+  it('test_edit_is_available_from_the_message_menu', async () => {
+    render(
+      <MessageRow
+        message={msg({ role: 'user', content: 'original text' })}
+        canRedo={false}
+        canEdit
+        onEdit={vi.fn()}
+      />,
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Message actions' }),
+    )
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
+    expect(screen.getByRole('textbox', { name: 'Edit message' })).toBeTruthy()
+  })
+
   it('test_edit_button_opens_inline_editor_and_resends', async () => {
     const onEdit = vi.fn()
     const user = userEvent.setup()

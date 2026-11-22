@@ -417,6 +417,32 @@ describe('App', () => {
     expect(await screen.findByText('Other session')).toBeTruthy()
   })
 
+  it('test_single_session_folder_opens_the_session', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const { listFolders } = await import('./api/folders')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([project])
+    vi.mocked(listThreads).mockResolvedValue([
+      { ...thread, project_id: 1, folder_id: folder.id },
+    ])
+    vi.mocked(listFolders).mockResolvedValue([folder])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'personal-chatbot' }),
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Toggle folders for personal-chatbot' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Work' }))
+
+    expect(await screen.findByText('Hello from the chat view')).toBeTruthy()
+    expect(screen.getByPlaceholderText('Ask anything…')).toBeTruthy()
+  })
+
   it('test_move_thread_calls_the_api', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads, moveThread } = await import('./api/threads')
@@ -491,6 +517,8 @@ describe('App', () => {
     vi.mocked(listProjects).mockResolvedValue([project])
     vi.mocked(listThreads).mockResolvedValue([
       { ...thread, project_id: 1, folder_id: folder.id },
+      // A second session keeps the folder on the list instead of auto-opening.
+      { ...thread, id: 14, title: 'Second session', project_id: 1, folder_id: folder.id },
     ])
     vi.mocked(listFolders).mockResolvedValue([folder])
     vi.mocked(createOpenCodeThread).mockResolvedValue({ ...thread, id: 12 })

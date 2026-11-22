@@ -36,11 +36,13 @@ function MessageMenu({
   content,
   streaming,
   onReply,
+  onEdit,
   onDeleteMessage,
 }: {
   content: string
   streaming: boolean
   onReply?: (content: string) => void
+  onEdit?: () => void
   onDeleteMessage?: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -103,6 +105,19 @@ function MessageMenu({
               }}
             >
               Reply
+            </button>
+          )}
+          {onEdit && !streaming && (
+            <button
+              type="button"
+              role="menuitem"
+              className="msg-menu-item"
+              onClick={() => {
+                setOpen(false)
+                onEdit()
+              }}
+            >
+              Edit
             </button>
           )}
           {onDeleteMessage && !streaming && (
@@ -262,6 +277,7 @@ export function MessageRow({
                 content={message.content}
                 streaming={streaming}
                 onReply={onReply}
+                onEdit={showEdit ? () => setEditing(true) : undefined}
                 onDeleteMessage={onDeleteMessage}
               />
             </div>
