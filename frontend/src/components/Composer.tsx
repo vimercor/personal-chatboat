@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ChangeEvent, KeyboardEvent } from 'react'
 import { enhancePrompt } from '../api/chat'
 import type { Agent } from '../types'
 
@@ -16,6 +16,17 @@ export interface ComposerProps {
   disabled: boolean
   /** Optional controls above the textarea (OpenCode agent/model/commands). */
   toolbar?: React.ReactNode
+  /**
+   * Optional file search for typing `@`: receives the fragment after `@` and
+   * resolves paths relative to the thread workspace. When omitted, no picker.
+   */
+  onSearchFiles?: (query: string) => Promise<string[]>
+}
+
+/** The fragment being typed after `@` (start is the index of the `@`). */
+interface Mention {
+  query: string
+  start: number
 }
 
 /**
@@ -31,13 +42,76 @@ export function Composer({
   onAgentClick,
   disabled,
   toolbar,
+  onSearchFiles,
 }: ComposerProps) {
   const [enhancing, setEnhancing] = useState(false)
   const [original, setOriginal] = useState<string | null>(null)
   const [enhanceError, setEnhanceError] = useState<string | null>(null)
+  const [mention, setMention] = useState<Mention | null>(null)
+  const [suggestions, setSuggestions] = useState<string[]>([])
+  const [activeIndex, setActiveIndex] = useState(0)
   /** Latest draft, so the async enhance resolution can detect mid-flight edits. */
   const draftRef = useRef(draft)
   draftRef.current = draft
+  const mentionSeq = useRef(0)
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(
+    () => () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current)
+    },
+    [],
+  )
+
+  function closeMention() {
+    mentionSeq.current += 1
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    debounceRef.current = null
+    setMention(null)
+    setSuggestions([])
+    setActiveIndex(0)
+  }
+
+  function updateMention(text: string, caret: number) {
+    if (!onSearchFiles) return
+    const match = /(^|\s)@([^\s@]*)$/.exec(text.slice(0, caret))
+    if (!match) {
+      closeMention()
+      return
+    }
+    const query = match[2]
+    const start = caret - query.length - 1
+    setMention({ query, start })
+    const seq = ++mentionSeq.current
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    debounceRef.current = setTimeout(() => {
+      void onSearchFiles(query)
+        .then((files) => {
+          if (seq !== mentionSeq.current) return
+          setSuggestions(files.slice(0, 8))
+          setActiveIndex(0)
+        })
+        .catch(() => {
+          if (seq === mentionSeq.current) setSuggestions([])
+        })
+    }, 120)
+  }
+
+  function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
+    const text = event.target.value
+    onDraftChange(text)
+    if (onSearchFiles) {
+      updateMention(text, event.target.selectionStart ?? text.length)
+    }
+  }
+
+  function selectSuggestion(path: string) {
+    if (!mention) return
+    const before = draft.slice(0, mention.start)
+    const after = draft.slice(mention.start + 1 + mention.query.length)
+    onDraftChange(`${before}@${path} ${after}`)
+    closeMention()
+  }
 
   function send() {
     const text = draft.trim()
@@ -46,6 +120,7 @@ export function Composer({
     onDraftChange('')
     setOriginal(null)
     setEnhanceError(null)
+    closeMention()
   }
 
   async function handleEnhance() {
@@ -82,6 +157,31 @@ export function Composer({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    const pickerOpen = mention !== null && suggestions.length > 0
+    if (pickerOpen) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setActiveIndex((index) => (index + 1) % suggestions.length)
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setActiveIndex(
+          (index) => (index - 1 + suggestions.length) % suggestions.length,
+        )
+        return
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault()
+        selectSuggestion(suggestions[activeIndex])
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closeMention()
+        return
+      }
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       send()
@@ -113,16 +213,49 @@ export function Composer({
           {agent.name}
         </button>
       )}
-      <textarea
-        className="w-full resize-none rounded-[var(--radius-md)] border p-[var(--space-2)] text-base outline-none focus:border-[var(--accent)]"
-        style={{ borderColor: 'var(--edge)' }}
-        rows={3}
-        placeholder="Ask anything…"
-        aria-label="Message draft"
-        value={draft}
-        onChange={(event) => onDraftChange(event.target.value)}
-        onKeyDown={handleKeyDown}
-      />
+      <div className="relative">
+        {mention !== null && suggestions.length > 0 && (
+          <div
+            className="absolute inset-x-0 bottom-full mb-[var(--space-1)] overflow-hidden rounded-[var(--radius-md)] border shadow-lg"
+            style={{
+              borderColor: 'var(--edge)',
+              backgroundColor: 'var(--surface)',
+            }}
+            role="listbox"
+            aria-label="Workspace files"
+          >
+            {suggestions.map((path, index) => (
+              <button
+                key={path}
+                type="button"
+                role="option"
+                aria-selected={index === activeIndex}
+                className="block w-full truncate px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                style={{
+                  backgroundColor:
+                    index === activeIndex ? 'var(--accent-soft)' : undefined,
+                  color: index === activeIndex ? 'var(--accent)' : 'var(--ink)',
+                }}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => selectSuggestion(path)}
+              >
+                {path}
+              </button>
+            ))}
+          </div>
+        )}
+        <textarea
+          className="w-full resize-none rounded-[var(--radius-md)] border p-[var(--space-2)] text-base outline-none focus:border-[var(--accent)]"
+          style={{ borderColor: 'var(--edge)' }}
+          rows={3}
+          placeholder="Ask anything…"
+          aria-label="Message draft"
+          value={draft}
+          onChange={handleChange}
+          onKeyDown={handleKeyDown}
+          onBlur={closeMention}
+        />
+      </div>
       {enhanceError && (
         <p
           className="mt-[var(--space-1)] text-xs"

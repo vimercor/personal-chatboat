@@ -1443,3 +1443,52 @@ def test_reset_recreates_agent_from_source(
     assert body["system"] == "Original prompt."
     assert body["variant"] == "high"
     assert body["steps"] == 12
+
+
+def test_workspace_files_lists_filters_and_skips_noise(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The at-file picker lists the thread workspace, skipping vendored dirs."""
+    workspace = tmp_path / "ws"
+    (workspace / "sub").mkdir(parents=True)
+    (workspace / "node_modules").mkdir()
+    (workspace / ".git").mkdir()
+    (workspace / "a.py").write_text("")
+    (workspace / "sub" / "b.md").write_text("")
+    (workspace / "node_modules" / "skip.js").write_text("")
+    (workspace / ".git" / "skip").write_text("")
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    created = client.post(
+        "/api/opencode/threads",
+        json={"title": "Files", "agent": "ask-chat", "workspace": str(workspace)},
+    )
+    assert created.status_code == 201, created.text
+    thread_id = created.json()["id"]
+
+    everything = client.get(
+        "/api/opencode/workspace/files", params={"thread_id": thread_id}
+    )
+    assert everything.status_code == 200, everything.text
+    body = everything.json()
+    assert body["files"] == ["a.py", "sub/b.md"]
+    assert body["workspace"] == str(workspace)
+    assert body["truncated"] is False
+
+    filtered = client.get(
+        "/api/opencode/workspace/files",
+        params={"thread_id": thread_id, "q": "b"},
+    )
+    assert filtered.status_code == 200, filtered.text
+    assert filtered.json()["files"] == ["sub/b.md"]
+
+    missing = client.get(
+        "/api/opencode/workspace/files", params={"thread_id": 9999}
+    )
+    assert missing.status_code == 404

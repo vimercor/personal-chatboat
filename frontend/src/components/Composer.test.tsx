@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { useState } from 'react'
 import { render, screen, waitFor, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Composer } from './Composer'
@@ -142,5 +143,62 @@ describe('Composer', () => {
     await userEvent.click(screen.getByRole('button', { name: /send/i }))
     expect(props.onSend).toHaveBeenCalledWith('hello there')
     expect(props.onDraftChange).toHaveBeenCalledWith('')
+  })
+})
+
+function PickerHarness({
+  onSearchFiles,
+  onSend,
+}: {
+  onSearchFiles: (query: string) => Promise<string[]>
+  onSend: (text: string) => void
+}) {
+  const [draft, setDraft] = useState('')
+  return (
+    <Composer
+      draft={draft}
+      onDraftChange={setDraft}
+      onSend={onSend}
+      agent={agent}
+      onAgentClick={() => undefined}
+      disabled={false}
+      onSearchFiles={onSearchFiles}
+    />
+  )
+}
+
+describe('Composer at-file picker', () => {
+  const files = ['README.md', 'src/app.tsx']
+
+  it('test_at_picker_enter_inserts_path_without_sending', async () => {
+    const onSearchFiles = vi.fn().mockResolvedValue(files)
+    const onSend = vi.fn()
+    render(<PickerHarness onSearchFiles={onSearchFiles} onSend={onSend} />)
+    const textarea = screen.getByLabelText('Message draft')
+    await userEvent.type(textarea, 'look at @REA')
+    expect(await screen.findByText('README.md')).toBeTruthy()
+    await userEvent.keyboard('{Enter}')
+    expect((textarea as HTMLTextAreaElement).value).toBe('look at @README.md ')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('test_at_picker_escape_closes_and_keeps_draft', async () => {
+    const onSearchFiles = vi.fn().mockResolvedValue(files)
+    render(<PickerHarness onSearchFiles={onSearchFiles} onSend={vi.fn()} />)
+    const textarea = screen.getByLabelText('Message draft')
+    await userEvent.type(textarea, 'look at @REA')
+    expect(await screen.findByText('README.md')).toBeTruthy()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByText('README.md')).toBeNull()
+    expect((textarea as HTMLTextAreaElement).value).toBe('look at @REA')
+  })
+
+  it('test_at_picker_click_inserts_path', async () => {
+    const onSearchFiles = vi.fn().mockResolvedValue(files)
+    render(<PickerHarness onSearchFiles={onSearchFiles} onSend={vi.fn()} />)
+    const textarea = screen.getByLabelText('Message draft')
+    await userEvent.type(textarea, 'see @')
+    await userEvent.click(await screen.findByText('README.md'))
+    expect((textarea as HTMLTextAreaElement).value).toBe('see @README.md ')
   })
 })

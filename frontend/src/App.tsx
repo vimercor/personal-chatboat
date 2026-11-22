@@ -7,7 +7,7 @@ import {
   updateAgent,
 } from './api/agents'
 import { createThread, deleteThread, forkThread, listThreads, renameThread } from './api/threads'
-import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, parseCommandDraft } from './api/opencode'
+import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, parseCommandDraft, searchWorkspaceFiles } from './api/opencode'
 import type { OpenCodeCommand, OpenCodeConfig, OpenCodeThreadInput } from './api/opencode'
 import { addProject, deleteProject, listProjects, touchProject } from './api/projects'
 import { deleteMessage } from './api/chat'
@@ -437,6 +437,14 @@ export default function App() {
                 agent={activeAgent}
                 onAgentClick={(agent) => void handleNewChat(agent)}
                 disabled={!chatReady || chat.isStreaming}
+                onSearchFiles={
+                  engine === 'opencode' && activeThreadId !== null
+                    ? (q) =>
+                        searchWorkspaceFiles(activeThreadId, q).then(
+                          (response) => response.files,
+                        )
+                    : undefined
+                }
                 toolbar={
                   engine === 'opencode' ? (
                     <OpenCodeControls

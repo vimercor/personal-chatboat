@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import time
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import pydantic
@@ -26,6 +29,60 @@ from app.services.opencode_threads import (
 router = APIRouter(prefix="/api/opencode", tags=["opencode"])
 
 Conn = Annotated[sqlite3.Connection, Depends(get_db)]
+
+# Directory names never worth offering in the composer's at-file picker.
+_SKIP_DIRS = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".mypy_cache",
+        ".pytest_cache",
+        "dist",
+        "build",
+        "target",
+        ".next",
+        ".turbo",
+        "coverage",
+    }
+)
+_MAX_WORKSPACE_FILES = 5000
+_MAX_FILE_RESULTS = 20
+_WORKSPACE_CACHE_TTL = 30.0
+# workspace path -> (monotonic timestamp, relative paths, truncated)
+_workspace_cache: dict[str, tuple[float, list[str], bool]] = {}
+
+
+def _workspace_listing(root: Path) -> tuple[list[str], bool]:
+    """Return the (cached) relative file listing for *root*.
+
+    The walk stops at ``_MAX_WORKSPACE_FILES``; ``truncated`` reports whether
+    that cap was reached. A 30-second cache keeps repeated keystrokes cheap.
+    """
+    key = str(root)
+    cached = _workspace_cache.get(key)
+    now = time.monotonic()
+    if cached is not None and now - cached[0] < _WORKSPACE_CACHE_TTL:
+        return cached[1], cached[2]
+
+    files: list[str] = []
+    truncated = False
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(name for name in dirnames if name not in _SKIP_DIRS)
+        for name in sorted(filenames):
+            relative = os.path.relpath(os.path.join(dirpath, name), root)
+            files.append(relative.replace(os.sep, "/"))
+            if len(files) >= _MAX_WORKSPACE_FILES:
+                truncated = True
+                break
+        if truncated:
+            break
+
+    files.sort()
+    _workspace_cache[key] = (now, files, truncated)
+    return files, truncated
 
 
 class OpenCodeChatRequest(pydantic.BaseModel):
@@ -309,6 +366,25 @@ async def create_folder(body: FolderCreateRequest) -> dict:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
+
+
+@router.get("/workspace/files")
+async def list_workspace_files(conn: Conn, thread_id: int, q: str = "") -> dict:
+    """Search the current thread workspace's files for the at-file picker."""
+    try:
+        mapping = opencode_threads_service.validate_chat(conn, thread_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    root = Path(mapping["workspace"])
+    files, truncated = _workspace_listing(root)
+    needle = q.strip().lower()
+    matches = [path for path in files if needle in path.lower()] if needle else files
+    return {
+        "workspace": str(root),
+        "files": matches[:_MAX_FILE_RESULTS],
+        "truncated": truncated,
+    }
 
 
 @router.get("/info")

@@ -141,6 +141,24 @@ export function createFolder(parent: string, name: string): Promise<FolderEntry>
   return postJSON<FolderEntry>('/api/opencode/folders', { parent, name })
 }
 
+export interface WorkspaceFileSearch {
+  workspace: string
+  files: string[]
+  truncated: boolean
+}
+
+/** Search the OpenCode thread workspace's files for the composer's @ picker. */
+export function searchWorkspaceFiles(
+  threadId: number,
+  query: string,
+): Promise<WorkspaceFileSearch> {
+  const params = new URLSearchParams({
+    thread_id: String(threadId),
+    q: query,
+  })
+  return getJSON<WorkspaceFileSearch>(`/api/opencode/workspace/files?${params}`)
+}
+
 export function getOpenCodeModels(): Promise<{ models: OpenCodeModel[] }> {
   return getJSON<{ models: OpenCodeModel[] }>('/api/opencode/models')
 }
