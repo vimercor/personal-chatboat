@@ -7,6 +7,8 @@
  * Tailwind arbitrary values (e.g. bg-[var(--bg)]) consume them directly.
  */
 :root {
+  color-scheme: light;
+
   /* Readability scale: rem-based sizes derive from this root. 18px is a
      comfortable reading size for desktop chat; tune here to rescale all UI. */
   font-size: 18px;
@@ -16,10 +18,10 @@
   --sidebar: #f0ede6;       /* light warm gray sidebar */
   --ink: #2b2b2e;           /* dark charcoal text */
   --ink-muted: #6e6e74;     /* secondary text */
-  --ink-faint: #9c9ca1;     /* tertiary / placeholder text */
+  --ink-faint: #707076;     /* tertiary / placeholder text */
   --edge: #e2ddd3;          /* hairline borders */
   --divider: #e2ddd3;       /* turn separators between questions */
-  --accent: #c2703d;        /* one subtle terracotta accent */
+  --accent: #9e5227;        /* one subtle terracotta accent */
   --accent-soft: #f3e2d5;   /* accent tint for backgrounds */
   --surface: #ffffff;       /* cards / bubbles on the background */
   --on-accent: #ffffff;     /* text on --accent backgrounds */
@@ -41,6 +43,46 @@
   --radius-sm: 0.25rem;
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
+}
+
+/* Warm dark: keeps the paper feel, with a brighter terracotta. */
+:root[data-theme='dark-warm'] {
+  color-scheme: dark;
+  --bg: #1b1a18;
+  --sidebar: #141311;
+  --surface: #23211e;
+  --ink: #eae6df;
+  --ink-muted: #a8a39a;
+  --ink-faint: #8f8a80;
+  --edge: #2e2b27;
+  --divider: #2e2b27;
+  --accent: #e0915c;
+  --accent-soft: #3a2a1f;
+  --on-accent: #1b1a18;
+  --danger: #e07a6a;
+  --danger-soft: #3a201c;
+  --shadow: rgba(0, 0, 0, 0.5);
+  --overlay: rgba(0, 0, 0, 0.6);
+}
+
+/* Neutral dark: cooler greys, same terracotta accent. */
+:root[data-theme='dark-neutral'] {
+  color-scheme: dark;
+  --bg: #17181a;
+  --sidebar: #101113;
+  --surface: #1f2124;
+  --ink: #e6e8ea;
+  --ink-muted: #9ea3a8;
+  --ink-faint: #858a90;
+  --edge: #2b2e32;
+  --divider: #2b2e32;
+  --accent: #e0915c;
+  --accent-soft: #33291f;
+  --on-accent: #17181a;
+  --danger: #e07a6a;
+  --danger-soft: #3a201c;
+  --shadow: rgba(0, 0, 0, 0.5);
+  --overlay: rgba(0, 0, 0, 0.6);
 }
 
 body {
