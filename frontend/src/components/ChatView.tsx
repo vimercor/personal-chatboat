@@ -17,7 +17,7 @@ import type {
   OpenCodeModel,
   OpenCodeSkill,
 } from '../api/opencode'
-import type { PermissionRequest, ToolCall, Usage } from '../types'
+import type { PermissionRequest, Usage } from '../types'
 import { MessageRow } from './MessageRow'
 import { ThinkingBlock } from './ThinkingBlock'
 
@@ -62,7 +62,6 @@ export function ChatView({
   const owned = useChat(threadId, engine)
   const {
     messages,
-    toolCalls,
     reasoning,
     permissions,
     usage,
@@ -168,9 +167,6 @@ export function ChatView({
               .map((request) => (
                 <ResolvedPermissionLine key={request.id} request={request} />
               ))}
-            {toolCalls.map((call) => (
-              <ToolCallCard key={call.id} call={call} />
-            ))}
             {usage && <UsageLine usage={usage} />}
           </div>
         )}
@@ -197,37 +193,6 @@ function ResolvedPermissionLine({ request }: { request: PermissionRequest }) {
     >
       Permission {request.action} · {request.decision ?? 'resolved'}
     </div>
-  )
-}
-
-/** Collapsible tool-call card: name, status, input and output. */
-function ToolCallCard({ call }: { call: ToolCall }) {
-  const detail = (value: unknown) =>
-    typeof value === 'string' ? value : JSON.stringify(value, null, 2)
-  return (
-    <details
-      className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-sm"
-      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-    >
-      <summary className="cursor-pointer" style={{ color: 'var(--ink)' }}>
-        {call.name} · {call.status}
-      </summary>
-      {call.input != null && (
-        <pre className="mt-[var(--space-1)] overflow-x-auto text-xs" style={{ color: 'var(--ink-muted)' }}>
-          {detail(call.input)}
-        </pre>
-      )}
-      {call.output != null && (
-        <pre className="mt-[var(--space-1)] overflow-x-auto text-xs" style={{ color: 'var(--ink-muted)' }}>
-          {detail(call.output)}
-        </pre>
-      )}
-      {call.error != null && (
-        <pre className="mt-[var(--space-1)] overflow-x-auto text-xs" style={{ color: 'var(--accent)' }}>
-          {detail(call.error)}
-        </pre>
-      )}
-    </details>
   )
 }
 

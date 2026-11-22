@@ -198,6 +198,29 @@ describe('ChatView', () => {
     expect(screen.queryByTestId('thinking-block')).toBeNull()
   })
 
+  it('test_tool_calls_are_not_rendered_in_the_transcript', () => {
+    render(
+      <ChatView
+        threadId={9}
+        engine="opencode"
+        chat={makeChat([u('q1'), a('r1')], {
+          toolCalls: [
+            {
+              id: 't1',
+              name: 'read',
+              status: 'success',
+              input: { path: 'src/a.ts' },
+              output: 'file contents',
+            },
+          ],
+        })}
+      />,
+    )
+
+    // Tool calls moved out of the transcript and into the Activity drawer.
+    expect(screen.queryByText('read · success')).toBeNull()
+  })
+
   it('test_opencode_usage_is_rendered', () => {
     render(
       <ChatView

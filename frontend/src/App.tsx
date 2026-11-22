@@ -12,6 +12,7 @@ import type { OpenCodeCommand, OpenCodeConfig, OpenCodeThreadInput } from './api
 import { addProject, deleteProject, listProjects, touchProject } from './api/projects'
 import { deleteMessage } from './api/chat'
 import { useChat } from './hooks/useChat'
+import { ActivityDrawer } from './components/ActivityDrawer'
 import { AgentModal } from './components/AgentModal'
 import { AppRail } from './components/AppRail'
 import { ChatView, OpenCodeControls } from './components/ChatView'
@@ -426,6 +427,7 @@ export default function App() {
               </div>
             )}
             <div className="mx-auto w-full max-w-[945px]">
+              <ActivityDrawer calls={chat.toolCalls} />
               <PermissionBar
                 permissions={chat.permissions}
                 onReply={(id, decision) => void chat.replyPermission(id, decision)}
