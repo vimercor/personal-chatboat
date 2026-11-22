@@ -87,6 +87,19 @@ Open the printed URL (default `http://localhost:5173`). The Vite dev server
 proxies `/api/*` to `http://localhost:8000` (see `frontend/vite.config.ts`),
 so no CORS setup is needed — keep the backend running alongside it.
 
+Or start both with one command from the repository root:
+
+```sh
+./scripts/dev.sh
+```
+
+It runs the backend with `--reload` and the frontend with `npm run dev`,
+prefixes their output with `[backend]` / `[frontend]`, and stops both on
+Ctrl-C. It runs `npm install` first if `frontend/node_modules` is missing.
+It also makes sure the local OpenCode service is running (starting it if the
+`opencode` CLI is available). Run `./scripts/dev.sh --check` to report
+dependency and OpenCode health without starting any servers.
+
 ## API overview
 
 | Method & path                                | Purpose                          |
