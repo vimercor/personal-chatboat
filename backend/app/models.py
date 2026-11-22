@@ -62,6 +62,27 @@ class OpenCodeThreadCreate(BaseModel):
     title: str | None = None
     agent: str | None = None
     workspace: str | None = None
+    folder_id: int | None = None
+
+
+class FolderCreate(BaseModel):
+    """Body for creating a folder inside a project."""
+
+    name: str
+    parent_id: int | None = None
+
+
+class FolderUpdate(BaseModel):
+    """Partial folder update: only provided fields change."""
+
+    name: str | None = None
+    position: int | None = None
+
+
+class ThreadFolderUpdate(BaseModel):
+    """Body for filing a thread; ``null`` unfiles it."""
+
+    folder_id: int | None = None
 
 
 class Project(BaseModel):

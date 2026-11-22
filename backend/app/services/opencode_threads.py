@@ -10,6 +10,7 @@ from typing import Any
 from app.config import settings
 from app.models import Thread
 from app.providers import opencode
+from app.services import folders as folders_service
 from app.services import projects as projects_service
 from app.services import threads as threads_service
 from app.services import workspaces
@@ -118,6 +119,7 @@ async def create_opencode_thread(
     title: str | None = None,
     agent: str | None = None,
     workspace: str | None = None,
+    folder_id: int | None = None,
 ) -> Thread:
     """Create a remote OpenCode session and its local thread mapping."""
     agent_name = _resolve_agent(agent)
@@ -138,12 +140,22 @@ async def create_opencode_thread(
 
     agent_id = _ensure_system_agent(conn)
     project_id = projects_service.ensure_project_for_workspace(conn, workspace_path)
+    # A folder from another project is ignored: the session is created
+    # unfiled rather than failing a legitimate workspace choice.
+    resolved_folder: int | None = None
+    if folder_id is not None:
+        try:
+            candidate = folders_service.get_folder(conn, folder_id)
+        except folders_service.FolderNotFoundError:
+            candidate = None
+        if candidate is not None and candidate.project_id == project_id:
+            resolved_folder = candidate.id
     now = _utc_now()
     try:
         cursor = conn.execute(
-            "INSERT INTO threads (agent_id, title, project_id, created_at)"
-            " VALUES (?, ?, ?, ?)",
-            (agent_id, clean_title, project_id, now),
+            "INSERT INTO threads (agent_id, title, project_id, folder_id, created_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (agent_id, clean_title, project_id, resolved_folder, now),
         )
         thread_id = int(cursor.lastrowid)
         conn.execute(

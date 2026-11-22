@@ -4,8 +4,22 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-from app.db import init_db
+import app.providers.opencode as opencode
+from app.config import Settings
+from app.db import get_db, init_db
+from app.main import create_app
+from app.services import folders as folders_service
+from app.services import opencode_threads as opencode_threads_service
+from app.services import threads as threads_service
+from app.services import workspaces
+from app.services.folders import (
+    FolderNameConflictError,
+    FolderNotFoundError,
+    FolderValidationError,
+)
+from app.services.threads import ThreadNotFoundError
 
 
 @pytest.fixture
@@ -69,14 +83,6 @@ def test_folder_names_are_unique_per_project_case_insensitively(
 def test_init_db_is_idempotent(db_path: Path) -> None:
     init_db(db_path)
     init_db(db_path)
-
-
-from app.services import folders as folders_service
-from app.services.folders import (
-    FolderNameConflictError,
-    FolderNotFoundError,
-    FolderValidationError,
-)
 
 
 def test_create_list_and_order_folders(conn: sqlite3.Connection) -> None:
@@ -171,10 +177,6 @@ def test_rename_and_delete_unfile_sessions(conn: sqlite3.Connection) -> None:
         folders_service.get_folder(conn, folder.id)
 
 
-from app.services import threads as threads_service
-from app.services.threads import ThreadNotFoundError
-
-
 def _thread(conn, project_id, folder_id=None) -> int:
     agent_id = conn.execute(
         "INSERT INTO agents (name, system_prompt, model, created_at, updated_at)"
@@ -241,3 +243,123 @@ def test_list_threads_includes_folder_name(conn: sqlite3.Connection) -> None:
     _thread(conn, project_id, folder.id)
     listed = threads_service.list_threads(conn)
     assert listed[0].folder_name == "Work"
+
+
+@pytest.fixture
+def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    sandbox = tmp_path / "root"
+    sandbox.mkdir()
+    (sandbox / "project-a").mkdir()
+    (sandbox / "project-b").mkdir()
+    settings = Settings(
+        opencode_workspace=str(sandbox),
+        opencode_allowed_roots=(str(sandbox),),
+    )
+    monkeypatch.setattr(workspaces, "settings", settings)
+    monkeypatch.setattr(opencode_threads_service, "settings", settings)
+    return sandbox
+
+
+@pytest.fixture
+def client(db_path: Path, conn: sqlite3.Connection) -> TestClient:
+    app = create_app(Settings(database_path=db_path))
+    app.dependency_overrides[get_db] = lambda: conn
+    return TestClient(app)
+
+
+def test_folder_crud_endpoints(client, root) -> None:
+    project_id = client.post(
+        "/api/projects", json={"path": str(root / "project-a")}
+    ).json()["id"]
+    created = client.post(f"/api/projects/{project_id}/folders", json={"name": "Work"})
+    assert created.status_code == 201
+    folder = created.json()
+    assert folder["name"] == "Work" and folder["session_count"] == 0
+
+    assert (
+        client.post(
+            f"/api/projects/{project_id}/folders", json={"name": "work"}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/api/projects/{project_id}/folders",
+            json={"name": "X", "parent_id": 1},
+        ).status_code
+        == 400
+    )
+
+    renamed = client.patch(f"/api/folders/{folder['id']}", json={"name": "Inbox"})
+    assert renamed.status_code == 200 and renamed.json()["name"] == "Inbox"
+
+    assert client.delete(f"/api/folders/{folder['id']}").status_code == 204
+    assert client.get(f"/api/projects/{project_id}/folders").json() == []
+
+
+def test_move_endpoint_and_errors(client, root, conn, monkeypatch) -> None:
+    project_id = client.post(
+        "/api/projects", json={"path": str(root / "project-a")}
+    ).json()["id"]
+    folder = client.post(
+        f"/api/projects/{project_id}/folders", json={"name": "Work"}
+    ).json()
+
+    async def fake_create_session(**kwargs):
+        return {"id": "ses_move"}
+
+    monkeypatch.setattr(opencode, "create_session", fake_create_session)
+    thread_id = client.post(
+        "/api/opencode/threads",
+        json={"agent": "ask-chat", "workspace": str(root / "project-a")},
+    ).json()["id"]
+
+    moved = client.put(
+        f"/api/threads/{thread_id}/folder", json={"folder_id": folder["id"]}
+    )
+    assert moved.status_code == 200 and moved.json()["folder_id"] == folder["id"]
+    assert moved.json()["folder_name"] == "Work"
+
+    assert (
+        client.put(
+            f"/api/threads/{thread_id}/folder", json={"folder_id": 999}
+        ).status_code
+        == 404
+    )
+
+
+def test_create_session_with_folder(client, root, monkeypatch) -> None:
+    project_id = client.post(
+        "/api/projects", json={"path": str(root / "project-a")}
+    ).json()["id"]
+    folder = client.post(
+        f"/api/projects/{project_id}/folders", json={"name": "Work"}
+    ).json()
+
+    session_ids = iter(["ses_folder_a", "ses_folder_b"])
+
+    async def fake_create_session(**kwargs):
+        return {"id": next(session_ids)}
+
+    monkeypatch.setattr(opencode, "create_session", fake_create_session)
+    created = client.post(
+        "/api/opencode/threads",
+        json={
+            "agent": "ask-chat",
+            "workspace": str(root / "project-a"),
+            "folder_id": folder["id"],
+        },
+    )
+    assert created.status_code == 201
+    assert created.json()["folder_id"] == folder["id"]
+
+    other = client.post(
+        "/api/opencode/threads",
+        json={
+            "agent": "ask-chat",
+            "workspace": str(root / "project-b"),
+            "folder_id": folder["id"],
+        },
+    )
+    assert other.status_code == 201
+    assert other.json()["folder_id"] is None

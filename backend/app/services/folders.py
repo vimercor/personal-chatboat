@@ -9,7 +9,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 
-from app.models import Folder
+from app.models import Folder, Thread
 
 MAX_FOLDER_DEPTH = 1
 
@@ -48,7 +48,13 @@ def _ensure_project(conn: sqlite3.Connection, project_id: int) -> None:
         raise FolderValidationError(f"Project {project_id} does not exist.")
 
 
-def _clean_name(conn: sqlite3.Connection, project_id: int, name: str, *, exclude: int | None = None) -> str:
+def _clean_name(
+    conn: sqlite3.Connection,
+    project_id: int,
+    name: str,
+    *,
+    exclude: int | None = None,
+) -> str:
     cleaned = name.strip()
     if not cleaned:
         raise FolderValidationError("Folder name must not be empty.")

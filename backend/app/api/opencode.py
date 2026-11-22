@@ -472,7 +472,11 @@ async def create_thread(body: OpenCodeThreadCreate, conn: Conn) -> Thread:
     """Create a remote OpenCode session and map it to a local thread."""
     try:
         return await opencode_threads_service.create_opencode_thread(
-            conn, title=body.title, agent=body.agent, workspace=body.workspace
+            conn,
+            title=body.title,
+            agent=body.agent,
+            workspace=body.workspace,
+            folder_id=body.folder_id,
         )
     except (WorkspaceNotAllowedError, AgentNotAllowedError) as exc:
         raise HTTPException(

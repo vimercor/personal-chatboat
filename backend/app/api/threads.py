@@ -7,7 +7,8 @@ import pydantic
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.db import get_db
-from app.models import Message, Thread, ThreadCreate
+from app.models import Message, Thread, ThreadCreate, ThreadFolderUpdate
+from app.services import folders as folders_service
 from app.services import opencode_state
 from app.services import opencode_threads as opencode_threads_service
 from app.services import threads as threads_service
@@ -89,6 +90,25 @@ def rename_thread(thread_id: int, body: ThreadRename, conn: Conn) -> Thread:
         ) from exc
     except ThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.put("/{thread_id}/folder", response_model=Thread)
+def move_thread(thread_id: int, body: ThreadFolderUpdate, conn: Conn) -> Thread:
+    """File a thread into a folder, or unfile it with ``folder_id: null``."""
+    try:
+        return folders_service.move_thread(conn, thread_id, body.folder_id)
+    except ThreadNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except folders_service.FolderNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except folders_service.FolderValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
 
 
 @router.post("/{thread_id}/fork", response_model=Thread, status_code=status.HTTP_201_CREATED)
