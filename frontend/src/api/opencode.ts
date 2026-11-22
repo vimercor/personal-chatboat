@@ -14,6 +14,8 @@ export interface OpenCodeThreadInput {
   title?: string
   agent?: string
   workspace?: string
+  /** File the new session into an existing folder of the same project. */
+  folder_id?: number
 }
 
 export interface OpenCodeConfig {

@@ -21,6 +21,17 @@ export function renameThread(threadId: number, title: string): Promise<Thread> {
   })
 }
 
+export function moveThread(
+  threadId: number,
+  folderId: number | null,
+): Promise<Thread> {
+  return request<Thread>(`/api/threads/${threadId}/folder`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folder_id: folderId }),
+  })
+}
+
 export function forkThread(threadId: number, messageId: number): Promise<Thread> {
   return postJSON<Thread>(`/api/threads/${threadId}/fork`, { message_id: messageId })
 }

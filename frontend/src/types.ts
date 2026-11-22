@@ -28,7 +28,22 @@ export interface Thread {
   /** Project (real folder) grouping OpenCode sessions; null for local chats. */
   project_id?: number | null
   project_name?: string | null
+  /** Optional organisational drawer inside the project; never a workspace. */
+  folder_id?: number | null
+  folder_name?: string | null
   created_at: string
+}
+
+/** A flat, named drawer inside a project. */
+export interface Folder {
+  id: number
+  project_id: number
+  name: string
+  /** Reserved for a future nested model; always null today. */
+  parent_id: number | null
+  position: number
+  created_at: string
+  session_count: number
 }
 
 export type MessageStatus = 'streaming' | 'complete' | 'interrupted' | 'failed'
