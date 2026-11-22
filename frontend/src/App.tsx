@@ -6,7 +6,20 @@ import {
   listAgents,
   updateAgent,
 } from './api/agents'
-import { createThread, deleteThread, forkThread, listThreads, renameThread } from './api/threads'
+import {
+  createThread,
+  deleteThread,
+  forkThread,
+  listThreads,
+  moveThread,
+  renameThread,
+} from './api/threads'
+import {
+  createFolder,
+  deleteFolder,
+  listFolders,
+  updateFolder,
+} from './api/folders'
 import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, parseCommandDraft, searchWorkspaceFiles } from './api/opencode'
 import type { OpenCodeCommand, OpenCodeConfig, OpenCodeThreadInput } from './api/opencode'
 import { addProject, deleteProject, listProjects, touchProject } from './api/projects'
@@ -23,7 +36,7 @@ import { HomeView } from './components/HomeView'
 import { OpenCodeThreadModal } from './components/OpenCodeThreadModal'
 import { SettingsView } from './components/SettingsView'
 import { currentRunCalls } from './lib/toolCalls'
-import type { Agent, Project, Thread } from './types'
+import type { Agent, Folder, Project, Thread } from './types'
 
 /** Open agent modal: `agent` is the agent to edit, or null to create one. */
 interface ModalState {
@@ -40,6 +53,8 @@ export default function App() {
   const [agents, setAgents] = useState<Agent[]>([])
   const [threads, setThreads] = useState<Thread[]>([])
   const [projects, setProjects] = useState<Project[]>([])
+  const [folders, setFolders] = useState<Folder[]>([])
+  const [folderFilter, setFolderFilter] = useState<number | 'unfiled' | null>(null)
   const [config, setConfig] = useState<OpenCodeConfig | null>(null)
   const [view, setView] = useState<View>({ kind: 'home' })
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null)
@@ -66,6 +81,17 @@ export default function App() {
   )
   const selectedProject =
     projects.find((project) => project.id === selectedProjectId) ?? null
+  const selectedFolderId =
+    typeof folderFilter === 'number' ? folderFilter : null
+  const unfiledCounts = useMemo(() => {
+    const counts: Record<number, number> = {}
+    for (const item of threads) {
+      if (item.project_id != null && item.folder_id == null) {
+        counts[item.project_id] = (counts[item.project_id] ?? 0) + 1
+      }
+    }
+    return counts
+  }, [threads])
 
   const refreshAgents = useCallback(async () => {
     try {
@@ -91,6 +117,15 @@ export default function App() {
     }
   }, [])
 
+  const refreshFolders = useCallback(async (projectList: Project[]) => {
+    const results = await Promise.all(
+      projectList.map((project) =>
+        listFolders(project.id).catch(() => [] as Folder[]),
+      ),
+    )
+    setFolders(results.flat())
+  }, [])
+
   // Initial load: agents, sessions, projects, and OpenCode config.
   useEffect(() => {
     void (async () => {
@@ -102,9 +137,10 @@ export default function App() {
       setAgents(fetchedAgents)
       setThreads(fetchedThreads)
       setProjects(fetchedProjects)
+      await refreshFolders(fetchedProjects)
       setConfig(await getOpenCodeConfig().catch(() => null))
     })()
-  }, [])
+  }, [refreshFolders])
 
   // Slash commands are only meaningful for OpenCode sessions. Load them when
   // the active engine is OpenCode; other engines clear the list.
@@ -128,6 +164,9 @@ export default function App() {
 
   const handleNewChat = useCallback(
     async (agent?: Agent) => {
+      // A local chat is unfiled; leave any folder-scoped list behind.
+      setSelectedProjectId(null)
+      setFolderFilter(null)
       const chosen = agent ?? agents[0]
       if (!chosen) {
         setModal({ agent: null }) // No agents yet — create one first.
@@ -164,11 +203,65 @@ export default function App() {
   }, [threads])
 
   const handleSelectProject = useCallback((projectId: number | null) => {
+    // Clicking any project — including the current one — shows all folders.
+    setFolderFilter(null)
     setSelectedProjectId(projectId)
     setView({ kind: 'home' })
     setSidebarOpen(false)
     if (projectId !== null) void touchProject(projectId)
   }, [])
+
+  const handleSelectFolder = useCallback(
+    (projectId: number, folderId: number) => {
+      setSelectedProjectId(projectId)
+      setFolderFilter(folderId)
+      setView({ kind: 'home' })
+      setSidebarOpen(false)
+      void touchProject(projectId)
+    },
+    [],
+  )
+
+  const handleSelectUnfiled = useCallback((projectId: number) => {
+    setSelectedProjectId(projectId)
+    setFolderFilter('unfiled')
+    setView({ kind: 'home' })
+    setSidebarOpen(false)
+    void touchProject(projectId)
+  }, [])
+
+  const handleCreateFolder = useCallback(
+    async (projectId: number, name: string) => {
+      await createFolder(projectId, name)
+      await refreshFolders(projects)
+    },
+    [projects, refreshFolders],
+  )
+
+  const handleRenameFolder = useCallback(
+    async (folderId: number, name: string) => {
+      await updateFolder(folderId, { name })
+      await refreshFolders(projects)
+    },
+    [projects, refreshFolders],
+  )
+
+  const handleDeleteFolder = useCallback(
+    async (folder: Folder) => {
+      await deleteFolder(folder.id)
+      if (folderFilter === folder.id) setFolderFilter(null)
+      await Promise.all([refreshFolders(projects), refreshThreads()])
+    },
+    [folderFilter, projects, refreshFolders, refreshThreads],
+  )
+
+  const handleMoveThread = useCallback(
+    async (threadId: number, folderId: number | null) => {
+      await moveThread(threadId, folderId)
+      await refreshThreads()
+    },
+    [refreshThreads],
+  )
 
   const handleAbort = useCallback(() => {
     chat.abort()
@@ -270,20 +363,26 @@ export default function App() {
     async (path: string) => {
       const project = await addProject(path)
       await refreshProjects()
+      await refreshFolders([...projects, project])
       setSelectedProjectId(project.id)
+      setFolderFilter(null)
       setView({ kind: 'home' })
       setAddProjectOpen(false)
     },
-    [refreshProjects],
+    [projects, refreshFolders, refreshProjects],
   )
 
   const handleDeleteProject = useCallback(
     async (project: Project) => {
       await deleteProject(project.id)
       await refreshProjects()
-      if (selectedProjectId === project.id) setSelectedProjectId(null)
+      await refreshFolders(projects.filter((item) => item.id !== project.id))
+      if (selectedProjectId === project.id) {
+        setSelectedProjectId(null)
+        setFolderFilter(null)
+      }
     },
-    [refreshProjects, selectedProjectId],
+    [projects, refreshFolders, refreshProjects, selectedProjectId],
   )
 
   // OpenCode threads are owned by a hidden system agent that is filtered from
@@ -341,15 +440,15 @@ export default function App() {
         <AppRail
           projects={projects}
           selectedProjectId={selectedProjectId}
-          folders={[]}
-          unfiledCounts={{}}
-          selectedFolderId={null}
-          folderFilter={null}
-          onSelectFolder={() => {}}
-          onSelectUnfiled={() => {}}
-          onCreateFolder={() => {}}
-          onRenameFolder={() => {}}
-          onDeleteFolder={() => {}}
+          folders={folders}
+          unfiledCounts={unfiledCounts}
+          selectedFolderId={selectedFolderId}
+          folderFilter={folderFilter}
+          onSelectFolder={handleSelectFolder}
+          onSelectUnfiled={handleSelectUnfiled}
+          onCreateFolder={handleCreateFolder}
+          onRenameFolder={handleRenameFolder}
+          onDeleteFolder={handleDeleteFolder}
           section={
             view.kind === 'settings'
               ? 'settings'
@@ -358,6 +457,8 @@ export default function App() {
                 : 'home'
           }
           onHome={() => {
+            setSelectedProjectId(null)
+            setFolderFilter(null)
             setView({ kind: 'home' })
             setSidebarOpen(false)
           }}
@@ -385,13 +486,16 @@ export default function App() {
             projects={projects}
             selectedProjectId={selectedProjectId}
             activeThreadId={activeThreadId}
-            folders={[]}
-            folderFilter={null}
-            onSelectFolder={() => {}}
-            onSelectUnfiled={() => {}}
-            onCreateFolder={() => {}}
-            onMoveThread={() => {}}
-            onClearProject={() => setSelectedProjectId(null)}
+            folders={folders}
+            folderFilter={folderFilter}
+            onSelectFolder={(folderId) => setFolderFilter(folderId)}
+            onSelectUnfiled={() => setFolderFilter('unfiled')}
+            onCreateFolder={handleCreateFolder}
+            onMoveThread={handleMoveThread}
+            onClearProject={() => {
+              setSelectedProjectId(null)
+              setFolderFilter(null)
+            }}
             onSelectThread={handleSelectThread}
             onNewSession={() => setOpenCodeModal(true)}
             onNewChat={() => void handleNewChat()}
@@ -495,6 +599,11 @@ export default function App() {
       {openCodeModal && (
         <OpenCodeThreadModal
           initialWorkspace={selectedProject?.path}
+          folderId={selectedFolderId}
+          folderName={
+            folders.find((folder) => folder.id === selectedFolderId)?.name
+          }
+          folderProjectPath={selectedProject?.path}
           onCreate={handleCreateOpenCodeThread}
           onClose={() => setOpenCodeModal(false)}
         />

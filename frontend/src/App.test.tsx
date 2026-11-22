@@ -39,7 +39,14 @@ vi.mock('./api/agents', () => ({
 vi.mock('./api/threads', () => ({
   listThreads: vi.fn(),
   createThread: vi.fn(),
+  moveThread: vi.fn(),
   getMessages: vi.fn(),
+}))
+vi.mock('./api/folders', () => ({
+  listFolders: vi.fn().mockResolvedValue([]),
+  createFolder: vi.fn(),
+  updateFolder: vi.fn(),
+  deleteFolder: vi.fn(),
 }))
 vi.mock('./api/projects', () => ({
   listProjects: vi.fn().mockResolvedValue([]),
@@ -110,6 +117,24 @@ const thread: Thread = {
   title: 'First thread',
   created_at: '2026-01-01T00:00:00Z',
 }
+const project = {
+  id: 1,
+  name: 'personal-chatbot',
+  path: '/home/vito/code/personal-chatbot',
+  created_at: '2026-01-01T00:00:00Z',
+  last_opened_at: '2026-01-01T00:00:00Z',
+}
+
+const folder = {
+  id: 5,
+  project_id: 1,
+  name: 'Work',
+  parent_id: null,
+  position: 0,
+  created_at: '2026-01-01T00:00:00Z',
+  session_count: 1,
+}
+
 const message: Message = {
   id: 100,
   thread_id: 10,
@@ -354,6 +379,134 @@ describe('App', () => {
     await waitFor(() => {
       expect(vi.mocked(touchProject)).toHaveBeenCalledWith(7)
     })
+  })
+
+  it('test_selecting_a_project_clears_the_folder_filter', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const { listFolders } = await import('./api/folders')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([project])
+    vi.mocked(listThreads).mockResolvedValue([
+      { ...thread, project_id: 1, folder_id: folder.id },
+      {
+        ...thread,
+        id: 11,
+        title: 'Other session',
+        project_id: 1,
+        folder_id: null,
+      },
+    ])
+    vi.mocked(listFolders).mockResolvedValue([folder])
+
+    render(<App />)
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'personal-chatbot' }),
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Toggle folders for personal-chatbot' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Work' }))
+    expect(screen.queryByText('Other session')).toBeNull()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'personal-chatbot' }),
+    )
+    expect(await screen.findByText('Other session')).toBeTruthy()
+  })
+
+  it('test_move_thread_calls_the_api', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, moveThread } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const { listFolders } = await import('./api/folders')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([project])
+    vi.mocked(listThreads).mockResolvedValue([
+      { ...thread, project_id: 1, folder_id: null },
+    ])
+    vi.mocked(listFolders).mockResolvedValue([folder])
+    vi.mocked(moveThread).mockResolvedValue({
+      ...thread,
+      project_id: 1,
+      folder_id: folder.id,
+    })
+
+    render(<App />)
+
+    await userEvent.click(await screen.findByText(thread.title))
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: `Session actions for ${thread.title}`,
+      }),
+    )
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Move to folder' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Work' }))
+
+    await waitFor(() =>
+      expect(vi.mocked(moveThread)).toHaveBeenCalledWith(thread.id, folder.id),
+    )
+  })
+
+  it('test_new_session_in_a_folder_passes_folder_id', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const { listFolders } = await import('./api/folders')
+    const { createOpenCodeThread } = await import('./api/opencode')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([project])
+    vi.mocked(listThreads).mockResolvedValue([
+      { ...thread, project_id: 1, folder_id: folder.id },
+    ])
+    vi.mocked(listFolders).mockResolvedValue([folder])
+    vi.mocked(createOpenCodeThread).mockResolvedValue({ ...thread, id: 12 })
+
+    render(<App />)
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'personal-chatbot' }),
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Toggle folders for personal-chatbot' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Work' }))
+    await userEvent.click(screen.getByRole('button', { name: '+ New session' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }))
+
+    await waitFor(() =>
+      expect(vi.mocked(createOpenCodeThread)).toHaveBeenCalledWith(
+        expect.objectContaining({ folder_id: folder.id }),
+      ),
+    )
+  })
+
+  it('test_new_chat_clears_project_and_folder', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, createThread } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const { listFolders } = await import('./api/folders')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([project])
+    vi.mocked(listThreads).mockResolvedValue([
+      { ...thread, project_id: 1, folder_id: folder.id },
+    ])
+    vi.mocked(listFolders).mockResolvedValue([folder])
+    vi.mocked(createThread).mockResolvedValue({ ...thread, id: 13 })
+
+    render(<App />)
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'personal-chatbot' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: '+ New chat' }))
+
+    await waitFor(() => expect(vi.mocked(createThread)).toHaveBeenCalled())
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    expect(screen.getByRole('heading', { name: 'Sessions' })).toBeTruthy()
   })
 
   it('surfaces the 409 detail when deleting an agent in use', async () => {

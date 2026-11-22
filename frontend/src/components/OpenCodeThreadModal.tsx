@@ -7,22 +7,47 @@ import { FolderPicker } from './FolderPicker'
 export interface OpenCodeThreadModalProps {
   /** Preselected folder, e.g. the project currently filtered on home. */
   initialWorkspace?: string
+  /** Folder to file the new session into, when the workspace still matches. */
+  folderId?: number | null
+  folderName?: string
+  /** The selected project's path; a different workspace drops the folder. */
+  folderProjectPath?: string
   onCreate: (input: OpenCodeThreadInput) => void | Promise<void>
   onClose: () => void
 }
 
+function comparablePath(path: string): string {
+  return path.trim().replace(/\/+$/, '')
+}
+
 export function OpenCodeThreadModal({
   initialWorkspace,
+  folderId = null,
+  folderName,
+  folderProjectPath,
   onCreate,
   onClose,
 }: OpenCodeThreadModalProps) {
   const [agent, setAgent] = useState('ask-chat')
   const [agents, setAgents] = useState<string[]>(['ask-chat'])
   const [workspace, setWorkspace] = useState(initialWorkspace ?? '')
+  const [folder, setFolder] = useState<number | null>(folderId)
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+
+  // A folder only applies inside its own project. If the user browses to a
+  // different workspace, drop it rather than relying on the server guard.
+  useEffect(() => {
+    if (
+      folder !== null &&
+      folderProjectPath !== undefined &&
+      comparablePath(workspace) !== comparablePath(folderProjectPath)
+    ) {
+      setFolder(null)
+    }
+  }, [workspace, folder, folderProjectPath])
 
   useEffect(() => {
     void (async () => {
@@ -48,6 +73,7 @@ export function OpenCodeThreadModal({
         agent,
         workspace: workspace.trim() || undefined,
         title: title.trim() || undefined,
+        ...(folder !== null ? { folder_id: folder } : {}),
       })
       onClose()
     } catch (err) {
@@ -115,6 +141,24 @@ export function OpenCodeThreadModal({
             </button>
           </div>
         </div>
+
+        {folder !== null && folderName && (
+          <div className="mb-[var(--space-2)] flex items-center gap-[var(--space-1)] text-xs">
+            <span
+              className="flex items-center gap-[var(--space-1)] rounded-[var(--radius-sm)] border px-[var(--space-2)]"
+              style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+            >
+              Folder: {folderName}
+              <button
+                type="button"
+                aria-label="Remove folder"
+                onClick={() => setFolder(null)}
+              >
+                ×
+              </button>
+            </span>
+          </div>
+        )}
 
         <label className="mb-[var(--space-3)] block text-sm" style={{ color: 'var(--ink)' }}>
           Title
