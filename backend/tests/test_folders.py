@@ -26,10 +26,14 @@ def conn(db_path: Path):
         connection.close()
 
 
-def _project(conn: sqlite3.Connection) -> int:
+def _project(conn: sqlite3.Connection, name: str = "p") -> int:
+    # Unique path per row: projects.path is UNIQUE, and several tests need
+    # more than one project.
+    index = conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0]
     cursor = conn.execute(
         "INSERT INTO projects (name, path, created_at, last_opened_at)"
-        " VALUES ('p', '/tmp/p', 'now', 'now')"
+        " VALUES (?, ?, 'now', 'now')",
+        (name, f"/tmp/{name}-{index}"),
     )
     conn.commit()
     return int(cursor.lastrowid)
@@ -165,3 +169,75 @@ def test_rename_and_delete_unfile_sessions(conn: sqlite3.Connection) -> None:
     )
     with pytest.raises(FolderNotFoundError):
         folders_service.get_folder(conn, folder.id)
+
+
+from app.services import threads as threads_service
+from app.services.threads import ThreadNotFoundError
+
+
+def _thread(conn, project_id, folder_id=None) -> int:
+    agent_id = conn.execute(
+        "INSERT INTO agents (name, system_prompt, model, created_at, updated_at)"
+        " VALUES ('a', '', 'm', 'now', 'now')"
+    ).lastrowid
+    thread_id = conn.execute(
+        "INSERT INTO threads (agent_id, title, project_id, folder_id, created_at)"
+        " VALUES (?, 't', ?, ?, 'now')",
+        (agent_id, project_id, folder_id),
+    ).lastrowid
+    conn.commit()
+    return int(thread_id)
+
+
+def test_move_thread_between_folders_and_unfile(conn: sqlite3.Connection) -> None:
+    project_id = _project(conn)
+    folder = folders_service.create_folder(conn, project_id, "Work")
+    thread_id = _thread(conn, project_id)
+
+    moved = folders_service.move_thread(conn, thread_id, folder.id)
+    assert moved.folder_id == folder.id
+    assert moved.folder_name == "Work"
+
+    unfiled = folders_service.move_thread(conn, thread_id, None)
+    assert unfiled.folder_id is None and unfiled.folder_name is None
+
+
+def test_move_thread_rejects_other_projects_folder(conn: sqlite3.Connection) -> None:
+    p1, p2 = _project(conn), _project(conn, "q")
+    foreign = folders_service.create_folder(conn, p2, "Other")
+    thread_id = _thread(conn, p1)
+    with pytest.raises(FolderValidationError):
+        folders_service.move_thread(conn, thread_id, foreign.id)
+
+
+def test_move_thread_rejects_local_chat(conn: sqlite3.Connection) -> None:
+    project_id = _project(conn)
+    folder = folders_service.create_folder(conn, project_id, "Work")
+    agent_id = conn.execute(
+        "INSERT INTO agents (name, system_prompt, model, created_at, updated_at)"
+        " VALUES ('a', '', 'm', 'now', 'now')"
+    ).lastrowid
+    local = conn.execute(
+        "INSERT INTO threads (agent_id, title, created_at) VALUES (?, 'local', 'now')",
+        (agent_id,),
+    ).lastrowid
+    conn.commit()
+    with pytest.raises(FolderValidationError):
+        folders_service.move_thread(conn, int(local), folder.id)
+
+
+def test_move_thread_unknown_ids(conn: sqlite3.Connection) -> None:
+    with pytest.raises(ThreadNotFoundError):
+        folders_service.move_thread(conn, 999, None)
+    project_id = _project(conn)
+    thread_id = _thread(conn, project_id)
+    with pytest.raises(FolderNotFoundError):
+        folders_service.move_thread(conn, thread_id, 999)
+
+
+def test_list_threads_includes_folder_name(conn: sqlite3.Connection) -> None:
+    project_id = _project(conn)
+    folder = folders_service.create_folder(conn, project_id, "Work")
+    _thread(conn, project_id, folder.id)
+    listed = threads_service.list_threads(conn)
+    assert listed[0].folder_name == "Work"

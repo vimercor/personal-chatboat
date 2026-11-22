@@ -95,6 +95,8 @@ class Thread(BaseModel):
     engine: Literal["openrouter", "opencode"] = "openrouter"
     project_id: int | None = None
     project_name: str | None = None
+    folder_id: int | None = None
+    folder_name: str | None = None
     created_at: str
 
 

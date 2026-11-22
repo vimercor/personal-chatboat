@@ -124,6 +124,32 @@ def update_folder(
     return get_folder(conn, folder_id)
 
 
+def move_thread(
+    conn: sqlite3.Connection, thread_id: int, folder_id: int | None
+) -> Thread:
+    """File a thread into a folder, or unfile it when *folder_id* is None.
+
+    Only ``threads.folder_id`` changes; the workspace, agent, model, and any
+    remote OpenCode session are untouched.
+    """
+    from app.services import threads as threads_service
+
+    thread = threads_service.get_thread(conn, thread_id)
+    if folder_id is not None:
+        if thread.project_id is None:
+            raise FolderValidationError(
+                "Only project-backed sessions can be filed into a folder."
+            )
+        folder = get_folder(conn, folder_id)
+        if folder.project_id != thread.project_id:
+            raise FolderValidationError("The folder belongs to a different project.")
+    conn.execute(
+        "UPDATE threads SET folder_id = ? WHERE id = ?", (folder_id, thread_id)
+    )
+    conn.commit()
+    return threads_service.get_thread(conn, thread_id)
+
+
 def delete_folder(conn: sqlite3.Connection, folder_id: int) -> None:
     get_folder(conn, folder_id)
     try:
