@@ -103,7 +103,13 @@ def _delta_from_sse_line(line: str) -> str:
     return delta or ""
 
 
-def enhance_text(text: str, model: str, *, base_url: str | None = None) -> str:
+def enhance_text(
+    text: str,
+    model: str,
+    instruction: str = ENHANCE_INSTRUCTION,
+    *,
+    base_url: str | None = None,
+) -> str:
     """One-shot (non-streaming) completion that rewrites *text* via OpenRouter."""
     if not settings.openrouter_api_key:
         raise ProviderError("OpenRouter API key is missing; set OPENROUTER_API_KEY")
@@ -111,7 +117,7 @@ def enhance_text(text: str, model: str, *, base_url: str | None = None) -> str:
     resolved_base = _base_url(base_url)
     payload = {
         "model": _model_on_wire(model, resolved_base),
-        "messages": [{"role": "user", "content": ENHANCE_INSTRUCTION + text}],
+        "messages": [{"role": "user", "content": instruction + text}],
         "stream": False,
     }
     try:

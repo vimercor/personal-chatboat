@@ -2,6 +2,7 @@
 import { groupThreads } from '../lib/dates'
 import type { OpenCodeConfig } from '../api/opencode'
 import type { Agent, Thread } from '../types'
+import { EnhanceSettings } from './EnhanceSettings'
 import { OpenCodeAgentPanel } from './OpenCodeAgentPanel'
 import { SessionRow } from './SessionRow'
 
@@ -181,6 +182,10 @@ export function SettingsView({
 
         <Section title="OpenCode agents">
           <OpenCodeAgentPanel />
+        </Section>
+
+        <Section title="Enhance">
+          <EnhanceSettings />
         </Section>
       </div>
     </main>

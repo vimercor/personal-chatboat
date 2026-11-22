@@ -8,6 +8,10 @@ vi.mock('./OpenCodeAgentPanel', () => ({
   OpenCodeAgentPanel: () => <div data-testid="opencode-agent-panel" />,
 }))
 
+vi.mock('./EnhanceSettings', () => ({
+  EnhanceSettings: () => <div data-testid="enhance-settings" />,
+}))
+
 const agent: Agent = {
   id: 1,
   name: 'Assistant',

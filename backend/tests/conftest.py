@@ -12,8 +12,8 @@ async def _fake_stream_chat(
         yield f"fake-reply({model}):{message.get('content', '')}"
 
 
-def _fake_enhance_text(text: str, model: str) -> str:
-    return f"fake-enhanced({model}):{text}"
+def _fake_enhance_text(text: str, model: str, instruction: str) -> str:
+    return f"fake-enhanced({model}):{instruction}{text}"
 
 
 @pytest.fixture(autouse=True)

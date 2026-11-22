@@ -49,6 +49,10 @@ Then edit `.env`:
 | `OPENCODE_ALLOWED_ROOTS` | Folders the picker may browse, `:`-separated (default `~`)  |
 | `OPENCODE_AGENTS_DIR` | Where the editable `*-chat.md` agents live (default `~/.config/opencode/agents`) |
 
+The Enhance model and instruction are editable at runtime in **Settings →
+Enhance** (stored in SQLite; no restart needed). Until you save overrides there,
+the model comes from `ENHANCE_MODEL` and the instruction is the built-in default.
+
 ## Run the backend
 
 ```sh
@@ -96,6 +100,7 @@ so no CORS setup is needed — keep the backend running alongside it.
 | `GET/PUT /api/opencode/agents/{name}`        | Read / update one editable agent |
 | `GET /api/threads/{id}/messages`             | Messages in a thread             |
 | `POST /api/enhance`                          | Prompt enhancement rewrite       |
+| `GET/PUT /api/settings/enhance`              | Read / save Enhance model + instruction |
 | `POST /api/chat`                             | Send a message (`{thread_id, text}`) — SSE stream |
 | `POST /api/chat/{assistant_message_id}/redo` | Regenerate an assistant reply    |
 | `GET /api/health`                            | Liveness check                   |

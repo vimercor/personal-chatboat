@@ -1,16 +1,21 @@
 """HTTP route for one-shot prompt enhancement."""
 
+import sqlite3
 from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.db import get_db
 from app.models import EnhanceRequest, EnhanceResponse
 from app.providers.openrouter import ProviderError
+from app.services import app_settings
 
-EnhanceFn = Callable[[str, str], str]
+EnhanceFn = Callable[[str, str, str], str]
 
 router = APIRouter(prefix="/api/enhance", tags=["enhance"])
+
+Conn = Annotated[sqlite3.Connection, Depends(get_db)]
 
 
 def get_enhance_fn() -> EnhanceFn:
@@ -23,7 +28,7 @@ def get_enhance_fn() -> EnhanceFn:
 @router.post("", response_model=EnhanceResponse)
 def enhance(
     body: EnhanceRequest,
-    request: Request,
+    conn: Conn,
     enhance_fn: Annotated[EnhanceFn, Depends(get_enhance_fn)],
 ) -> EnhanceResponse:
     text = body.text.strip()
@@ -33,9 +38,9 @@ def enhance(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="text is required"
         )
-    settings = request.app.state.settings
+    effective = app_settings.get_enhance(conn)
     try:
-        rewritten = enhance_fn(text, settings.enhance_model)
+        rewritten = enhance_fn(text, effective["model"], effective["prompt"])
     except ProviderError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
