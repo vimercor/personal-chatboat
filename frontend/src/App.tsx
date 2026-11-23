@@ -23,6 +23,13 @@ import {
 import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, parseCommandDraft, searchWorkspaceFiles } from './api/opencode'
 import type { OpenCodeCommand, OpenCodeConfig, OpenCodeThreadInput } from './api/opencode'
 import { addProject, deleteProject, listProjects, touchProject } from './api/projects'
+import { getTheme, updateTheme } from './api/settings'
+import {
+  applyTheme,
+  isThemeId,
+  readCachedTheme,
+  type ThemeId,
+} from './lib/themes'
 import { deleteMessage } from './api/chat'
 import { useChat } from './hooks/useChat'
 import { ActivityDrawer } from './components/ActivityDrawer'
@@ -56,6 +63,7 @@ export default function App() {
   const [folders, setFolders] = useState<Folder[]>([])
   const [folderFilter, setFolderFilter] = useState<number | 'unfiled' | null>(null)
   const [config, setConfig] = useState<OpenCodeConfig | null>(null)
+  const [theme, setTheme] = useState<ThemeId>(() => readCachedTheme())
   const [view, setView] = useState<View>({ kind: 'home' })
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null)
   const [modal, setModal] = useState<ModalState | null>(null)
@@ -141,6 +149,32 @@ export default function App() {
       setConfig(await getOpenCodeConfig().catch(() => null))
     })()
   }, [refreshFolders])
+
+  // Apply the cached theme immediately, then let the server value win. The
+  // inline script in index.html normally did the first part before paint.
+  useEffect(() => {
+    applyTheme(theme)
+    void (async () => {
+      const stored = await getTheme().catch(() => null)
+      if (stored && isThemeId(stored.theme)) {
+        applyTheme(stored.theme)
+        setTheme(stored.theme)
+      }
+    })()
+  }, [])
+
+  const handleThemeChange = useCallback(
+    (next: ThemeId) => {
+      const previous = theme
+      applyTheme(next)
+      setTheme(next)
+      void updateTheme(next).catch(() => {
+        applyTheme(previous)
+        setTheme(previous)
+      })
+    },
+    [theme],
+  )
 
   // Slash commands are only meaningful for OpenCode sessions. Load them when
   // the active engine is OpenCode; other engines clear the list.
@@ -530,6 +564,8 @@ export default function App() {
             onSelectThread={handleSelectThread}
             onRenameThread={handleRenameThread}
             onDeleteThread={handleDeleteThread}
+            theme={theme}
+            onThemeChange={handleThemeChange}
           />
         )}
 

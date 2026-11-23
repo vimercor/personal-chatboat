@@ -1,7 +1,9 @@
 /** Settings: local chats, agents, and OpenCode workspace roots. */
 import { groupThreads } from '../lib/dates'
+import type { ThemeId } from '../lib/themes'
 import type { OpenCodeConfig } from '../api/opencode'
 import type { Agent, Thread } from '../types'
+import { AppearanceSettings } from './AppearanceSettings'
 import { EnhanceSettings } from './EnhanceSettings'
 import { OpenCodeAgentPanel } from './OpenCodeAgentPanel'
 import { SessionRow } from './SessionRow'
@@ -18,6 +20,9 @@ export interface SettingsViewProps {
   onSelectThread: (threadId: number) => void
   onRenameThread: (threadId: number, title: string) => void | Promise<void>
   onDeleteThread: (threadId: number) => void | Promise<void>
+  theme: ThemeId
+  onThemeChange: (id: ThemeId) => void
+  themeError?: string | null
 }
 
 function Section({
@@ -56,6 +61,9 @@ export function SettingsView({
   onSelectThread,
   onRenameThread,
   onDeleteThread,
+  theme,
+  onThemeChange,
+  themeError,
 }: SettingsViewProps) {
   const groups = groupThreads(localThreads)
 
@@ -65,6 +73,14 @@ export function SettingsView({
         <h1 className="text-base font-medium" style={{ color: 'var(--ink)' }}>
           Settings
         </h1>
+
+        <Section title="Appearance">
+          <AppearanceSettings
+            theme={theme}
+            onChange={onThemeChange}
+            error={themeError}
+          />
+        </Section>
 
         <Section
           title="Local chats"

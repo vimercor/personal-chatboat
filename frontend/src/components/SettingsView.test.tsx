@@ -51,6 +51,8 @@ function setup(overrides: Partial<Parameters<typeof SettingsView>[0]> = {}) {
     onSelectThread: vi.fn(),
     onRenameThread: vi.fn(),
     onDeleteThread: vi.fn(),
+    theme: 'light' as const,
+    onThemeChange: vi.fn(),
     ...overrides,
   }
   render(<SettingsView {...props} />)
@@ -78,6 +80,15 @@ describe('SettingsView', () => {
 
     expect(props.onNewAgent).toHaveBeenCalled()
     expect(props.onEditAgent).toHaveBeenCalledWith(agent)
+  })
+
+  it('test_appearance_section_reports_a_theme_choice', async () => {
+    const props = setup()
+
+    expect(screen.getByRole('heading', { name: 'Appearance' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('radio', { name: /Dark — neutral/ }))
+
+    expect(props.onThemeChange).toHaveBeenCalledWith('dark-neutral')
   })
 
   it('test_local_chat_opens_from_settings', async () => {
