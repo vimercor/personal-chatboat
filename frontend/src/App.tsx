@@ -1,5 +1,5 @@
 /** App shell: project rail, home/settings/session views, and modals. */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   createAgent,
   deleteAgent,
@@ -64,6 +64,10 @@ export default function App() {
   const [folderFilter, setFolderFilter] = useState<number | 'unfiled' | null>(null)
   const [config, setConfig] = useState<OpenCodeConfig | null>(null)
   const [theme, setTheme] = useState<ThemeId>(() => readCachedTheme())
+  const [themeError, setThemeError] = useState<string | null>(null)
+  const themeRef = useRef<ThemeId>(theme)
+  const themeTouchedRef = useRef(false)
+  const themeSeqRef = useRef(0)
   const [view, setView] = useState<View>({ kind: 'home' })
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null)
   const [modal, setModal] = useState<ModalState | null>(null)
@@ -156,25 +160,33 @@ export default function App() {
     applyTheme(theme)
     void (async () => {
       const stored = await getTheme().catch(() => null)
+      // A pick the user made while this was in flight wins over the server.
+      if (themeTouchedRef.current) return
       if (stored && isThemeId(stored.theme)) {
+        themeRef.current = stored.theme
         applyTheme(stored.theme)
         setTheme(stored.theme)
       }
     })()
   }, [])
 
-  const handleThemeChange = useCallback(
-    (next: ThemeId) => {
-      const previous = theme
-      applyTheme(next)
-      setTheme(next)
-      void updateTheme(next).catch(() => {
-        applyTheme(previous)
-        setTheme(previous)
-      })
-    },
-    [theme],
-  )
+  const handleThemeChange = useCallback((next: ThemeId) => {
+    themeTouchedRef.current = true
+    const seq = ++themeSeqRef.current
+    const previous = themeRef.current
+    themeRef.current = next
+    setThemeError(null)
+    applyTheme(next)
+    setTheme(next)
+    void updateTheme(next).catch(() => {
+      // Only the newest save may roll the UI back.
+      if (seq !== themeSeqRef.current) return
+      themeRef.current = previous
+      applyTheme(previous)
+      setTheme(previous)
+      setThemeError('Could not save the theme.')
+    })
+  }, [])
 
   // Slash commands are only meaningful for OpenCode sessions. Load them when
   // the active engine is OpenCode; other engines clear the list.
@@ -566,6 +578,7 @@ export default function App() {
             onDeleteThread={handleDeleteThread}
             theme={theme}
             onThemeChange={handleThemeChange}
+            themeError={themeError}
           />
         )}
 

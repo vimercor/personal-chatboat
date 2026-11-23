@@ -102,6 +102,18 @@ vi.mock('./api/chat', () => ({
   enhancePrompt: vi.fn(),
   deleteMessage: vi.fn(),
 }))
+vi.mock('./api/settings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./api/settings')>()
+  return {
+    ...actual,
+    getTheme: vi.fn().mockResolvedValue({ theme: 'light' }),
+    updateTheme: vi.fn().mockResolvedValue({ theme: 'light' }),
+    getEnhanceSettings: vi.fn().mockResolvedValue({ model: 'm', prompt: 'p' }),
+    getWorkspaceRoots: vi
+      .fn()
+      .mockResolvedValue({ roots: [], allowed: [], workspace: '/tmp' }),
+  }
+})
 
 const agent: Agent = {
   id: 1,
@@ -586,5 +598,86 @@ describe('App', () => {
     await waitFor(() => {
       expect(alert).toHaveBeenCalledWith('Agent is in use by existing chats')
     })
+  })
+})
+
+describe('theme', () => {
+  beforeEach(() => {
+    cleanup()
+    localStorage.clear()
+    delete document.documentElement.dataset.theme
+  })
+
+  it('test_server_theme_overrides_a_stale_cache', async () => {
+    const { getTheme } = await import('./api/settings')
+    localStorage.setItem('chatbot.theme', 'dark-warm')
+    vi.mocked(getTheme).mockResolvedValue({ theme: 'light' })
+
+    render(<App />)
+
+    await waitFor(() =>
+      expect(document.documentElement.dataset.theme).toBe('light'),
+    )
+  })
+
+  it('test_theme_change_reverts_and_reports_a_failed_save', async () => {
+    const { getTheme, updateTheme } = await import('./api/settings')
+    vi.mocked(getTheme).mockResolvedValue({ theme: 'light' })
+    vi.mocked(updateTheme).mockRejectedValue(new Error('nope'))
+
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    await userEvent.click(
+      screen.getByRole('radio', { name: /Dark — neutral/ }),
+    )
+
+    await waitFor(() =>
+      expect(document.documentElement.dataset.theme).toBe('light'),
+    )
+    expect(screen.getByRole('alert').textContent).toContain('Could not save')
+  })
+
+  it('test_a_newer_theme_choice_survives_an_older_failed_save', async () => {
+    const { getTheme, updateTheme } = await import('./api/settings')
+    vi.mocked(getTheme).mockResolvedValue({ theme: 'light' })
+    let rejectWarm: (error: Error) => void = () => {}
+    const warmSave = new Promise<never>((_, reject) => {
+      rejectWarm = reject
+    })
+    vi.mocked(updateTheme).mockImplementation((id) =>
+      id === 'dark-warm' ? warmSave : new Promise<never>(() => {}),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    // Pick warm, then neutral, and only then let warm's save fail: the
+    // rejection must not revert the newer choice.
+    fireEvent.click(screen.getByRole('radio', { name: /Dark — warm/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Dark — neutral/ }))
+    await act(async () => {
+      rejectWarm(new Error('nope'))
+    })
+
+    expect(document.documentElement.dataset.theme).toBe('dark-neutral')
+  })
+
+  it('test_a_late_server_theme_does_not_override_a_user_pick', async () => {
+    const { getTheme, updateTheme } = await import('./api/settings')
+    let resolveTheme: (value: { theme: string }) => void = () => {}
+    vi.mocked(getTheme).mockReturnValue(
+      new Promise((resolve) => {
+        resolveTheme = resolve
+      }),
+    )
+    vi.mocked(updateTheme).mockResolvedValue({ theme: 'dark-neutral' })
+
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Dark — neutral/ }))
+    await act(async () => {
+      resolveTheme({ theme: 'light' })
+    })
+
+    expect(document.documentElement.dataset.theme).toBe('dark-neutral')
   })
 })
