@@ -58,8 +58,11 @@ the model comes from `ENHANCE_MODEL` and the instruction is the built-in default
 ```sh
 cd backend
 uv sync
-uv run uvicorn app.main:app --reload
+uv run uvicorn app.main:app --reload --reload-dir app
 ```
+
+Only `backend/app` is watched, so running tests or editing docs does not bounce
+the backend mid-request.
 
 The API is served on `http://localhost:8000`. On first launch the SQLite
 database is created automatically and seeded with a default **Assistant**
