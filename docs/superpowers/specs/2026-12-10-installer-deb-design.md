@@ -81,7 +81,9 @@ systemd unit and no `vite preview` in production.
 
 ### 4. Two user units
 
-- `opencode.service` — `opencode serve`, `Restart=on-failure`,
+- `opencode.service` — runs `opencode-service`, a small supervisor that starts
+  `opencode serve`, writes the url/password registration file the backend
+  discovers, and stays in the foreground; `Restart=always`,
   `After=network-online.target`.
 - `personal-chatbot.service` — uvicorn from the setup venv, serving API + UI,
   `After=opencode.service`, `Restart=on-failure`.
