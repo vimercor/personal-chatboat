@@ -58,7 +58,7 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Installed-Size: $SIZE
-Depends: python3 (>= 3.12), python3-venv, python3-pip, git, curl, ca-certificates, tar, systemd, ripgrep
+Depends: python3 (>= 3.12), python3-venv, git, curl, ca-certificates, tar, systemd, ripgrep
 Maintainer: Personal Chatbot <noreply@localhost>
 Description: Local-first personal chat app with OpenCode agents
  Single-user browser chat app backed by FastAPI and OpenCode, with local
