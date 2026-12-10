@@ -106,4 +106,5 @@ chmod 0755 "$STAGE/DEBIAN/postinst" "$STAGE/DEBIAN/prerm" "$STAGE/DEBIAN/postrm"
 mkdir -p "$ROOT/dist"
 info "building $OUT"
 dpkg-deb --build --root-owner-group "$STAGE" "$OUT"
+( cd "$ROOT/dist" && sha256sum "$(basename "$OUT")" >SHA256SUMS )
 info "done: $OUT"
