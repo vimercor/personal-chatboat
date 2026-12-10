@@ -6,13 +6,15 @@ import pytest
 
 
 async def _fake_stream_chat(
-    messages: list[dict[str, str]], model: str
+    messages: list[dict[str, str]], model: str, **_kwargs: object
 ) -> AsyncIterator[str]:
     for message in messages:
         yield f"fake-reply({model}):{message.get('content', '')}"
 
 
-def _fake_enhance_text(text: str, model: str, instruction: str) -> str:
+def _fake_enhance_text(
+    text: str, model: str, instruction: str, api_key: str | None = None
+) -> str:
     return f"fake-enhanced({model}):{instruction}{text}"
 
 

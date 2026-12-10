@@ -21,7 +21,7 @@ def enhance_calls() -> list[tuple[str, str, str]]:
 
 @pytest.fixture
 def fake_enhance(enhance_calls: list[tuple[str, str, str]]):
-    def fake(text: str, model: str, instruction: str) -> str:
+    def fake(text: str, model: str, instruction: str, api_key: str | None = None) -> str:
         enhance_calls.append((text, model, instruction))
         return f"enhanced:{text}"
 
