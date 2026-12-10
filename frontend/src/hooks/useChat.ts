@@ -7,6 +7,8 @@ import {
   getOpenCodeState,
   redoOpenCode,
   replyPermission as replyPermissionApi,
+  replyForm as replyFormApi,
+  cancelForm as cancelFormApi,
   runOpenCodeCommand,
   runOpenCodeSkill,
   streamOpenCodeChat,
@@ -14,6 +16,8 @@ import {
 import { getMessages } from '../api/threads'
 import type {
   ChatEvent,
+  FormAnswer,
+  FormRequest,
   Message,
   PermissionDecision,
   PermissionRequest,
@@ -26,6 +30,7 @@ export interface UseChatResult {
   toolCalls: ToolCall[]
   reasoning: string
   permissions: PermissionRequest[]
+  forms: FormRequest[]
   usage: Usage | null
   send: (text: string) => Promise<void>
   redoMessage: (messageId: number) => Promise<void>
@@ -34,6 +39,8 @@ export interface UseChatResult {
   runSkill: (skillId: string) => Promise<void>
   deleteMessage: (messageId: number) => Promise<void>
   replyPermission: (requestId: string, decision: PermissionDecision) => Promise<void>
+  replyForm: (formId: string, answer: FormAnswer) => Promise<void>
+  cancelForm: (formId: string) => Promise<void>
   abort: () => void
   isStreaming: boolean
   error: string | null
@@ -59,6 +66,7 @@ export function useChat(
   const [toolCalls, setToolCalls] = useState<ToolCall[]>([])
   const [reasoning, setReasoning] = useState('')
   const [permissions, setPermissions] = useState<PermissionRequest[]>([])
+  const [forms, setForms] = useState<FormRequest[]>([])
   const [usage, setUsage] = useState<Usage | null>(null)
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -77,6 +85,7 @@ export function useChat(
     setToolCalls([])
     setReasoning('')
     setPermissions([])
+    setForms([])
     setUsage(null)
   }, [threadId])
 
@@ -93,6 +102,7 @@ export function useChat(
         if (state) {
           setToolCalls(state.tool_calls)
           setPermissions(state.permissions)
+          setForms(state.forms ?? [])
           setUsage(state.usage ?? null)
         }
       }
@@ -216,6 +226,32 @@ export function useChat(
                   : request,
               ),
             )
+          } else if (event.type === 'FORM_REQUEST') {
+            setForms((prev) =>
+              prev.some((form) => form.id === event.formId)
+                ? prev
+                : [
+                    ...prev,
+                    {
+                      id: event.formId,
+                      title: event.title,
+                      fields: event.fields,
+                      status: 'pending',
+                    },
+                  ],
+            )
+          } else if (event.type === 'FORM_RESOLVED') {
+            setForms((prev) =>
+              prev.map((form) =>
+                form.id === event.formId
+                  ? {
+                      ...form,
+                      status: 'resolved',
+                      answer: event.answer ?? form.answer,
+                    }
+                  : form,
+              ),
+            )
           } else if (event.type === 'USAGE_UPDATED') {
             setUsage({ cost: event.cost, tokens: event.tokens })
           } else if (event.type === 'RUN_ERROR') {
@@ -273,6 +309,7 @@ export function useChat(
       setReasoning('')
       setToolCalls([])
       setPermissions([])
+      setForms([])
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
@@ -429,11 +466,56 @@ export function useChat(
     controllerRef.current?.abort()
   }, [])
 
+  const replyForm = useCallback(
+    async (formId: string, answer: FormAnswer) => {
+      setForms((prev) =>
+        prev.map((form) =>
+          form.id === formId ? { ...form, status: 'resolved', answer } : form,
+        ),
+      )
+      try {
+        await replyFormApi(threadId, formId, answer)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Form reply failed')
+        setForms((prev) =>
+          prev.map((form) =>
+            form.id === formId
+              ? { ...form, status: 'pending', answer: undefined }
+              : form,
+          ),
+        )
+      }
+    },
+    [threadId],
+  )
+
+  const cancelForm = useCallback(
+    async (formId: string) => {
+      setForms((prev) =>
+        prev.map((form) =>
+          form.id === formId ? { ...form, status: 'cancelled' } : form,
+        ),
+      )
+      try {
+        await cancelFormApi(threadId, formId)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Form cancel failed')
+        setForms((prev) =>
+          prev.map((form) =>
+            form.id === formId ? { ...form, status: 'pending' } : form,
+          ),
+        )
+      }
+    },
+    [threadId],
+  )
+
   return {
     messages,
     toolCalls,
     reasoning,
     permissions,
+    forms,
     usage,
     send,
     redoMessage,
@@ -442,6 +524,8 @@ export function useChat(
     runSkill,
     deleteMessage,
     replyPermission,
+    replyForm,
+    cancelForm,
     abort,
     isStreaming,
     error,

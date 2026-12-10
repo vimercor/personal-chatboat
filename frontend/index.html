@@ -10,6 +10,10 @@
         if (theme === 'dark-warm' || theme === 'dark-neutral' || theme === 'light') {
           document.documentElement.dataset.theme = theme
         }
+        var size = localStorage.getItem('chatbot.fontSize')
+        if (size === 'compact' || size === 'comfortable' || size === 'large') {
+          document.documentElement.dataset.fontSize = size
+        }
       } catch (_) {}
     </script>
   </head>

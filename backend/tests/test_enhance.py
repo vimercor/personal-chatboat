@@ -9,6 +9,7 @@ from app.api.enhance import get_enhance_fn
 from app.config import Settings
 from app.main import create_app
 from app.providers.openrouter import ENHANCE_INSTRUCTION
+from app.providers.openrouter import enhance_text as real_enhance_text
 
 ENHANCE_MODEL = "test/enhance-model"
 
@@ -74,3 +75,49 @@ def test_enhance_uses_saved_settings(
     assert saved.status_code == 200, saved.text
     assert client.post("/api/enhance", json={"text": "hi"}).status_code == 200
     assert enhance_calls[-1] == ("hi", "test/override", "Rewrite differently:")
+
+
+def _capture_enhance_payload(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """Call the real ``enhance_text`` with a fake HTTP transport; return the body."""
+    import app.providers.openrouter as openrouter
+
+    captured: dict = {}
+
+    class _Response:
+        status_code = 200
+        text = ""
+
+        def json(self) -> dict:
+            return {"choices": [{"message": {"content": "orange"}}]}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        captured["json"] = json
+        return _Response()
+
+    monkeypatch.setattr(openrouter, "settings", Settings(openrouter_api_key="test-key"))
+    monkeypatch.setattr(openrouter.httpx, "post", fake_post)
+    return captured
+
+
+def test_custom_enhance_instruction_is_separated_from_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _capture_enhance_payload(monkeypatch)
+
+    real_enhance_text("my long draft", "test/model", "just orange")
+
+    content = captured["json"]["messages"][0]["content"]
+    # A saved instruction must not run straight into the draft: it needs a
+    # boundary so the model sees the draft as input, not as instruction.
+    assert content == "just orange\n\nText:\nmy long draft"
+
+
+def test_builtin_enhance_instruction_keeps_its_delimiter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured = _capture_enhance_payload(monkeypatch)
+
+    real_enhance_text("my long draft", "test/model", ENHANCE_INSTRUCTION)
+
+    content = captured["json"]["messages"][0]["content"]
+    assert content == ENHANCE_INSTRUCTION + "my long draft"

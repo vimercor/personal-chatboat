@@ -11,3 +11,12 @@ it('applies a cached theme before the bundle loads', () => {
     html.indexOf('/src/main.tsx'),
   )
 })
+
+it('applies a cached text size before the bundle loads', () => {
+  expect(html).toContain('chatbot.fontSize')
+  expect(html).toContain('compact')
+  expect(html).toContain('large')
+  expect(html.indexOf('chatbot.fontSize')).toBeLessThan(
+    html.indexOf('/src/main.tsx'),
+  )
+})

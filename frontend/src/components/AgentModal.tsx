@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Agent } from '../types'
 import { ApiError } from '../api/client'
 import { listModels } from '../api/models'
 import type { ModelOption } from '../api/models'
+import { useDialogFocus } from '../hooks/useDialogFocus'
 
 export interface AgentModalProps {
   /** Existing agent to edit, or null to create a new one. */
@@ -40,6 +41,8 @@ export function AgentModal({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [models, setModels] = useState<ModelOption[] | null>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialogRef, true, onClose)
 
   // Load the provider's model catalog once; null = unavailable, fall back to text input.
   useEffect(() => {
@@ -118,6 +121,7 @@ export function AgentModal({
       role="presentation"
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={agent ? `Edit agent ${agent.name}` : 'New agent'}

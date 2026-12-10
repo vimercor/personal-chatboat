@@ -45,7 +45,14 @@ EVENT_TYPES = (
     "session.tool.failed",
     "permission.asked",
     "permission.replied",
+    "form.created",
+    "form.replied",
+    "form.cancelled",
     "session.usage.updated",
+    "session.compaction.started",
+    "session.compaction.delta",
+    "session.compaction.ended",
+    "session.compaction.failed",
     "session.idle",
 )
 
@@ -60,6 +67,10 @@ class OpenCodeError(Exception):
 
 class PermissionGoneError(OpenCodeError):
     """The remote permission request no longer exists (expired or restarted)."""
+
+
+class FormGoneError(OpenCodeError):
+    """The remote question form no longer exists (answered or restarted)."""
 
 
 def _service() -> tuple[str, str]:
@@ -173,6 +184,21 @@ async def interrupt(session_id: str) -> None:
     await _request("POST", f"/api/session/{session_id}/interrupt")
 
 
+async def compact(session_id: str, *, message_id: str | None = None) -> dict[str, Any]:
+    """Queue a manual session compaction and return its inbox item.
+
+    The request is accepted immediately; completion arrives as
+    ``session.compaction.ended`` (or `.failed`) events. Passing *message_id*
+    makes an exact retry idempotent.
+    """
+    body: dict[str, Any] = {}
+    if message_id:
+        body["id"] = message_id
+    result = await _request("POST", f"/api/session/{session_id}/compact", json_body=body)
+    item = result.get("data") if isinstance(result, dict) else None
+    return item if isinstance(item, dict) else {}
+
+
 async def reply_permission(session_id: str, request_id: str, decision: str) -> None:
     """Answer a pending permission request (once | always | reject)."""
     try:
@@ -184,6 +210,30 @@ async def reply_permission(session_id: str, request_id: str, decision: str) -> N
     except OpenCodeError as exc:
         if exc.status_code == 404:
             raise PermissionGoneError(str(exc), status_code=404) from exc
+        raise
+
+
+async def reply_form(session_id: str, form_id: str, answer: dict[str, Any]) -> None:
+    """Answer a pending question form with one value per field key."""
+    try:
+        await _request(
+            "POST",
+            f"/api/session/{session_id}/form/{form_id}/reply",
+            json_body={"answer": answer},
+        )
+    except OpenCodeError as exc:
+        if exc.status_code == 404:
+            raise FormGoneError(str(exc), status_code=404) from exc
+        raise
+
+
+async def cancel_form(session_id: str, form_id: str) -> None:
+    """Dismiss a pending question form without answering it."""
+    try:
+        await _request("DELETE", f"/api/session/{session_id}/form/{form_id}")
+    except OpenCodeError as exc:
+        if exc.status_code == 404:
+            raise FormGoneError(str(exc), status_code=404) from exc
         raise
 
 
@@ -222,6 +272,19 @@ async def transcript_pages(session_id: str, *, limit: int = 100) -> list[dict[st
             break
     items.sort(key=lambda message: ((message.get("time") or {}).get("created") or 0))
     return items
+
+
+async def latest_compaction(session_id: str) -> dict[str, Any] | None:
+    """Return the newest compaction message for a session, if there is one."""
+    result = await _request(
+        "GET",
+        f"/api/session/{session_id}/message",
+        params=[("type", "compaction"), ("limit", "1"), ("order", "desc")],
+    )
+    items = result.get("data") if isinstance(result, dict) else result
+    if isinstance(items, list) and items and isinstance(items[0], dict):
+        return items[0]
+    return None
 
 
 async def fork_session(session_id: str, before: str | None) -> dict[str, Any]:

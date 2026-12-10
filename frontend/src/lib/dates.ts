@@ -32,3 +32,28 @@ export function groupThreads(
     threads: threads.filter((thread) => dateGroup(thread.created_at) === label),
   })).filter((group) => group.threads.length > 0)
 }
+
+function parse(iso: string): Date | null {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+/** Short clock time for a message row; null when the timestamp is invalid. */
+export function formatTime(iso: string): string | null {
+  const date = parse(iso)
+  if (!date) return null
+  return new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}
+
+/** Full date and time for the row's title; null when the timestamp is invalid. */
+export function formatFullTime(iso: string): string | null {
+  const date = parse(iso)
+  if (!date) return null
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date)
+}

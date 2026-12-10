@@ -1,13 +1,31 @@
-/** Appearance: built-in theme picker. */
+/** Appearance: built-in theme picker and text-size preference. */
+import {
+  FONT_SIZES,
+  type FontSize,
+} from '../lib/fontSize'
 import { THEMES, type ThemeId } from '../lib/themes'
+
+const SIZE_LABELS: Record<FontSize, string> = {
+  compact: 'Compact',
+  comfortable: 'Comfortable',
+  large: 'Large',
+}
 
 export interface AppearanceSettingsProps {
   theme: ThemeId
   onChange: (id: ThemeId) => void
+  fontSize?: FontSize
+  onFontSizeChange?: (id: FontSize) => void
   error?: string | null
 }
 
-export function AppearanceSettings({ theme, onChange, error }: AppearanceSettingsProps) {
+export function AppearanceSettings({
+  theme,
+  onChange,
+  fontSize = 'comfortable',
+  onFontSizeChange,
+  error,
+}: AppearanceSettingsProps) {
   return (
     <div className="flex flex-col gap-[var(--space-2)]">
       <div
@@ -68,8 +86,36 @@ export function AppearanceSettings({ theme, onChange, error }: AppearanceSetting
           )
         })}
       </div>
+
+      <div
+        role="radiogroup"
+        aria-label="Text size"
+        className="flex flex-wrap gap-[var(--space-2)]"
+      >
+        {FONT_SIZES.map((size) => {
+          const selected = size === fontSize
+          return (
+            <button
+              key={size}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+              style={{
+                borderColor: selected ? 'var(--accent)' : 'var(--edge)',
+                backgroundColor: selected ? 'var(--accent-soft)' : 'var(--surface)',
+                color: selected ? 'var(--accent)' : 'var(--ink)',
+              }}
+              onClick={() => onFontSizeChange?.(size)}
+            >
+              {SIZE_LABELS[size]}
+            </button>
+          )
+        })}
+      </div>
+
       <p className="text-xs" style={{ color: 'var(--ink-faint)' }}>
-        Built-in themes. More can be added later.
+        Built-in themes and a comfortable reading size.
       </p>
       {error ? (
         <p role="alert" className="text-xs" style={{ color: 'var(--danger)' }}>

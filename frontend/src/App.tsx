@@ -31,17 +31,32 @@ import {
   type ThemeId,
 } from './lib/themes'
 import { deleteMessage } from './api/chat'
+import { readDrafts, setDraft, writeDrafts, type DraftMap } from './lib/drafts'
+import {
+  applyFontSize,
+  readFontSize,
+  type FontSize,
+} from './lib/fontSize'
+import {
+  readSidebarCollapsed,
+  writeSidebarCollapsed,
+} from './lib/layoutPrefs'
 import { useChat } from './hooks/useChat'
+import { useEscapeStop } from './hooks/useEscapeStop'
+import { useShortcuts } from './hooks/useShortcuts'
+import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { ActivityDrawer } from './components/ActivityDrawer'
 import { AgentModal } from './components/AgentModal'
 import { AppRail } from './components/AppRail'
 import { ChatView, OpenCodeControls } from './components/ChatView'
 import { Composer } from './components/Composer'
 import { PermissionBar } from './components/PermissionBar'
+import { FormBar } from './components/FormBar'
 import { FolderPicker } from './components/FolderPicker'
 import { HomeView } from './components/HomeView'
 import { OpenCodeThreadModal } from './components/OpenCodeThreadModal'
 import { SettingsView } from './components/SettingsView'
+import { Toaster } from './components/Toaster'
 import { currentRunCalls } from './lib/toolCalls'
 import type { Agent, Folder, Project, Thread } from './types'
 
@@ -65,6 +80,7 @@ export default function App() {
   const [config, setConfig] = useState<OpenCodeConfig | null>(null)
   const [theme, setTheme] = useState<ThemeId>(() => readCachedTheme())
   const [themeError, setThemeError] = useState<string | null>(null)
+  const [fontSize, setFontSize] = useState<FontSize>(() => readFontSize())
   const themeRef = useRef<ThemeId>(theme)
   const themeTouchedRef = useRef(false)
   const themeSeqRef = useRef(0)
@@ -73,17 +89,44 @@ export default function App() {
   const [modal, setModal] = useState<ModalState | null>(null)
   const [openCodeModal, setOpenCodeModal] = useState(false)
   const [addProjectOpen, setAddProjectOpen] = useState(false)
-  const [draft, setDraft] = useState('')
+  const [drafts, setDrafts] = useState<DraftMap>(() => readDrafts())
   const [opencodeCommands, setOpencodeCommands] = useState<OpenCodeCommand[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
+    readSidebarCollapsed(),
+  )
+  const [searchFocusSignal, setSearchFocusSignal] = useState(0)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
 
   const activeThreadId = view.kind === 'session' ? view.threadId : null
+  const draft =
+    activeThreadId === null ? '' : (drafts[String(activeThreadId)] ?? '')
+  const handleDraftChange = useCallback(
+    (text: string) => {
+      if (activeThreadId === null) return
+      setDrafts((prev) => {
+        const next = setDraft(prev, activeThreadId, text)
+        writeDrafts(next)
+        return next
+      })
+    },
+    [activeThreadId],
+  )
+  const handleSidebarCollapse = useCallback((collapsed: boolean) => {
+    setSidebarCollapsed(collapsed)
+    writeSidebarCollapsed(collapsed)
+  }, [])
   const activeThread = useMemo(
     () => threads.find((thread) => thread.id === activeThreadId) ?? null,
     [activeThreadId, threads],
   )
   const engine = activeThread?.engine ?? 'openrouter'
   const chat = useChat(activeThreadId ?? 0, engine)
+  useEscapeStop(
+    chat.isStreaming,
+    chat.abort,
+    modal !== null || openCodeModal || addProjectOpen || shortcutsOpen,
+  )
   const activeAgent = useMemo(
     () =>
       activeThread
@@ -170,6 +213,15 @@ export default function App() {
     })()
   }, [])
 
+  useEffect(() => {
+    applyFontSize(fontSize)
+  }, [fontSize])
+
+  const handleFontSizeChange = useCallback((next: FontSize) => {
+    applyFontSize(next)
+    setFontSize(next)
+  }, [])
+
   const handleThemeChange = useCallback((next: ThemeId) => {
     themeTouchedRef.current = true
     const seq = ++themeSeqRef.current
@@ -228,6 +280,24 @@ export default function App() {
       }
     },
     [agents, refreshThreads],
+  )
+
+  const handleSearchShortcut = useCallback(() => {
+    setSelectedProjectId(null)
+    setFolderFilter(null)
+    setView({ kind: 'home' })
+    setSearchFocusSignal((value) => value + 1)
+  }, [])
+  const handleNewChatShortcut = useCallback(() => {
+    void handleNewChat()
+  }, [handleNewChat])
+  useShortcuts(
+    {
+      onSearch: handleSearchShortcut,
+      onNewChat: handleNewChatShortcut,
+      onHelp: () => setShortcutsOpen(true),
+    },
+    !shortcutsOpen && modal === null && !openCodeModal && !addProjectOpen,
   )
 
   const handleCreateOpenCodeThread = useCallback(
@@ -449,6 +519,8 @@ export default function App() {
   // the agent list, so they are ready without a visible agent.
   const chatReady =
     activeThreadId !== null && (engine === 'opencode' || activeAgent !== null)
+  // A pending question pauses the run, so sending another turn would race it.
+  const hasPendingQuestion = chat.forms.some((form) => form.status === 'pending')
   // The live OpenCode agent, keyed by thread so a session switch never shows
   // the previous session's agent before its state loads.
   const [openCodeAgent, setOpenCodeAgent] = useState<{
@@ -489,6 +561,7 @@ export default function App() {
           role="presentation"
         />
       )}
+      {(!sidebarCollapsed || sidebarOpen) && (
       <div
         className={
           'h-full shrink-0 ' +
@@ -536,10 +609,25 @@ export default function App() {
             setSidebarOpen(false)
           }}
           onDeleteProject={handleDeleteProject}
+          onCollapse={() => handleSidebarCollapse(true)}
         />
       </div>
+      )}
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {sidebarCollapsed && (
+          <div className="hidden px-[var(--space-2)] pt-[var(--space-2)] md:flex">
+            <button
+              type="button"
+              aria-label="Show sidebar"
+              className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+              style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+              onClick={() => handleSidebarCollapse(false)}
+            >
+              ☰
+            </button>
+          </div>
+        )}
         {view.kind === 'home' && (
           <HomeView
             threads={threads}
@@ -561,6 +649,7 @@ export default function App() {
             onNewChat={() => void handleNewChat()}
             onRenameThread={handleRenameThread}
             onDeleteThread={handleDeleteThread}
+            focusSearchSignal={searchFocusSignal}
           />
         )}
 
@@ -579,10 +668,14 @@ export default function App() {
             theme={theme}
             onThemeChange={handleThemeChange}
             themeError={themeError}
+            fontSize={fontSize}
+            onFontSizeChange={handleFontSizeChange}
           />
         )}
 
-        {view.kind === 'help' && <HelpView />}
+        {view.kind === 'help' && (
+          <HelpView onShortcuts={() => setShortcutsOpen(true)} />
+        )}
 
         {view.kind === 'session' && activeThreadId !== null && (
           <>
@@ -590,7 +683,7 @@ export default function App() {
               threadId={activeThreadId}
               chat={chat}
               onForkThread={handleForkThread}
-              onReply={setDraft}
+              onReply={handleDraftChange}
               onDeleteMessage={handleDeleteMessage}
               agentName={agentName}
               threadTitle={activeThread?.title}
@@ -611,17 +704,22 @@ export default function App() {
             )}
             <div className="mx-auto w-full max-w-[945px]">
               <ActivityDrawer calls={currentRunCalls(chat.toolCalls, chat.messages)} />
+              <FormBar
+                forms={chat.forms}
+                onSubmit={(id, answer) => void chat.replyForm(id, answer)}
+                onCancel={(id) => void chat.cancelForm(id)}
+              />
               <PermissionBar
                 permissions={chat.permissions}
                 onReply={(id, decision) => void chat.replyPermission(id, decision)}
               />
               <Composer
                 draft={draft}
-                onDraftChange={setDraft}
+                onDraftChange={handleDraftChange}
                 onSend={handleSend}
                 agent={activeAgent}
                 onAgentClick={(agent) => void handleNewChat(agent)}
-                disabled={!chatReady || chat.isStreaming}
+                disabled={!chatReady || chat.isStreaming || hasPendingQuestion}
                 onSearchFiles={
                   engine === 'opencode' && activeThreadId !== null
                     ? (q) =>
@@ -636,8 +734,8 @@ export default function App() {
                       threadId={activeThreadId}
                       disabled={chat.isStreaming}
                       onCommandSelected={(name) =>
-                        setDraft((prev) =>
-                          prev.trim() ? `/${name} ${prev.trim()}` : `/${name} `,
+                        handleDraftChange(
+                          draft.trim() ? `/${name} ${draft.trim()}` : `/${name} `,
                         )
                       }
                       onRunSkill={(skillId) => void chat.runSkill(skillId)}
@@ -671,6 +769,10 @@ export default function App() {
           onClose={() => setOpenCodeModal(false)}
         />
       )}
+      <Toaster />
+      {shortcutsOpen && (
+        <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />
+      )}
       {addProjectOpen && (
         <FolderPicker
           title="Add project"
@@ -684,13 +786,23 @@ export default function App() {
 }
 
 /** Help: how projects, sessions, and settings fit together. */
-function HelpView() {
+function HelpView({ onShortcuts }: { onShortcuts: () => void }) {
   return (
     <main className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[760px] flex-col gap-[var(--space-3)] px-[var(--space-4)] py-[var(--space-6)]">
-        <h1 className="text-base font-medium" style={{ color: 'var(--ink)' }}>
-          Help
-        </h1>
+        <div className="flex items-center justify-between gap-[var(--space-2)]">
+          <h1 className="text-base font-medium" style={{ color: 'var(--ink)' }}>
+            Help
+          </h1>
+          <button
+            type="button"
+            className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+            style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+            onClick={onShortcuts}
+          >
+            Keyboard shortcuts
+          </button>
+        </div>
         <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>
           A project is a real folder on disk. Add one with{' '}
           <strong>Add project</strong>, then start a session to let the agent work

@@ -1,6 +1,8 @@
 /** OpenCode-backed thread creation, chat streaming, and permission replies. */
 import type {
   ChatEvent,
+  FormAnswer,
+  FormRequest,
   PermissionDecision,
   PermissionRequest,
   Thread,
@@ -95,6 +97,7 @@ export interface OpenCodeSession {
 export interface OpenCodeState {
   tool_calls: ToolCall[]
   permissions: PermissionRequest[]
+  forms: FormRequest[]
   usage?: Usage | null
 }
 
@@ -239,6 +242,14 @@ export function streamOpenCodeChat(
   return streamSSE('/api/opencode/chat', { thread_id: threadId, text }, signal)
 }
 
+/** Compact an OpenCode session; progress and the summary arrive as SSE. */
+export function compactOpenCode(
+  threadId: number,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return streamSSE(`/api/opencode/chat/${threadId}/compact`, {}, signal)
+}
+
 export function redoOpenCode(
   threadId: number,
   messageId: number,
@@ -282,5 +293,22 @@ export function replyPermission(
   return postVoid(`/api/opencode/permissions/${threadId}`, {
     request_id: requestId,
     decision,
+  })
+}
+
+export function replyForm(
+  threadId: number,
+  formId: string,
+  answer: FormAnswer,
+): Promise<void> {
+  return postVoid(`/api/opencode/forms/${threadId}`, {
+    form_id: formId,
+    answer,
+  })
+}
+
+export function cancelForm(threadId: number, formId: string): Promise<void> {
+  return postVoid(`/api/opencode/forms/${threadId}/cancel`, {
+    form_id: formId,
   })
 }

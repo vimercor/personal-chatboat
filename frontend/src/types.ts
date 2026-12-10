@@ -77,6 +77,16 @@ export interface Usage {
   tokens?: unknown
 }
 
+/** The latest OpenCode compaction for a session. */
+export interface Compaction {
+  status: 'running' | 'completed' | 'failed'
+  summary: string
+  reason?: string | null
+  cost?: number | null
+  tokens?: unknown
+  created_at: string
+}
+
 export interface PermissionRequest {
   id: string
   action: string
@@ -84,6 +94,54 @@ export interface PermissionRequest {
   message?: string | null
   status: 'pending' | 'resolved'
   decision?: PermissionDecision
+}
+
+/** One selectable answer in a form question. */
+export interface FormOption {
+  value: string
+  label: string
+  description?: string
+}
+
+/** A value accepted by a form field. */
+export type FormValue = string | number | boolean | string[]
+
+/** Answers keyed by field key. */
+export type FormAnswer = Record<string, FormValue>
+
+/**
+ * One field of an OpenCode question form. The backend mirrors OpenCode's
+ * discriminated field union; unknown variants degrade to a text input.
+ */
+export interface FormField {
+  key: string
+  type: 'string' | 'number' | 'integer' | 'boolean' | 'multiselect' | 'external'
+  title?: string
+  description?: string
+  required?: boolean
+  hidden?: boolean
+  options?: FormOption[]
+  default?: FormValue
+  placeholder?: string
+  custom?: boolean
+  minLength?: number
+  maxLength?: number
+  minimum?: number
+  maximum?: number
+  minItems?: number
+  maxItems?: number
+  format?: string
+  url?: string
+  when?: { key: string; op: 'eq' | 'neq'; value: string | number | boolean }[]
+}
+
+/** A question the assistant is waiting on, answered through FormBar. */
+export interface FormRequest {
+  id: string
+  title: string
+  fields: FormField[]
+  status: 'pending' | 'resolved' | 'cancelled'
+  answer?: FormAnswer | null
 }
 
 /** AG-UI-style SSE events emitted by /api/chat and its redo endpoint. */
@@ -117,6 +175,23 @@ export type ChatEvent =
       message?: string | null
     }
   | { type: 'PERMISSION_RESOLVED'; requestId: string; decision: string }
+  | { type: 'COMPACTION_STARTED'; reason?: string }
+  | { type: 'COMPACTION_CONTENT'; delta: string }
+  | {
+      type: 'COMPACTION_ENDED'
+      text: string
+      reason?: string
+      cost?: number | null
+      tokens?: unknown
+    }
+  | { type: 'COMPACTION_FAILED'; message: string }
+  | {
+      type: 'FORM_REQUEST'
+      formId: string
+      title: string
+      fields: FormField[]
+    }
+  | { type: 'FORM_RESOLVED'; formId: string; answer?: FormAnswer | null }
   | { type: 'USAGE_UPDATED'; cost?: number | null; tokens?: unknown }
   | { type: 'RUN_FINISHED'; runId?: string }
   | { type: 'RUN_ERROR'; message: string }

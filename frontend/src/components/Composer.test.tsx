@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useState } from 'react'
-import { render, screen, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Composer } from './Composer'
 import { enhancePrompt } from '../api/chat'
@@ -143,6 +143,24 @@ describe('Composer', () => {
     await userEvent.click(screen.getByRole('button', { name: /send/i }))
     expect(props.onSend).toHaveBeenCalledWith('hello there')
     expect(props.onDraftChange).toHaveBeenCalledWith('')
+  })
+
+  it('returns focus to the composer after clicking Send', async () => {
+    setup({ draft: 'hello' })
+    const box = screen.getByRole('textbox', { name: 'Message draft' })
+    await userEvent.click(screen.getByRole('button', { name: /^send$/i }))
+
+    expect(document.activeElement).toBe(box)
+  })
+
+  it('returns focus to the composer after Enter', () => {
+    setup({ draft: 'hello' })
+    const box = screen.getByRole('textbox', { name: 'Message draft' })
+    screen.getByRole('button', { name: /^send$/i }).focus()
+
+    fireEvent.keyDown(box, { key: 'Enter' })
+
+    expect(document.activeElement).toBe(box)
   })
 })
 

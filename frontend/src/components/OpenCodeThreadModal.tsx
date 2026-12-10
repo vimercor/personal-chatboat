@@ -1,8 +1,9 @@
 /** Create an OpenCode-backed thread: choose agent and workspace folder. */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { getOpenCodeConfig } from '../api/opencode'
 import type { OpenCodeThreadInput } from '../api/opencode'
 import { FolderPicker } from './FolderPicker'
+import { useDialogFocus } from '../hooks/useDialogFocus'
 
 export interface OpenCodeThreadModalProps {
   /** Preselected folder, e.g. the project currently filtered on home. */
@@ -36,6 +37,8 @@ export function OpenCodeThreadModal({
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const dialogRef = useRef<HTMLFormElement>(null)
+  useDialogFocus(dialogRef, true, onClose)
 
   // A folder only applies inside its own project. If the user browses to a
   // different workspace, drop it rather than relying on the server guard.
@@ -91,6 +94,7 @@ export function OpenCodeThreadModal({
       onClick={onClose}
     >
       <form
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="New OpenCode thread"

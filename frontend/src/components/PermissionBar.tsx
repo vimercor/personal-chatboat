@@ -3,7 +3,7 @@ import type { PermissionDecision, PermissionRequest } from '../types'
 /**
  * Fixed permission prompt shown directly above the composer. Pending requests
  * live here, outside the scrolling transcript, so a paused run always has a
- * visible answer control. Resolved requests stay in the transcript instead.
+ * visible answer control. Resolved requests are not shown in the transcript.
  */
 export function PermissionBar({
   permissions,

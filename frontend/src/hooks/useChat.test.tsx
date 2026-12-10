@@ -360,6 +360,7 @@ describe('useChat', () => {
       permissions: [
         { id: 'per_1', action: 'shell', resources: [], status: 'resolved', decision: 'once' },
       ],
+      forms: [],
       usage: { cost: 0.002, tokens: { input: 12, output: 3 } },
     })
     vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)

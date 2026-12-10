@@ -89,6 +89,8 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
         "prompts": [],
         "interrupts": [],
         "permissions": [],
+        "forms": [],
+        "cancels": [],
         "reverts": [],
         "forks": [],
         "agents": [],
@@ -96,6 +98,8 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
         "commands": [],
         "skills": [],
         "transcripts": {},
+        "compactions": [],
+        "compaction_messages": {},
     }
 
     async def fake_info():
@@ -119,8 +123,21 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
     async def fake_reply_permission(session_id: str, request_id: str, decision: str):
         recorded["permissions"].append((session_id, request_id, decision))
 
+    async def fake_reply_form(session_id: str, form_id: str, answer: dict):
+        recorded["forms"].append((session_id, form_id, answer))
+
+    async def fake_cancel_form(session_id: str, form_id: str):
+        recorded["cancels"].append((session_id, form_id))
+
     async def fake_transcript(session_id: str):
         return recorded["transcripts"].get(session_id, [])
+
+    async def fake_compact(session_id: str, *, message_id: str | None = None):
+        recorded["compactions"].append((session_id, message_id))
+        return {"type": "compaction", "id": "msg_compact"}
+
+    async def fake_latest_compaction(session_id: str):
+        return recorded["compaction_messages"].get(session_id)
 
     async def fake_revert_stage(session_id: str, message_id: str):
         recorded["reverts"].append(("stage", session_id, message_id))
@@ -190,7 +207,11 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
     monkeypatch.setattr(opencode, "prompt", fake_prompt)
     monkeypatch.setattr(opencode, "interrupt", fake_interrupt)
     monkeypatch.setattr(opencode, "reply_permission", fake_reply_permission)
+    monkeypatch.setattr(opencode, "reply_form", fake_reply_form)
+    monkeypatch.setattr(opencode, "cancel_form", fake_cancel_form)
     monkeypatch.setattr(opencode, "transcript", fake_transcript)
+    monkeypatch.setattr(opencode, "compact", fake_compact)
+    monkeypatch.setattr(opencode, "latest_compaction", fake_latest_compaction)
     monkeypatch.setattr(opencode, "revert_stage", fake_revert_stage)
     monkeypatch.setattr(opencode, "revert_commit", fake_revert_commit)
     monkeypatch.setattr(opencode, "fork_session", fake_fork_session)
@@ -467,6 +488,150 @@ def test_permission_request_is_surfaced_and_replied(
             "decision": "once",
         }
     ]
+
+
+def test_form_request_is_surfaced_and_replied(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenCode asks questions with forms; render them and answer remotely."""
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "form.created",
+            "data": {
+                "form": {
+                    "id": "frm_1",
+                    "sessionID": "ses_test",
+                    "title": "Pick a direction",
+                    "fields": [
+                        {
+                            "key": "choice",
+                            "type": "string",
+                            "title": "Which one?",
+                            "required": True,
+                            "options": [
+                                {"value": "a", "label": "Option A"},
+                                {"value": "b", "label": "Option B"},
+                            ],
+                        }
+                    ],
+                }
+            },
+        },
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "go"}
+    ) as response:
+        body = "".join(response.iter_text())
+
+    assert "event: FORM_REQUEST" in body
+    assert "frm_1" in body
+    assert "Pick a direction" in body
+
+    reply = client.post(
+        f"/api/opencode/forms/{thread['id']}",
+        json={"form_id": "frm_1", "answer": {"choice": "a"}},
+    )
+    assert reply.status_code == 204
+    assert calls["forms"] == [("ses_test", "frm_1", {"choice": "a"})]
+
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["forms"] == [
+        {
+            "id": "frm_1",
+            "title": "Pick a direction",
+            "fields": [
+                {
+                    "key": "choice",
+                    "type": "string",
+                    "title": "Which one?",
+                    "required": True,
+                    "options": [
+                        {"value": "a", "label": "Option A"},
+                        {"value": "b", "label": "Option B"},
+                    ],
+                }
+            ],
+            "status": "resolved",
+            "answer": {"choice": "a"},
+        }
+    ]
+
+
+def test_form_replied_event_marks_the_form_resolved(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reply made elsewhere (e.g. the TUI) hides the form here too."""
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "form.created",
+            "data": {
+                "form": {
+                    "id": "frm_2",
+                    "sessionID": "ses_test",
+                    "title": "Continue?",
+                    "fields": [{"key": "ok", "type": "boolean"}],
+                }
+            },
+        },
+        {
+            "type": "form.replied",
+            "data": {"sessionID": "ses_test", "id": "frm_2", "answer": {"ok": True}},
+        },
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "go"}
+    ) as response:
+        body = "".join(response.iter_text())
+
+    assert "event: FORM_RESOLVED" in body
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["forms"][0]["status"] == "resolved"
+    assert state["forms"][0]["answer"] == {"ok": True}
+
+
+def test_form_cancel_rejects_remotely_and_locally(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "form.created",
+            "data": {
+                "form": {
+                    "id": "frm_3",
+                    "sessionID": "ses_test",
+                    "title": "Skip me",
+                    "fields": [{"key": "ok", "type": "boolean"}],
+                }
+            },
+        },
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "go"}
+    ) as response:
+        "".join(response.iter_text())
+
+    cancel = client.post(
+        f"/api/opencode/forms/{thread['id']}/cancel", json={"form_id": "frm_3"}
+    )
+    assert cancel.status_code == 204
+    assert calls["cancels"] == [("ses_test", "frm_3")]
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["forms"][0]["status"] == "cancelled"
 
 
 def test_reply_permission_maps_http_404_to_permission_gone(

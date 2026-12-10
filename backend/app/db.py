@@ -94,6 +94,19 @@ CREATE TABLE IF NOT EXISTS opencode_permissions (
     UNIQUE (thread_id, request_id)
 );
 
+CREATE TABLE IF NOT EXISTS opencode_forms (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    form_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    fields TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'resolved', 'cancelled')),
+    answer TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (thread_id, form_id)
+);
+
 CREATE TABLE IF NOT EXISTS opencode_usage (
     thread_id INTEGER PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
     cost REAL,
@@ -122,6 +135,7 @@ CREATE INDEX IF NOT EXISTS idx_threads_agent ON threads(agent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_thread ON opencode_tool_calls(thread_id);
 CREATE INDEX IF NOT EXISTS idx_permissions_thread ON opencode_permissions(thread_id);
+CREATE INDEX IF NOT EXISTS idx_forms_thread ON opencode_forms(thread_id);
 CREATE INDEX IF NOT EXISTS idx_opencode_messages_thread ON opencode_messages(thread_id);
 """
 

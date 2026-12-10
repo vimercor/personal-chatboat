@@ -60,6 +60,8 @@ describe('SSE chunk parser', () => {
   it('passes through OpenCode event types', () => {
     const evs = events([
       'event: PERMISSION_REQUEST\ndata: {"requestId":"per_1","action":"read","resources":["../.."],"message":null}\n\n',
+      'event: FORM_REQUEST\ndata: {"formId":"frm_1","title":"Pick one","fields":[{"key":"choice","type":"string","options":[{"value":"a","label":"A"}]}]}\n\n',
+      'event: FORM_RESOLVED\ndata: {"formId":"frm_1","answer":{"choice":"a"}}\n\n',
       'event: TOOL_CALL_START\ndata: {"toolCallId":"call_1","name":"read","input":{"path":"/tmp"}}\n\n',
       'event: TOOL_CALL_END\ndata: {"toolCallId":"call_1","status":"success","output":"ok"}\n\n',
       'event: USAGE_UPDATED\ndata: {"cost":0.5,"tokens":{"input":10}}\n\n',
@@ -74,6 +76,19 @@ describe('SSE chunk parser', () => {
         resources: ['../..'],
         message: null,
       },
+      {
+        type: 'FORM_REQUEST',
+        formId: 'frm_1',
+        title: 'Pick one',
+        fields: [
+          {
+            key: 'choice',
+            type: 'string',
+            options: [{ value: 'a', label: 'A' }],
+          },
+        ],
+      },
+      { type: 'FORM_RESOLVED', formId: 'frm_1', answer: { choice: 'a' } },
       {
         type: 'TOOL_CALL_START',
         toolCallId: 'call_1',

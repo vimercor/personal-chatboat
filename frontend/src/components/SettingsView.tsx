@@ -1,5 +1,6 @@
 /** Settings: local chats, agents, and OpenCode workspace roots. */
 import { groupThreads } from '../lib/dates'
+import type { FontSize } from '../lib/fontSize'
 import type { ThemeId } from '../lib/themes'
 import type { OpenCodeConfig } from '../api/opencode'
 import type { Agent, Thread } from '../types'
@@ -23,6 +24,8 @@ export interface SettingsViewProps {
   theme: ThemeId
   onThemeChange: (id: ThemeId) => void
   themeError?: string | null
+  fontSize?: FontSize
+  onFontSizeChange?: (id: FontSize) => void
 }
 
 function Section({
@@ -64,6 +67,8 @@ export function SettingsView({
   theme,
   onThemeChange,
   themeError,
+  fontSize,
+  onFontSizeChange,
 }: SettingsViewProps) {
   const groups = groupThreads(localThreads)
 
@@ -78,6 +83,8 @@ export function SettingsView({
           <AppearanceSettings
             theme={theme}
             onChange={onThemeChange}
+            fontSize={fontSize}
+            onFontSizeChange={onFontSizeChange}
             error={themeError}
           />
         </Section>

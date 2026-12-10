@@ -1,7 +1,8 @@
 /** Filesystem folder browser: navigate allowed roots, create folders, select one. */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createFolder, listFolders } from '../api/opencode'
 import type { FolderListing } from '../api/opencode'
+import { useDialogFocus } from '../hooks/useDialogFocus'
 
 export interface FolderPickerProps {
   /** Dialog heading, e.g. "Open project" or "Choose workspace". */
@@ -65,6 +66,8 @@ export function FolderPicker({
   const [newName, setNewName] = useState('')
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialogRef, true, onClose)
 
   async function navigate(path?: string) {
     setLoading(true)
@@ -130,6 +133,7 @@ export function FolderPicker({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}

@@ -240,3 +240,69 @@ def list_permissions(conn: sqlite3.Connection, thread_id: int) -> list[dict[str,
         }
         for row in rows
     ]
+
+
+def upsert_form(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    form_id: str,
+    title: str,
+    fields: Any,
+    status: str,
+) -> None:
+    """Insert or update one question form, preserving its stored fields."""
+    now = _utc_now()
+    conn.execute(
+        """
+        INSERT INTO opencode_forms
+            (thread_id, form_id, title, fields, status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(thread_id, form_id) DO UPDATE SET
+            title = excluded.title,
+            fields = excluded.fields,
+            status = excluded.status,
+            updated_at = excluded.updated_at
+        """,
+        (thread_id, form_id, title, _dumps(fields) or "[]", status, now, now),
+    )
+    conn.commit()
+
+
+def resolve_form(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    form_id: str,
+    answer: Any = None,
+    *,
+    status: str = "resolved",
+) -> None:
+    """Mark a form settled. A missing row is a no-op (e.g. after a restart)."""
+    conn.execute(
+        """
+        UPDATE opencode_forms
+        SET status = ?, answer = COALESCE(?, answer), updated_at = ?
+        WHERE thread_id = ? AND form_id = ?
+        """,
+        (status, _dumps(answer), _utc_now(), thread_id, form_id),
+    )
+    conn.commit()
+
+
+def list_forms(conn: sqlite3.Connection, thread_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT form_id, title, fields, status, answer
+        FROM opencode_forms WHERE thread_id = ? ORDER BY id
+        """,
+        (thread_id,),
+    ).fetchall()
+    return [
+        {
+            "id": row["form_id"],
+            "title": row["title"],
+            "fields": _loads(row["fields"]) or [],
+            "status": row["status"],
+            "answer": _loads(row["answer"]),
+        }
+        for row in rows
+    ]

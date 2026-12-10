@@ -53,6 +53,7 @@ export function Composer({
   /** Latest draft, so the async enhance resolution can detect mid-flight edits. */
   const draftRef = useRef(draft)
   draftRef.current = draft
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const mentionSeq = useRef(0)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -121,6 +122,7 @@ export function Composer({
     setOriginal(null)
     setEnhanceError(null)
     closeMention()
+    textareaRef.current?.focus()
   }
 
   async function handleEnhance() {
@@ -245,6 +247,7 @@ export function Composer({
           </div>
         )}
         <textarea
+          ref={textareaRef}
           className="w-full resize-none rounded-[var(--radius-md)] border p-[var(--space-2)] text-base outline-none focus:border-[var(--accent)]"
           style={{ borderColor: 'var(--edge)' }}
           rows={3}
