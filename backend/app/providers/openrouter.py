@@ -14,6 +14,22 @@ ENHANCE_INSTRUCTION = (
     "Output only the rewritten question, with no preamble or explanation.\n\nText:\n"
 )
 
+# Marks where the instruction stops and the draft begins. The built-in
+# instruction already ends with it; a custom one from Settings usually does not.
+ENHANCE_TEXT_SEPARATOR = "\n\nText:\n"
+
+
+def _enhance_content(instruction: str, text: str) -> str:
+    """Join a saved instruction and the draft with a clear boundary.
+
+    Without this, a terse custom instruction such as "just orange" runs
+    straight into the draft and the model reads the two as one instruction.
+    """
+    body = instruction.rstrip()
+    if not body.endswith("Text:"):
+        body += ENHANCE_TEXT_SEPARATOR.rstrip()
+    return f"{body}\n{text}"
+
 
 class ProviderError(Exception):
     """Raised when the OpenRouter API is unreachable, misconfigured, or fails."""
@@ -117,7 +133,7 @@ def enhance_text(
     resolved_base = _base_url(base_url)
     payload = {
         "model": _model_on_wire(model, resolved_base),
-        "messages": [{"role": "user", "content": instruction + text}],
+        "messages": [{"role": "user", "content": _enhance_content(instruction, text)}],
         "stream": False,
     }
     try:
