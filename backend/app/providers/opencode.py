@@ -274,17 +274,19 @@ async def transcript_pages(session_id: str, *, limit: int = 100) -> list[dict[st
     return items
 
 
-async def latest_compaction(session_id: str) -> dict[str, Any] | None:
+async def latest_compaction(session_id: str, *, limit: int = 5) -> dict[str, Any] | None:
     """Return the newest compaction message for a session, if there is one."""
     result = await _request(
         "GET",
         f"/api/session/{session_id}/message",
-        params=[("type", "compaction"), ("limit", "1"), ("order", "desc")],
+        params=[("type", "compaction"), ("limit", str(limit))],
     )
     items = result.get("data") if isinstance(result, dict) else result
-    if isinstance(items, list) and items and isinstance(items[0], dict):
-        return items[0]
-    return None
+    rows = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+    if not rows:
+        return None
+    rows.sort(key=lambda item: (item.get("time") or {}).get("created") or 0, reverse=True)
+    return rows[0]
 
 
 async def fork_session(session_id: str, before: str | None) -> dict[str, Any]:

@@ -110,6 +110,10 @@ def public_compaction(item: dict[str, Any]) -> dict[str, Any]:
 
         created_at = datetime.fromtimestamp(created / 1000, UTC).isoformat()
     summary = item.get("summary")
+    metadata = item.get("metadata")
+    retained = metadata.get("recent") if isinstance(metadata, dict) else None
+    tokens = item.get("tokens")
+    before = tokens.get("input") if isinstance(tokens, dict) else None
     return {
         "status": str(item.get("status") or "completed"),
         "summary": summary if isinstance(summary, str) else "",
@@ -117,6 +121,8 @@ def public_compaction(item: dict[str, Any]) -> dict[str, Any]:
         "cost": item.get("cost"),
         "tokens": item.get("tokens"),
         "created_at": created_at,
+        "retained": retained if isinstance(retained, str) else None,
+        "before_tokens": before if isinstance(before, int) else None,
     }
 
 

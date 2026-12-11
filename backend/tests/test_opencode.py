@@ -304,6 +304,54 @@ def test_model_ref_includes_variant() -> None:
     assert ref == "openrouter/deepseek/flash#max"
 
 
+def test_public_compaction_exposes_retained_and_before_tokens() -> None:
+    item = {
+        "status": "completed",
+        "summary": "## Objective",
+        "reason": "auto",
+        "time": {"created": 1796086260182},
+        "tokens": {"input": 799646, "output": 1706},
+        "cost": 0.2338,
+        "metadata": {"keepID": "msg_x", "recent": "[Assistant]: recap"},
+    }
+    out = opencode_chat.public_compaction(item)
+    assert out["summary"] == "## Objective"
+    assert out["retained"] == "[Assistant]: recap"
+    assert out["before_tokens"] == 799646
+
+
+def test_public_compaction_tolerates_missing_metadata() -> None:
+    out = opencode_chat.public_compaction({"status": "completed", "summary": "s"})
+    assert out["retained"] is None
+    assert out["before_tokens"] is None
+
+
+def test_latest_compaction_picks_newest_by_created(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_request(method: str, path: str, **kwargs):
+        assert method == "GET"
+        assert path == "/api/session/ses_test/message"
+        assert ("limit", "5") in kwargs["params"]
+        return {
+            "data": [
+                {"id": "old", "time": {"created": 100}},
+                {"id": "new", "time": {"created": 300}},
+                {"id": "mid", "time": {"created": 200}},
+            ]
+        }
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    newest = asyncio.run(opencode.latest_compaction("ses_test"))
+    assert newest is not None and newest["id"] == "new"
+
+
+def test_latest_compaction_returns_none_when_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_request(method: str, path: str, **kwargs):
+        return {"data": []}
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    assert asyncio.run(opencode.latest_compaction("ses_test")) is None
 
 
 def _create_thread(client: TestClient, title: str = "Probe") -> dict:
