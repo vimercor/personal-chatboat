@@ -1752,3 +1752,69 @@ def test_workspace_files_lists_filters_and_skips_noise(
         "/api/opencode/workspace/files", params={"thread_id": 9999}
     )
     assert missing.status_code == 404
+
+
+def _compact_events(text: str = "## Summary") -> list[dict]:
+    return [
+        {"type": "server.connected", "data": {}},
+        {"type": "session.compaction.started", "data": {"sessionID": "ses_test", "reason": "manual"}},
+        {"type": "session.compaction.delta", "data": {"sessionID": "ses_test", "text": text}},
+        {"type": "session.compaction.ended", "data": {"sessionID": "ses_test", "text": text, "reason": "manual"}},
+    ]
+
+
+def test_compact_route_streams_summary(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(_compact_events()))
+
+    with client.stream("POST", f"/api/opencode/chat/{thread['id']}/compact", json={}) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    assert "event: RUN_STARTED" in body
+    assert "event: COMPACTION_STARTED" in body
+    assert "event: COMPACTION_CONTENT" in body
+    assert "event: COMPACTION_ENDED" in body
+    assert "event: RUN_FINISHED" in body
+    assert calls["compactions"] == [("ses_test", None)]
+
+
+def test_compact_route_idle_before_start_reports_failure(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {"type": "session.idle", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream("POST", f"/api/opencode/chat/{thread['id']}/compact", json={}) as response:
+        body = "".join(response.iter_text())
+
+    assert "event: COMPACTION_FAILED" in body
+    assert "Compaction did not start" in body
+    assert "event: RUN_FINISHED" in body
+
+
+def test_compact_route_rejects_non_opencode_thread(client: TestClient, calls: dict) -> None:
+    # A plain thread has no OpenCode mapping. Same setup as
+    # test_chat_rejects_non_opencode_thread (line ~813).
+    thread_id = client.post("/api/threads", json={"agent_id": 1}).json()["id"]
+    response = client.post(f"/api/opencode/chat/{thread_id}/compact", json={})
+    assert response.status_code == 404
+
+
+def test_compact_route_503_when_server_down(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+
+    async def boom():
+        raise opencode.OpenCodeError("down")
+
+    monkeypatch.setattr(opencode, "info", boom)
+    response = client.post(f"/api/opencode/chat/{thread['id']}/compact", json={})
+    assert response.status_code == 503
