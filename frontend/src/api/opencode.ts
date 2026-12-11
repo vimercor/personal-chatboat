@@ -1,6 +1,7 @@
 /** OpenCode-backed thread creation, chat streaming, and permission replies. */
 import type {
   ChatEvent,
+  Compaction,
   FormAnswer,
   FormRequest,
   PermissionDecision,
@@ -99,6 +100,7 @@ export interface OpenCodeState {
   permissions: PermissionRequest[]
   forms: FormRequest[]
   usage?: Usage | null
+  compaction?: Compaction | null
 }
 
 export function getOpenCodeState(threadId: number): Promise<OpenCodeState> {

@@ -85,6 +85,14 @@ export interface Compaction {
   cost?: number | null
   tokens?: unknown
   created_at: string
+  retained?: string | null
+  before_tokens?: number | null
+}
+
+/** In-flight compaction progress for the live card. */
+export interface CompactionDraft {
+  running: boolean
+  text: string
 }
 
 export interface PermissionRequest {

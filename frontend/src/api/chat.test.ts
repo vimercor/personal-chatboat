@@ -130,4 +130,19 @@ describe('SSE chunk parser', () => {
     ])
     expect(evs).toEqual([{ type: 'RUN_FINISHED', runId: 'r' }])
   })
+
+  it('test_passes_through_compaction_events', () => {
+    const evs = events([
+      'event: COMPACTION_STARTED\ndata: {"reason":"manual"}\n\n',
+      'event: COMPACTION_CONTENT\ndata: {"delta":"Sum"}\n\n',
+      'event: COMPACTION_ENDED\ndata: {"text":"Summary","reason":"manual","cost":0.2,"tokens":{"input":10}}\n\n',
+      'event: COMPACTION_FAILED\ndata: {"message":"boom"}\n\n',
+    ])
+    expect(evs).toEqual([
+      { type: 'COMPACTION_STARTED', reason: 'manual' },
+      { type: 'COMPACTION_CONTENT', delta: 'Sum' },
+      { type: 'COMPACTION_ENDED', text: 'Summary', reason: 'manual', cost: 0.2, tokens: { input: 10 } },
+      { type: 'COMPACTION_FAILED', message: 'boom' },
+    ])
+  })
 })
