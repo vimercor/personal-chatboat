@@ -543,7 +543,6 @@ export default function App() {
         ? openCodeAgent.agent
         : 'OpenCode'
       : activeAgent?.name
-  const localThreads = threads.filter((thread) => thread.engine !== 'opencode')
 
   return (
     <div className="flex h-screen">
@@ -660,15 +659,10 @@ export default function App() {
         {view.kind === 'settings' && (
           <SettingsView
             agents={agents}
-            localThreads={localThreads}
             config={config}
-            onNewChat={() => void handleNewChat()}
             onNewAgent={() => setModal({ agent: null })}
             onEditAgent={(agent) => setModal({ agent })}
             onDeleteAgent={handleDeleteAgentFromSettings}
-            onSelectThread={handleSelectThread}
-            onRenameThread={handleRenameThread}
-            onDeleteThread={handleDeleteThread}
             theme={theme}
             onThemeChange={handleThemeChange}
             themeError={themeError}

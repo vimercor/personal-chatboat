@@ -1,27 +1,21 @@
-/** Settings: local chats, agents, and OpenCode workspace roots. */
-import { groupThreads } from '../lib/dates'
+/** Settings: appearance, agents, provider, and OpenCode workspace roots. */
 import type { FontSize } from '../lib/fontSize'
 import type { ThemeId } from '../lib/themes'
 import type { OpenCodeConfig } from '../api/opencode'
-import type { Agent, Thread } from '../types'
+import type { Agent } from '../types'
 import { AppearanceSettings } from './AppearanceSettings'
 import { CompactionModelSettings } from './CompactionModelSettings'
 import { EnhanceSettings } from './EnhanceSettings'
 import { OpenCodeAgentPanel } from './OpenCodeAgentPanel'
-import { SessionRow } from './SessionRow'
+import { ProviderSettings } from './ProviderSettings'
 import { WorkspaceRootsSettings } from './WorkspaceRootsSettings'
 
 export interface SettingsViewProps {
   agents: Agent[]
-  localThreads: Thread[]
   config: OpenCodeConfig | null
-  onNewChat: () => void
   onNewAgent: () => void
   onEditAgent: (agent: Agent) => void
   onDeleteAgent: (agent: Agent) => void | Promise<void>
-  onSelectThread: (threadId: number) => void
-  onRenameThread: (threadId: number, title: string) => void | Promise<void>
-  onDeleteThread: (threadId: number) => void | Promise<void>
   theme: ThemeId
   onThemeChange: (id: ThemeId) => void
   themeError?: string | null
@@ -56,23 +50,16 @@ function Section({
 
 export function SettingsView({
   agents,
-  localThreads,
   config,
-  onNewChat,
   onNewAgent,
   onEditAgent,
   onDeleteAgent,
-  onSelectThread,
-  onRenameThread,
-  onDeleteThread,
   theme,
   onThemeChange,
   themeError,
   fontSize,
   onFontSizeChange,
 }: SettingsViewProps) {
-  const groups = groupThreads(localThreads)
-
   return (
     <main className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[760px] flex-col gap-[var(--space-4)] px-[var(--space-4)] py-[var(--space-6)]">
@@ -90,42 +77,8 @@ export function SettingsView({
           />
         </Section>
 
-        <Section
-          title="Local chats"
-          action={
-            <button
-              type="button"
-              className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-              style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
-              onClick={onNewChat}
-            >
-              + New chat
-            </button>
-          }
-        >
-          {groups.length === 0 && (
-            <p className="text-sm" style={{ color: 'var(--ink-faint)' }}>
-              No local chats yet.
-            </p>
-          )}
-          {groups.map((group) => (
-            <div key={group.label} className="mb-[var(--space-2)]">
-              <h3 className="mb-[var(--space-1)] text-xs" style={{ color: 'var(--ink-faint)' }}>
-                {group.label}
-              </h3>
-              <ul>
-                {group.threads.map((thread) => (
-                  <SessionRow
-                    key={thread.id}
-                    thread={thread}
-                    onSelect={onSelectThread}
-                    onRename={onRenameThread}
-                    onDelete={onDeleteThread}
-                  />
-                ))}
-              </ul>
-            </div>
-          ))}
+        <Section title="Provider">
+          <ProviderSettings />
         </Section>
 
         <Section

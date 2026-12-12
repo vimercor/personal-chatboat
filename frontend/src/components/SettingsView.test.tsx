@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SettingsView } from './SettingsView'
-import type { Agent, Thread } from '../types'
+import type { Agent } from '../types'
 
 vi.mock('./OpenCodeAgentPanel', () => ({
   OpenCodeAgentPanel: () => <div data-testid="opencode-agent-panel" />,
@@ -16,6 +16,10 @@ vi.mock('./WorkspaceRootsSettings', () => ({
   WorkspaceRootsSettings: () => <div data-testid="workspace-roots-settings" />,
 }))
 
+vi.mock('./ProviderSettings', () => ({
+  ProviderSettings: () => <div data-testid="provider-settings" />,
+}))
+
 const agent: Agent = {
   id: 1,
   name: 'Assistant',
@@ -25,18 +29,9 @@ const agent: Agent = {
   created_at: '2026-01-01T00:00:00Z',
 }
 
-const localThread: Thread = {
-  id: 10,
-  agent_id: 1,
-  title: 'Lunch plans',
-  engine: 'openrouter',
-  created_at: new Date().toISOString(),
-}
-
 function setup(overrides: Partial<Parameters<typeof SettingsView>[0]> = {}) {
   const props = {
     agents: [agent],
-    localThreads: [localThread],
     config: {
       workspace: '/home/vito',
       default_workspace: '/home/vito/.opencode-workspace',
@@ -44,13 +39,9 @@ function setup(overrides: Partial<Parameters<typeof SettingsView>[0]> = {}) {
       agents: ['ask-chat', 'build-chat', 'plan-chat', 'review-chat'],
       default_agent: 'ask-chat',
     },
-    onNewChat: vi.fn(),
     onNewAgent: vi.fn(),
     onEditAgent: vi.fn(),
     onDeleteAgent: vi.fn(),
-    onSelectThread: vi.fn(),
-    onRenameThread: vi.fn(),
-    onDeleteThread: vi.fn(),
     theme: 'light' as const,
     onThemeChange: vi.fn(),
     ...overrides,
@@ -62,14 +53,21 @@ function setup(overrides: Partial<Parameters<typeof SettingsView>[0]> = {}) {
 beforeEach(cleanup)
 
 describe('SettingsView', () => {
-  it('test_lists_local_chats_agents_and_workspace_roots', () => {
+  it('test_lists_agents_workspace_and_provider', () => {
     setup()
 
-    expect(screen.getByText('Lunch plans')).toBeTruthy()
     expect(screen.getByText('Assistant')).toBeTruthy()
     expect(screen.getByText('/home/vito/.opencode-workspace')).toBeTruthy()
     expect(screen.getByText('/home/vito')).toBeTruthy()
     expect(screen.getByTestId('opencode-agent-panel')).toBeTruthy()
+    expect(screen.getByTestId('provider-settings')).toBeTruthy()
+  })
+
+  it('test_local_chats_section_is_gone', () => {
+    setup()
+
+    expect(screen.queryByRole('heading', { name: 'Local chats' })).toBeNull()
+    expect(screen.queryByText('Lunch plans')).toBeNull()
   })
 
   it('test_agent_actions_are_wired', async () => {
@@ -89,13 +87,5 @@ describe('SettingsView', () => {
     await userEvent.click(screen.getByRole('radio', { name: /Dark — neutral/ }))
 
     expect(props.onThemeChange).toHaveBeenCalledWith('dark-neutral')
-  })
-
-  it('test_local_chat_opens_from_settings', async () => {
-    const props = setup()
-
-    await userEvent.click(screen.getByText('Lunch plans'))
-
-    expect(props.onSelectThread).toHaveBeenCalledWith(10)
   })
 })
