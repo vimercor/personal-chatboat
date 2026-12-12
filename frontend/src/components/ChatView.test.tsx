@@ -64,6 +64,9 @@ function makeChat(
     replyPermission: vi.fn().mockResolvedValue(undefined),
     replyForm: vi.fn().mockResolvedValue(undefined),
     cancelForm: vi.fn().mockResolvedValue(undefined),
+    compact: vi.fn().mockResolvedValue(undefined),
+    compaction: null,
+    compactionDraft: { running: false, text: '' },
     abort: vi.fn(),
     isStreaming: false,
     error: null,
@@ -481,5 +484,77 @@ describe('ChatView', () => {
         screen.queryByRole('button', { name: 'Jump to latest message' }),
       ).toBeNull(),
     )
+  })
+
+  it('test_compact_button_only_on_the_opencode_engine', () => {
+    const { rerender } = render(
+      <ChatView threadId={9} engine="opencode" threadTitle="T" chat={makeChat([u('q1'), a('r1')])} />,
+    )
+    expect(screen.getByRole('button', { name: 'Compact conversation' })).toBeTruthy()
+    rerender(<ChatView threadId={9} threadTitle="T" chat={makeChat([u('q1'), a('r1')])} />)
+    expect(screen.queryByRole('button', { name: 'Compact conversation' })).toBeNull()
+  })
+
+  it('test_compact_button_calls_compact', async () => {
+    const user = userEvent.setup()
+    const chat = makeChat([u('q1'), a('r1')])
+    render(<ChatView threadId={9} engine="opencode" threadTitle="T" chat={chat} />)
+    await user.click(screen.getByRole('button', { name: 'Compact conversation' }))
+    expect(chat.compact).toHaveBeenCalled()
+  })
+
+  it('test_compact_button_disabled_while_streaming', () => {
+    render(
+      <ChatView threadId={9} engine="opencode" threadTitle="T"
+        chat={makeChat([u('q1'), a('r1')], { isStreaming: true })} />,
+    )
+    expect((screen.getByRole('button', { name: 'Compact conversation' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('test_compaction_block_shows_summary_and_kept_recent', () => {
+    render(
+      <ChatView threadId={9} engine="opencode" threadTitle="T"
+        chat={makeChat([u('q1'), a('r1')], {
+          compaction: { status: 'completed', summary: '## Objective\n- done', retained: '[Assistant]: recap', before_tokens: 800000, created_at: '' },
+        })} />,
+    )
+    const block = screen.getByTestId('compaction-block')
+    expect(block.querySelector('summary')?.textContent).toContain('Context compacted')
+    expect(block.textContent).toContain('Objective')
+    expect(block.textContent).toContain('Kept recent')
+    expect(block.textContent).toContain('[Assistant]: recap')
+  })
+
+  it('test_compaction_block_omits_kept_recent_and_size_when_absent', () => {
+    render(
+      <ChatView threadId={9} engine="opencode" threadTitle="T"
+        chat={makeChat([u('q1'), a('r1')], {
+          compaction: { status: 'completed', summary: 'Brief', created_at: '' },
+        })} />,
+    )
+    const block = screen.getByTestId('compaction-block')
+    expect(block.textContent).not.toContain('Kept recent')
+    expect(block.textContent).not.toContain('NaN')
+  })
+
+  it('test_compaction_block_sits_at_its_chronological_place', () => {
+    render(
+      <ChatView threadId={9} engine="opencode" threadTitle="T"
+        chat={makeChat([
+          { id: 1, thread_id: 9, role: 'user', content: 'old', status: 'complete', created_at: '2026-12-09T09:00:00Z' },
+          { id: 2, thread_id: 9, role: 'assistant', content: 'after', status: 'complete', created_at: '2026-12-09T11:00:00Z' },
+        ], { compaction: { status: 'completed', summary: 's', created_at: '2026-12-09T10:00:00Z' } })} />,
+    )
+    const block = screen.getByTestId('compaction-block')
+    const after = screen.getByText('after')
+    expect(block.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('test_live_card_shown_while_compacting', () => {
+    render(
+      <ChatView threadId={9} engine="opencode" threadTitle="T"
+        chat={makeChat([u('q1'), a('r1')], { compactionDraft: { running: true, text: 'partial' } })} />,
+    )
+    expect(screen.getByTestId('compaction-live').textContent).toContain('Compacting conversation')
   })
 })

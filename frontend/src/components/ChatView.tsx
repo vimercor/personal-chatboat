@@ -17,10 +17,13 @@ import type {
   OpenCodeModel,
   OpenCodeSkill,
 } from '../api/opencode'
-import type { Usage } from '../types'
+import type { Compaction, Usage } from '../types'
 import { MessageRow } from './MessageRow'
 import { ThinkingBlock } from './ThinkingBlock'
 import { prefersReducedMotion } from '../lib/reducedMotion'
+import { formatRelativeTime } from '../lib/dates'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
 export interface ChatViewProps {
   threadId: number
@@ -70,6 +73,9 @@ export function ChatView({
     deleteMessage,
     isStreaming,
     error,
+    compaction,
+    compactionDraft,
+    compact,
   } = chat ?? owned
   // OpenCode sessions are managed server-side; message edits/reverts go through
   // the OpenCode revert API rather than local row manipulation.
@@ -148,6 +154,14 @@ export function ChatView({
   const thinkingBeforeIndex = firstAssistantAfterLastUser
   const thinkingAfterIndex = firstAssistantAfterLastUser === -1 ? lastUserIndex : -1
 
+  const compactionIndex =
+    compaction && compaction.created_at
+      ? messages.findIndex(
+          (m) => new Date(m.created_at).getTime() > new Date(compaction.created_at).getTime(),
+        )
+      : -1
+  const compactionAtEnd = compaction != null && compactionIndex === -1
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div className="sr-only" role="status" aria-live="polite">
@@ -164,6 +178,9 @@ export function ChatView({
             title={threadTitle}
             projectName={projectName}
             messages={messages}
+            onCompact={isOpenCode ? () => void compact() : undefined}
+            compactDisabled={isStreaming || messages.length === 0 || compactionDraft.running}
+            compacting={compactionDraft.running}
           />
         )}
         {messages.map((message, index) => {
@@ -192,6 +209,7 @@ export function ChatView({
                   }}
                 />
               )}
+              {index === compactionIndex && compaction && <CompactionBlock compaction={compaction} />}
               {index === thinkingBeforeIndex && (
                 <ThinkingBlock text={reasoning} streaming={isStreaming} />
               )}
@@ -218,6 +236,22 @@ export function ChatView({
             </div>
           )
         })}
+        {compactionAtEnd && compaction && <CompactionBlock compaction={compaction} />}
+        {compactionDraft.running && (
+          <div
+            data-testid="compaction-live"
+            role="status"
+            className="rounded-[var(--radius-lg)] border px-[var(--space-4)] py-[var(--space-3)] text-sm"
+            style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)', color: 'var(--ink)' }}
+          >
+            Compacting conversation…
+            {compactionDraft.text && (
+              <p className="mt-[var(--space-2)] whitespace-pre-wrap" style={{ color: 'var(--ink-muted)' }}>
+                {compactionDraft.text}
+              </p>
+            )}
+          </div>
+        )}
         {isOpenCode && usage && <UsageLine usage={usage} />}
         {error && (
           <div
@@ -484,10 +518,16 @@ function ChatHeader({
   title,
   projectName,
   messages,
+  onCompact,
+  compactDisabled,
+  compacting,
 }: {
   title: string
   projectName?: string
   messages: UseChatResult['messages']
+  onCompact?: () => void
+  compactDisabled?: boolean
+  compacting?: boolean
 }) {
   const { copy, copied } = useCopy()
 
@@ -518,6 +558,19 @@ function ChatHeader({
           {title}
         </h1>
       </div>
+      {onCompact && (
+        <button
+          type="button"
+          aria-label="Compact conversation"
+          title="Summarise older messages to free context"
+          disabled={compactDisabled}
+          onClick={onCompact}
+          className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+          style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+        >
+          {compacting ? 'Compacting…' : 'Compact'}
+        </button>
+      )}
       <button
         type="button"
         className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
@@ -527,6 +580,44 @@ function ChatHeader({
         {copied ? 'Copied!' : '📋 Copy chat'}
       </button>
     </div>
+  )
+}
+
+/** Summary and the verbatim recent conversation OpenCode kept beside it. */
+function CompactionBlock({ compaction }: { compaction: Compaction }) {
+  const when = formatRelativeTime(compaction.created_at)
+  const before =
+    typeof compaction.before_tokens === 'number'
+      ? `${compaction.before_tokens.toLocaleString()} tokens`
+      : null
+  const header = ['Context compacted', when, before].filter(Boolean).join(' · ')
+  return (
+    <details
+      data-testid="compaction-block"
+      className="rounded-[var(--radius-lg)] border px-[var(--space-4)] py-[var(--space-2)] text-sm"
+      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)', color: 'var(--ink)' }}
+    >
+      <summary className="cursor-pointer" style={{ color: 'var(--ink-muted)' }}>
+        {header}
+      </summary>
+      <section className="mt-[var(--space-2)]">
+        <h3 className="text-xs uppercase" style={{ color: 'var(--ink-faint)' }}>Summary</h3>
+        <div className="markdown">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{compaction.summary}</ReactMarkdown>
+        </div>
+      </section>
+      {compaction.retained && (
+        <section className="mt-[var(--space-2)]">
+          <h3 className="text-xs uppercase" style={{ color: 'var(--ink-faint)' }}>
+            Kept recent · {compaction.retained.length.toLocaleString()} chars
+          </h3>
+          <pre className="max-h-[320px] overflow-auto whitespace-pre-wrap rounded-[var(--radius-sm)] px-[var(--space-3)] py-[var(--space-2)] text-xs"
+            style={{ backgroundColor: 'var(--bg)', color: 'var(--ink)' }}>
+            {compaction.retained}
+          </pre>
+        </section>
+      )}
+    </details>
   )
 }
 
