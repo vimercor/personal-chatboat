@@ -847,7 +847,7 @@ describe('theme', () => {
     await waitFor(() =>
       expect(document.documentElement.dataset.theme).toBe('light'),
     )
-    expect(screen.getByRole('alert').textContent).toContain('Could not save')
+    expect(screen.getAllByRole('alert')[0].textContent).toContain('Could not save')
   })
 
   it('test_a_newer_theme_choice_survives_an_older_failed_save', async () => {

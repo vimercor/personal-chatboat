@@ -5,6 +5,7 @@ import type { ThemeId } from '../lib/themes'
 import type { OpenCodeConfig } from '../api/opencode'
 import type { Agent, Thread } from '../types'
 import { AppearanceSettings } from './AppearanceSettings'
+import { CompactionModelSettings } from './CompactionModelSettings'
 import { EnhanceSettings } from './EnhanceSettings'
 import { OpenCodeAgentPanel } from './OpenCodeAgentPanel'
 import { SessionRow } from './SessionRow'
@@ -214,6 +215,10 @@ export function SettingsView({
 
         <Section title="Enhance">
           <EnhanceSettings />
+        </Section>
+
+        <Section title="Compaction">
+          <CompactionModelSettings />
         </Section>
       </div>
     </main>

@@ -1,0 +1,91 @@
+/** Edit the model used for compaction summaries. */
+import { useEffect, useState } from 'react'
+import { getCompactionModel as fetchModel, updateCompactionModel as saveModel } from '../api/settings'
+
+const inputClass =
+  'w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm'
+const fieldStyle = {
+  borderColor: 'var(--edge)',
+  backgroundColor: 'var(--bg)',
+  color: 'var(--ink)',
+} as const
+
+export function CompactionModelSettings() {
+  const [model, setModel] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [status, setStatus] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchModel()
+      .then((values) => {
+        if (cancelled) return
+        setModel(values.model)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Could not load settings')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault()
+    setSaving(true)
+    setError(null)
+    setStatus(null)
+    try {
+      const saved = await saveModel(model)
+      setModel(saved.model)
+      setStatus('Saved')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not save settings')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form className="flex flex-col gap-[var(--space-2)]" onSubmit={save}>
+      <label className="flex flex-col gap-[var(--space-1)] text-xs" style={{ color: 'var(--ink-muted)' }}>
+        Compaction model
+        <input
+          className={inputClass}
+          style={fieldStyle}
+          value={model}
+          onChange={(event) => {
+            setModel(event.target.value)
+            setStatus(null)
+            setError(null)
+          }}
+          placeholder="provider/model (empty = use session default)"
+        />
+      </label>
+
+      <div className="flex items-center gap-[var(--space-2)]">
+        <button
+          type="submit"
+          disabled={saving}
+          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs disabled:opacity-50"
+          style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+        {status && (
+          <span role="status" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+            {status}
+          </span>
+        )}
+        {error && (
+          <span role="alert" className="text-xs" style={{ color: 'var(--accent)' }}>
+            {error}
+          </span>
+        )}
+      </div>
+    </form>
+  )
+}

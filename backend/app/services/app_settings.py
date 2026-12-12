@@ -14,6 +14,7 @@ ALLOWED_ROOTS_KEY = "allowed_roots"
 THEME_KEY = "theme"
 THEME_IDS = ("light", "dark-warm", "dark-neutral")
 DEFAULT_THEME = "light"
+COMPACTION_MODEL_KEY = "compaction_model"
 
 # Extra roots saved in Settings, loaded at startup and on save so folder
 # browsing sees them immediately without restarting the process.
@@ -87,6 +88,21 @@ def set_enhance(conn: sqlite3.Connection, model: str, prompt: str) -> dict[str, 
     _set(conn, ENHANCE_PROMPT_KEY, prompt)
     conn.commit()
     return get_enhance(conn)
+
+
+def get_compaction_model(conn: sqlite3.Connection) -> str:
+    """Return the stored compaction model, empty string means use session default."""
+    row = conn.execute(
+        "SELECT value FROM app_settings WHERE key = ?", (COMPACTION_MODEL_KEY,)
+    ).fetchone()
+    return str(row["value"]) if row is not None else ""
+
+
+def set_compaction_model(conn: sqlite3.Connection, model: str) -> str:
+    """Persist the compaction model and return it."""
+    _set(conn, COMPACTION_MODEL_KEY, model)
+    conn.commit()
+    return model
 
 
 def get_theme(conn: sqlite3.Connection) -> str:

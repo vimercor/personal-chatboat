@@ -54,3 +54,11 @@ export function updateWorkspaceRoots(
 ): Promise<WorkspaceRootsValues> {
   return putJSON<WorkspaceRootsValues>('/api/settings/workspaces', { roots })
 }
+
+export function getCompactionModel(): Promise<{ model: string }> {
+  return getJSON<{ model: string }>('/api/settings/compaction/model')
+}
+
+export function updateCompactionModel(model: string): Promise<{ model: string }> {
+  return putJSON<{ model: string }>('/api/settings/compaction/model', { model })
+}
