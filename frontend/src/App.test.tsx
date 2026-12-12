@@ -92,6 +92,7 @@ vi.mock('./api/opencode', async (importOriginal) => {
     switchOpenCodeAgent: vi.fn().mockResolvedValue(undefined),
     switchOpenCodeModel: vi.fn().mockResolvedValue(undefined),
     streamOpenCodeChat: vi.fn(),
+    compactOpenCode: vi.fn(),
     runOpenCodeCommand: vi.fn(),
     runOpenCodeSkill: vi.fn(),
   }
@@ -304,6 +305,49 @@ describe('App', () => {
         20,
         'init',
         'build the thing',
+        expect.any(AbortSignal),
+      )
+    })
+    expect(vi.mocked(streamOpenCodeChat)).not.toHaveBeenCalled()
+  })
+
+  it('slash_compact_runs_compaction_not_a_prompt', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { getOpenCodeCommands, compactOpenCode, streamOpenCodeChat } =
+      await import('./api/opencode')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeCommands).mockResolvedValue({
+      commands: [{ name: 'init', description: 'Initialize' }],
+    })
+    vi.mocked(compactOpenCode).mockImplementation(() =>
+      (async function* () {
+        yield { type: 'RUN_STARTED', runId: 'r' }
+        yield { type: 'COMPACTION_STARTED' }
+        yield { type: 'COMPACTION_ENDED', text: 'ok' }
+        yield { type: 'RUN_FINISHED' }
+      })(),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('Code session'))
+
+    const textarea = await screen.findByPlaceholderText('Ask anything…')
+    fireEvent.change(textarea, { target: { value: '/compact' } })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+
+    await waitFor(() => {
+      expect(vi.mocked(compactOpenCode)).toHaveBeenCalledWith(
+        20,
         expect.any(AbortSignal),
       )
     })

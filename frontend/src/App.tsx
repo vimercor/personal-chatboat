@@ -401,6 +401,10 @@ export default function App() {
     (text: string) => {
       if (activeThreadId === null) return
       if (engine === 'opencode') {
+        if (text.trim().toLowerCase() === '/compact') {
+          void chat.compact()
+          return
+        }
         const parsed = parseCommandDraft(text, opencodeCommands)
         if (parsed) {
           void chat.runCommand(parsed.name, parsed.args)
