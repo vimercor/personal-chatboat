@@ -12,6 +12,7 @@ ENHANCE_MODEL_KEY = "enhance_model"
 ENHANCE_PROMPT_KEY = "enhance_prompt"
 ALLOWED_ROOTS_KEY = "allowed_roots"
 THEME_KEY = "theme"
+OPENROUTER_API_KEY_KEY = "openrouter_api_key"
 THEME_IDS = ("light", "dark-warm", "dark-neutral")
 DEFAULT_THEME = "light"
 COMPACTION_MODEL_KEY = "compaction_model"
@@ -67,6 +68,33 @@ def set_allowed_roots(conn: sqlite3.Connection, roots: list[str]) -> list[str]:
 def load_allowed_roots(conn: sqlite3.Connection) -> None:
     """Load the persisted extra roots into the process-wide cache."""
     set_runtime_allowed_roots([Path(root) for root in get_allowed_roots(conn)])
+
+
+def get_openrouter_key(
+    conn: sqlite3.Connection, fallback: str | None = None
+) -> str:
+    """Effective OpenRouter key: the wizard's stored value, then *fallback*.
+
+    ``fallback`` defaults to the process-wide settings value; callers with a
+    request-scoped Settings object pass it explicitly.
+    """
+    row = conn.execute(
+        "SELECT value FROM app_settings WHERE key = ?", (OPENROUTER_API_KEY_KEY,)
+    ).fetchone()
+    stored = str(row["value"]).strip() if row is not None else ""
+    if stored:
+        return stored
+    return settings.openrouter_api_key if fallback is None else fallback
+
+
+def set_openrouter_key(conn: sqlite3.Connection, key: str) -> str:
+    """Store the key for immediate runtime use and return the stored value."""
+    value = key.strip()
+    if not value:
+        raise ValueError("key must not be empty")
+    _set(conn, OPENROUTER_API_KEY_KEY, value)
+    conn.commit()
+    return value
 
 
 def get_enhance(conn: sqlite3.Connection) -> dict[str, str]:

@@ -13,6 +13,13 @@ DEFAULT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 DEFAULT_MODEL_ID = "openai/gpt-4o-mini"
 ENHANCE_MODEL_ID = "openai/gpt-4o-mini"
 DEFAULT_DATABASE_PATH = "./app.sqlite3"
+# Built UI served by the backend in production. In a source checkout this is
+# ``frontend/dist``; the installer points FRONTEND_DIST at the packaged copy.
+DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+# Per-user files written by ``personal-chatbot setup`` and the key wizard.
+DEFAULT_APP_ENV_FILE = Path.home() / ".config" / "personal-chatbot" / "env"
+DEFAULT_OPENCODE_ENV_FILE = Path.home() / ".config" / "personal-chatbot" / "opencode.env"
+DEFAULT_SETUP_TOKEN_FILE = Path.home() / ".config" / "personal-chatbot" / "setup-token"
 # OpenAI-compatible chat-completions base URL. Point PROVIDER_BASE_URL at another
 # provider (e.g. https://api.deepseek.com) to reuse the same key/header contract.
 DEFAULT_PROVIDER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -55,6 +62,17 @@ def _parse_roots(raw: str | None) -> tuple[str, ...]:
     return parts or DEFAULT_OPENCODE_ALLOWED_ROOTS
 
 
+def _bool(name: str, default: bool) -> bool:
+    raw = _env(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _path(name: str, default: Path) -> Path:
+    return Path(_env(name) or default).expanduser()
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime configuration for the backend."""
@@ -71,6 +89,13 @@ class Settings:
     opencode_workspace: str = DEFAULT_OPENCODE_WORKSPACE
     opencode_allowed_roots: tuple[str, ...] = DEFAULT_OPENCODE_ALLOWED_ROOTS
     opencode_run_timeout_seconds: float = DEFAULT_OPENCODE_RUN_TIMEOUT
+    # Production UI and first-run wizard files. The wizard writes the key to
+    # both env files and restarts OpenCode; the DB copy is the runtime value.
+    frontend_dist: Path = DEFAULT_FRONTEND_DIST
+    app_env_file: Path = DEFAULT_APP_ENV_FILE
+    opencode_env_file: Path = DEFAULT_OPENCODE_ENV_FILE
+    setup_token_file: Path = DEFAULT_SETUP_TOKEN_FILE
+    setup_restart_opencode: bool = True
 
     @classmethod
     def from_env(cls, env_file: Path | None = DEFAULT_ENV_FILE) -> "Settings":
@@ -94,6 +119,11 @@ class Settings:
             opencode_run_timeout_seconds=float(
                 _env("OPENCODE_RUN_TIMEOUT_SECONDS") or DEFAULT_OPENCODE_RUN_TIMEOUT
             ),
+            frontend_dist=_path("FRONTEND_DIST", DEFAULT_FRONTEND_DIST),
+            app_env_file=_path("APP_ENV_FILE", DEFAULT_APP_ENV_FILE),
+            opencode_env_file=_path("OPENCODE_ENV_FILE", DEFAULT_OPENCODE_ENV_FILE),
+            setup_token_file=_path("SETUP_TOKEN_FILE", DEFAULT_SETUP_TOKEN_FILE),
+            setup_restart_opencode=_bool("SETUP_RESTART_OPENCODE", True),
         )
 
 

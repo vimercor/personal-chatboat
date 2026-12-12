@@ -4,14 +4,14 @@ import sqlite3
 from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.db import get_db
 from app.models import EnhanceRequest, EnhanceResponse
 from app.providers.openrouter import ProviderError
 from app.services import app_settings
 
-EnhanceFn = Callable[[str, str, str], str]
+EnhanceFn = Callable[..., str]
 
 router = APIRouter(prefix="/api/enhance", tags=["enhance"])
 
@@ -29,6 +29,7 @@ def get_enhance_fn() -> EnhanceFn:
 def enhance(
     body: EnhanceRequest,
     conn: Conn,
+    request: Request,
     enhance_fn: Annotated[EnhanceFn, Depends(get_enhance_fn)],
 ) -> EnhanceResponse:
     text = body.text.strip()
@@ -40,7 +41,14 @@ def enhance(
         )
     effective = app_settings.get_enhance(conn)
     try:
-        rewritten = enhance_fn(text, effective["model"], effective["prompt"])
+        rewritten = enhance_fn(
+            text,
+            effective["model"],
+            effective["prompt"],
+            api_key=app_settings.get_openrouter_key(
+                conn, fallback=request.app.state.settings.openrouter_api_key
+            ),
+        )
     except ProviderError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

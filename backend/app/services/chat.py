@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 
 from app.models import Thread
 from app.providers import openrouter
+from app.services import app_settings
 from app.services.threads import get_messages, is_opencode_thread, maybe_autotitle, rewind
 
 
@@ -224,7 +225,10 @@ async def stream_run(
 
     content = ""
     try:
-        async for delta in openrouter.stream_chat(provider_messages, agent["model"]):
+        api_key = app_settings.get_openrouter_key(conn)
+        async for delta in openrouter.stream_chat(
+            provider_messages, agent["model"], api_key=api_key
+        ):
             content += delta
             _update_message(conn, message_id, content, "streaming")
             yield {

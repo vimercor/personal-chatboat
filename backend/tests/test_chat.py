@@ -65,7 +65,9 @@ def _patch_stream(monkeypatch: pytest.MonkeyPatch, fake) -> None:
     monkeypatch.setattr(openrouter, "stream_chat", fake)
 
 
-async def _ok_fake(messages: list[dict[str, str]], model: str) -> AsyncIterator[str]:
+async def _ok_fake(
+    messages: list[dict[str, str]], model: str, **_kwargs: object
+) -> AsyncIterator[str]:
     assert model == "openai/gpt-4o"
     assert messages[0]["role"] == "system"
     assert messages[0]["content"] == "Be terse."
@@ -73,12 +75,16 @@ async def _ok_fake(messages: list[dict[str, str]], model: str) -> AsyncIterator[
         yield delta
 
 
-async def _error_fake(messages: list[dict[str, str]], model: str) -> AsyncIterator[str]:
+async def _error_fake(
+    messages: list[dict[str, str]], model: str, **_kwargs: object
+) -> AsyncIterator[str]:
     yield "partial "
     raise openrouter.ProviderError("upstream exploded")
 
 
-async def _buggy_fake(messages: list[dict[str, str]], model: str) -> AsyncIterator[str]:
+async def _buggy_fake(
+    messages: list[dict[str, str]], model: str, **_kwargs: object
+) -> AsyncIterator[str]:
     yield "partial "
     raise AttributeError("'NoneType' object has no attribute 'foo'")
 

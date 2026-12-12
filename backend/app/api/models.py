@@ -1,14 +1,20 @@
 """Model catalog from the configured provider (OpenRouter-compatible /models)."""
 
+import sqlite3
 import time
+from typing import Annotated
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
+from app.db import get_db
 from app.providers.openrouter import OPENROUTER_BASE_URL, ProviderError
+from app.services import app_settings
 
 router = APIRouter(prefix="/api", tags=["models"])
+
+Conn = Annotated[sqlite3.Connection, Depends(get_db)]
 
 _CACHE_TTL_SECONDS = 300.0
 _cache: dict[str, tuple[float, list[dict[str, str]]]] = {}
@@ -70,12 +76,15 @@ async def fetch_models(base_url: str, api_key: str) -> list[dict[str, str]]:
 
 
 @router.get("/models")
-async def list_models(request: Request) -> dict[str, list[dict[str, str]]]:
+async def list_models(request: Request, conn: Conn) -> dict[str, list[dict[str, str]]]:
     settings = request.app.state.settings
-    if not settings.openrouter_api_key:
+    api_key = app_settings.get_openrouter_key(
+        conn, fallback=settings.openrouter_api_key
+    )
+    if not api_key:
         raise HTTPException(status_code=400, detail="API key is missing; set OPENROUTER_API_KEY")
     try:
-        models = await fetch_models(settings.provider_base_url, settings.openrouter_api_key)
+        models = await fetch_models(settings.provider_base_url, api_key)
     except ProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {"models": models}

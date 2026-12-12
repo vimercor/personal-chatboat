@@ -23,6 +23,12 @@ agents, backed by FastAPI + SQLite and a React 19 + Vite frontend.
   folder picker can browse allowed roots and create folders. Local chats and
   agents live under **Settings**.
 
+## Install (Ubuntu)
+
+The packaged app has its own guide: **[docs/installation.md](docs/installation.md)**.
+It installs as a per-user service and runs at `http://chatbot.localhost:8000`.
+The rest of this README describes running from a source checkout.
+
 ## Prerequisites
 
 - [uv](https://docs.astral.sh/uv/) (Python backend)

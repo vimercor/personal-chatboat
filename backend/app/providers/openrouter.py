@@ -124,10 +124,12 @@ def enhance_text(
     model: str,
     instruction: str = ENHANCE_INSTRUCTION,
     *,
+    api_key: str | None = None,
     base_url: str | None = None,
 ) -> str:
     """One-shot (non-streaming) completion that rewrites *text* via OpenRouter."""
-    if not settings.openrouter_api_key:
+    resolved_key = settings.openrouter_api_key if api_key is None else api_key
+    if not resolved_key:
         raise ProviderError("OpenRouter API key is missing; set OPENROUTER_API_KEY")
 
     resolved_base = _base_url(base_url)
@@ -140,7 +142,7 @@ def enhance_text(
         response = httpx.post(
             _chat_url(base_url),
             json=payload,
-            headers=_headers(settings.openrouter_api_key),
+            headers=_headers(resolved_key),
             timeout=httpx.Timeout(60.0),
         )
     except httpx.HTTPError as exc:

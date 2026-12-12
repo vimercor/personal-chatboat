@@ -3,8 +3,11 @@
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.agents import router as agents_router
 from app.api.chat import router as chat_router
@@ -13,11 +16,101 @@ from app.api.folders import router as folders_router
 from app.api.opencode import router as opencode_router
 from app.api.projects import router as projects_router
 from app.api.settings import router as settings_router
+from app.api.setup import router as setup_router
 from app.api.threads import router as threads_router
 from app.config import Settings
 from app.db import ensure_initialized, set_db_path
 from app.services import app_settings
 from app.services.chat import mark_stale_streaming_interrupted
+
+SETUP_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Personal Chatbot setup</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; min-height: 100vh;
+         display: grid; place-items: center; background: #111; color: #eee; }
+  main { width: min(460px, calc(100vw - 32px)); padding: 28px; border-radius: 14px;
+         background: #1b1b1b; border: 1px solid #333; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  p { color: #bbb; margin: 0 0 20px; }
+  label { display: block; font-size: 13px; margin: 14px 0 6px; color: #ccc; }
+  input { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px;
+          border: 1px solid #444; background: #0e0e0e; color: #eee; font: inherit; }
+  button { margin-top: 20px; width: 100%; padding: 11px; border: 0; border-radius: 8px;
+           background: #e8e8e8; color: #111; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: wait; }
+  #error { margin-top: 14px; color: #ff8a8a; font-size: 14px; min-height: 1.2em; }
+  a { color: #9cc7ff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Connect OpenRouter</h1>
+  <p>The app needs an OpenRouter API key before it can start. Get one at
+     <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">openrouter.ai/keys</a>.</p>
+  <form id="setup">
+    <label for="token">Setup token (printed by <code>personal-chatbot setup</code>)</label>
+    <input id="token" name="token" autocomplete="off" spellcheck="false">
+    <label for="key">OpenRouter API key</label>
+    <input id="key" name="key" type="password" autocomplete="off" spellcheck="false">
+    <button id="submit" type="submit">Save and continue</button>
+    <div id="error" role="alert"></div>
+  </form>
+</main>
+<script>
+  const params = new URLSearchParams(location.search);
+  const token = document.getElementById('token');
+  if (params.get('setup')) token.value = params.get('setup');
+  const form = document.getElementById('setup');
+  const error = document.getElementById('error');
+  const submit = document.getElementById('submit');
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    error.textContent = '';
+    submit.disabled = true;
+    try {
+      const response = await fetch('/api/setup/key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: token.value.trim(),
+          key: document.getElementById('key').value.trim(),
+        }),
+      });
+      if (response.ok) { location.href = '/'; return; }
+      const body = await response.json().catch(() => ({}));
+      error.textContent = body.detail || ('HTTP ' + response.status);
+    } catch (err) {
+      error.textContent = 'Could not reach the backend.';
+    } finally {
+      submit.disabled = false;
+    }
+  });
+</script>
+</body>
+</html>
+"""
+
+
+def _has_openrouter_key(settings: Settings) -> bool:
+    """Read the effective key without going through a request dependency."""
+    try:
+        conn = sqlite3.connect(settings.database_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            return bool(
+                app_settings.get_openrouter_key(
+                    conn, fallback=settings.openrouter_api_key
+                )
+            )
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return bool(settings.openrouter_api_key)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -54,6 +147,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from app.api.models import router as models_router
 
     app.include_router(models_router)
+    app.include_router(setup_router)
+
+    @app.get("/", include_in_schema=False)
+    def root():
+        """Serve the setup wizard until a key exists, then the built UI."""
+        if not _has_openrouter_key(settings):
+            return HTMLResponse(SETUP_PAGE)
+        index = Path(settings.frontend_dist) / "index.html"
+        if index.is_file():
+            return FileResponse(index)
+        return HTMLResponse(
+            "<h1>Personal Chatbot</h1><p>The frontend has not been built.</p>",
+            status_code=503,
+        )
+
+    # Mount last: API and root routes above win; everything else is static.
+    dist = Path(settings.frontend_dist)
+    if dist.is_dir():
+        app.mount("/", StaticFiles(directory=str(dist), html=True), name="ui")
 
     return app
 
