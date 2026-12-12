@@ -10,18 +10,15 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
-import subprocess
-from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
 from app.config import Settings
 from app.db import get_db
-from app.services import app_settings
+from app.services import app_settings, provider_key
 
 router = APIRouter(prefix="/api/setup", tags=["setup"])
 
@@ -55,53 +52,8 @@ def _require_local_request(request: Request) -> None:
 
 
 async def _validate_key(key: str, base_url: str) -> None:
-    """Ask the provider for its model list; an invalid key is rejected here."""
-    try:
-        response = httpx.get(
-            f"{base_url.rstrip('/')}/models",
-            headers={"Authorization": f"Bearer {key}"},
-            timeout=httpx.Timeout(15.0),
-        )
-    except httpx.HTTPError as exc:
-        raise ValueError("provider unreachable") from exc
-    if response.status_code >= 400:
-        raise ValueError("provider rejected the key")
-
-
-def _write_env(path: Path, key: str) -> None:
-    """Update OPENROUTER_API_KEY in an env file atomically, mode 0600."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lines = path.read_text().splitlines() if path.exists() else []
-    out: list[str] = []
-    replaced = False
-    for line in lines:
-        if line.startswith("OPENROUTER_API_KEY="):
-            out.append(f"OPENROUTER_API_KEY={key}")
-            replaced = True
-        else:
-            out.append(line)
-    if not replaced:
-        out.append(f"OPENROUTER_API_KEY={key}")
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text("\n".join(out) + "\n")
-    tmp.chmod(0o600)
-    tmp.replace(path)
-
-
-def _restart_opencode(settings: Settings) -> None:
-    """Apply the new OpenCode env without touching the app process."""
-    if not settings.setup_restart_opencode:
-        return
-    try:
-        subprocess.run(
-            ["systemctl", "--user", "restart", "opencode.service"],
-            check=False,
-            capture_output=True,
-            timeout=15,
-        )
-    except (OSError, subprocess.SubprocessError):
-        # Not fatal: the next boot or a manual restart applies the env.
-        pass
+    """Backward-compatible wrapper around the shared validator."""
+    await provider_key.validate_key(key, base_url)
 
 
 @router.get("/status")
@@ -148,14 +100,11 @@ async def setup_key(
 
     try:
         await _validate_key(key, settings.provider_base_url)
-    except ValueError as exc:
+    except provider_key.ProviderKeyError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="OpenRouter rejected the key",
+            detail=exc.detail,
         ) from exc
 
-    app_settings.set_openrouter_key(conn, key)
-    _write_env(settings.app_env_file, key)
-    _write_env(settings.opencode_env_file, key)
-    _restart_opencode(settings)
+    provider_key.store_key(conn, settings, key)
     return {"configured": True}
