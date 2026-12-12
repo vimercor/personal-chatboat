@@ -69,6 +69,12 @@ export function CompactionModelSettings() {
 
   return (
     <form className="flex flex-col gap-[var(--space-2)]" onSubmit={save}>
+      <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+        The compaction model applies <strong>globally across all OpenCode sessions</strong>,
+        including sessions outside this app and automatic background compactions.
+        This setting uses an experimental OpenCode endpoint; its behavior may change
+        in future releases.
+      </p>
       <label className="flex flex-col gap-[var(--space-1)] text-xs" style={{ color: 'var(--ink-muted)' }}>
         Compaction model
         {models ? (

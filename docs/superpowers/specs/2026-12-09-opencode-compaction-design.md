@@ -249,6 +249,39 @@ Separate follow-up spec, deliberately not part of this task.
   the catalog (`backend/app/api/opencode.py:414-440`), so this needs a backend
   field or route, `useChat` state and one UI line, with tests.
 
+## Amendment 2026-12-12 — compaction model picker
+
+**Scope change approved by the user.** The non-goal "do not read or write
+`agents.compaction.model`" is reversed for this narrow purpose: the
+Settings UI's compaction model picker (already built in commits `d598888`
++ `9a8f85d`) is made functional by writing to OpenCode's global
+`agents.compaction.model` config key through `PATCH
+/api/experimental/config`.
+
+**What changed:**
+- The picker now calls `GET/PUT /api/settings/compaction/model` (backend
+  routes added in `api/settings.py`).
+- The PUT route validates the ID, sends `PATCH /api/experimental/config`
+  with `{"agents":{"compaction":{"model":"id"}}}` (or `null` to clear),
+  and persists the choice locally on success.
+- `GET /api/config` is read to detect the current remote value (string or
+  `{providerID, model}` form); directory entries without `info` are
+  tolerated.
+
+**User-visible consequences:**
+- The compaction model applies **globally across all OpenCode sessions**,
+  including sessions outside this app and automatic background
+  compactions.
+- The picker uses an experimental endpoint; behavior may change in future
+  releases.
+
+**File additions:** `backend/app/providers/opencode.py` (provider
+wrappers), `backend/app/api/settings.py` (routes),
+`backend/app/services/app_settings.py` (persistence — already existed,
+now wired),
+`frontend/src/components/CompactionModelSettings.test.tsx` (tests),
+`frontend/src/components/CompactionModelSettings.tsx` (GLOBAL copy).
+
 ## Status
 
 Approved 2026-12-10. "Kept recent" is folded into the compaction block; the
