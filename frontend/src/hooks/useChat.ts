@@ -269,8 +269,8 @@ export function useChat(
           } else if (event.type === 'COMPACTION_CONTENT') {
             setCompactionDraft((prev) => ({ running: prev.running, text: prev.text + event.delta }))
           } else if (event.type === 'COMPACTION_ENDED') {
-            const nextLive = {
-              status: 'completed',
+            const nextLive: Compaction = {
+              status: 'completed' as const,
               summary: event.text,
               reason: event.reason ?? null,
               cost: event.cost ?? null,

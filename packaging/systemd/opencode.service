@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenCode server for Personal Chatbot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=HOME=%h
+Environment=XDG_CONFIG_HOME=%h/.config
+Environment=XDG_DATA_HOME=%h/.local/share
+Environment=XDG_STATE_HOME=%h/.local/state
+Environment=XDG_CACHE_HOME=%h/.cache
+EnvironmentFile=-%h/.config/personal-chatbot/opencode.env
+WorkingDirectory=%h
+ExecStartPre=/bin/mkdir -p %h/.config/opencode %h/.local/share/opencode %h/.local/state/opencode
+# The wrapper keeps `opencode serve` in the foreground and writes the
+# url/password registration file the backend discovers.
+ExecStart=/usr/lib/personal-chatbot/bin/opencode-service
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

@@ -75,7 +75,6 @@ export function ChatView({
     error,
     compaction,
     compactionDraft,
-    compact,
   } = chat ?? owned
   // OpenCode sessions are managed server-side; message edits/reverts go through
   // the OpenCode revert API rather than local row manipulation.

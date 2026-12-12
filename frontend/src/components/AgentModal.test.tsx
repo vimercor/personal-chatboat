@@ -77,8 +77,8 @@ describe('AgentModal', () => {
   it('test_model_select_lists_provider_models_and_keeps_current', async () => {
     const modelsMod = await import('../api/models')
     vi.spyOn(modelsMod, 'listModels').mockResolvedValue([
-      { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek-V4-Pro' },
-      { id: 'deepseek/deepseek-flash', name: 'DeepSeek-V4.1-Flash' },
+      { id: 'deepseek/deepseek-v4-pro', name: 'DeepSeek-V4-Pro', providerID: 'deepseek', modelID: 'deepseek-v4-pro', status: 'active', variants: [] },
+      { id: 'deepseek/deepseek-flash', name: 'DeepSeek-V4.1-Flash', providerID: 'deepseek', modelID: 'deepseek-flash', status: 'active', variants: [] },
     ])
     setup() // editing `agent`, whose model (openai/gpt-4o-mini) is NOT in the catalog
     const select = (await screen.findByRole('combobox', {
