@@ -22,8 +22,9 @@ Settings. Home already lists the same threads and can create them.
 - Paste a new key and **Save & test**: validate against the provider's
   `/models`, then persist it and restart only `opencode.service`.
 - **Remove key** clears it everywhere so the first-run wizard can come back.
-- Provider failures show an actionable reason, including the clock/TLS case
-  (`certificate is not yet valid`) that currently surfaces as raw Python text.
+- Provider failures show an actionable reason, including a `Fix:` suggestion
+  with the command or link that resolves it — the clock/TLS case
+  (`certificate is not yet valid`) currently surfaces as raw Python text.
 - Delete the Settings "Local chats" section; Home behavior is unchanged.
 
 ## Non-goals
@@ -75,12 +76,38 @@ New routes in `backend/app/api/settings.py` (all use
 `hint` is the last four characters prefixed with `…` when the key is long
 enough, otherwise `••••`. The full key is never returned.
 
-Validation errors map to specific details:
+Every validation failure returns a single user-facing sentence that names the
+problem and the fix, in the `detail` field. The same text is used by the
+Settings section and the first-run page, so it must stand alone:
 
-- provider 401/403 → "The provider rejected this key."
-- TLS `certificate is not yet valid` / `has expired` →
-  "System clock is wrong (TLS certificate not yet valid). Sync the clock and retry."
-- other network/TLS → "Provider unreachable: <reason>"
+- TLS `certificate is not yet valid` →
+  "The provider's TLS certificate is not valid yet, so your system clock is
+  behind. Fix: run `sudo timedatectl set-ntp true`, then retry; if it still
+  fails, run `sudo hwclock --hctosys`."
+- TLS `certificate has expired` →
+  "TLS verification failed because a certificate has expired. Fix: check the
+  date with `date -u`, update CA certificates with `sudo apt update && sudo apt
+  install --only-upgrade ca-certificates`, then retry."
+- other TLS failure →
+  "TLS verification failed (<reason>). Fix: confirm the system date is correct
+  (`date -u`) and the CA store is current, then retry."
+- provider 401/403 →
+  "The provider rejected this key. Fix: create a new key at
+  https://openrouter.ai/keys and paste it here." (For a non-OpenRouter base
+  URL: "Fix: check the key in your provider's dashboard and paste it here.")
+- provider 429 →
+  "The provider is rate-limiting requests (HTTP 429). Fix: wait about a minute
+  and retry."
+- provider 5xx →
+  "The provider returned HTTP <status>. Fix: retry in a moment; if it persists,
+  check https://status.openrouter.ai." (Status link only for OpenRouter.)
+- connection error / timeout →
+  "Provider unreachable at <base_url>. Fix: check the network connection
+  (VPN/proxy), confirm <host> resolves, then retry."
+
+Implementation: `validate_key` raises a `ProviderKeyError` carrying one of
+these strings; routes return them as HTTP 400 `detail`. The frontend renders
+`detail` verbatim, so no extra layout work is needed.
 
 ### Frontend
 
