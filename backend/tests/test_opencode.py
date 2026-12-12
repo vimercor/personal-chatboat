@@ -1818,3 +1818,135 @@ def test_compact_route_503_when_server_down(
     monkeypatch.setattr(opencode, "info", boom)
     response = client.post(f"/api/opencode/chat/{thread['id']}/compact", json={})
     assert response.status_code == 503
+
+
+# ---------------------------------------------------------------------------
+# Compaction model provider wrappers (read / write agents.compaction.model)
+# ---------------------------------------------------------------------------
+
+_REAL_CONFIG_RESPONSE = [
+    # Directory entries have no "info" key — must not crash.
+    {"type": "directory", "path": "/home/vito/.config/opencode"},
+    {
+        "type": "document",
+        "path": "/home/vito/.config/opencode/opencode.json",
+        "info": {
+            "model": {"providerID": "opencode", "model": "nemotron"},
+            "agents": {"build": {"model": "openai/gpt-5"}},
+        },
+    },
+    {
+        "type": "document",
+        "path": "/home/vito/.config/opencode/opencode.jsonc",
+        "info": {
+            "agents": {"compaction": {"model": "openai/gpt-4"}},
+        },
+    },
+    {"type": "directory", "path": "/home/vito/.opencode"},
+]
+
+
+def test_read_compaction_model_returns_string_form(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When a document sets agents.compaction.model as a string, return it."""
+    async def fake_request(method: str, path: str, **kwargs):
+        assert method == "GET" and path == "/api/config"
+        return _REAL_CONFIG_RESPONSE
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    assert asyncio.run(opencode.read_compaction_model()) == "openai/gpt-4"
+
+
+def test_read_compaction_model_returns_empty_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When no document defines agents.compaction.model, return ''."""
+    async def fake_request(method: str, path: str, **kwargs):
+        return [
+            {"type": "directory", "path": "/tmp"},
+            {"type": "document", "path": "/tmp/x.json", "info": {"agents": {}}},
+        ]
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    assert asyncio.run(opencode.read_compaction_model()) == ""
+
+
+def test_read_compaction_model_tolerates_info_less_directory_entries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Directory entries lack an 'info' key entirely — must not crash."""
+    async def fake_request(method: str, path: str, **kwargs):
+        return [{"type": "directory", "path": "/tmp"}]
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    assert asyncio.run(opencode.read_compaction_model()) == ""
+
+
+def test_read_compaction_model_accepts_object_form(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Some documents store model as {providerID, model}; normalise to string."""
+    async def fake_request(method: str, path: str, **kwargs):
+        return [
+            {
+                "type": "document",
+                "path": "/tmp/x.json",
+                "info": {
+                    "agents": {
+                        "compaction": {
+                            "model": {"providerID": "openai", "model": "gpt-4"},
+                        }
+                    }
+                },
+            }
+        ]
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    assert asyncio.run(opencode.read_compaction_model()) == "openai/gpt-4"
+
+
+def test_write_compaction_model_patches_agents_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Setting a model must PATCH /api/experimental/config with the right body."""
+    captured: dict = {}
+
+    async def fake_request(method: str, path: str, **kwargs):
+        captured["method"] = method
+        captured["path"] = path
+        captured["body"] = kwargs.get("json_body")
+        return None
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    asyncio.run(opencode.write_compaction_model("openai/gpt-4"))
+
+    assert captured["method"] == "PATCH"
+    assert captured["path"] == "/api/experimental/config"
+    assert captured["body"] == {"agents": {"compaction": {"model": "openai/gpt-4"}}}
+
+
+def test_write_compaction_model_null_clears_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Empty string or None must send model=null to clear the key."""
+    captured: dict = {}
+
+    async def fake_request(method: str, path: str, **kwargs):
+        captured["method"] = method
+        captured["path"] = path
+        captured["body"] = kwargs.get("json_body")
+        return None
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    asyncio.run(opencode.write_compaction_model(""))
+
+    assert captured["body"] == {"agents": {"compaction": {"model": None}}}
+
+
+def test_read_compaction_model_raises_on_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_request(method: str, path: str, **kwargs):
+        raise opencode.OpenCodeError("down", status_code=503)
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    with pytest.raises(opencode.OpenCodeError):
+        asyncio.run(opencode.read_compaction_model())
+
+
+def test_write_compaction_model_raises_on_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_request(method: str, path: str, **kwargs):
+        raise opencode.OpenCodeError("down", status_code=503)
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    with pytest.raises(opencode.OpenCodeError):
+        asyncio.run(opencode.write_compaction_model("openai/gpt-4"))

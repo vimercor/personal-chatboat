@@ -375,6 +375,55 @@ async def send_command(session_id: str, name: str, text: str) -> None:
     )
 
 
+async def read_compaction_model() -> str:
+    """Return agents.compaction.model from the global config, '' when unset.
+
+    Reads the full config array from ``GET /api/config``, scanning every
+    document entry for ``agents.compaction.model``. Accepts both the
+    ``"provider/model"`` string form and the ``{providerID, model}`` object
+    form. Directory entries (no ``info`` key) are skipped silently.
+    """
+    entries = await _request("GET", "/api/config")
+    if not isinstance(entries, list):
+        return ""
+    for entry in entries:
+        info = entry.get("info")
+        if not isinstance(info, dict):
+            continue
+        agents = info.get("agents")
+        if not isinstance(agents, dict):
+            continue
+        compaction = agents.get("compaction")
+        if not isinstance(compaction, dict):
+            continue
+        model = compaction.get("model")
+        if model is None:
+            continue
+        if isinstance(model, str):
+            return model
+        if isinstance(model, dict):
+            pid = model.get("providerID")
+            mid = model.get("model")
+            if pid and mid:
+                return f"{pid}/{mid}"
+    return ""
+
+
+async def write_compaction_model(model: str) -> None:
+    """Set or clear the global ``agents.compaction.model``.
+
+    ``model`` should be a ``"provider/model"`` ID. An empty string sends
+    ``null`` to clear the key, reverting to the session model default.
+    """
+    await _request(
+        "PATCH",
+        "/api/experimental/config",
+        json_body={
+            "agents": {"compaction": {"model": model or None}},
+        },
+    )
+
+
 async def invoke_skill(session_id: str, skill_id: str) -> None:
     """Activate a skill in a session, appending it and resuming execution."""
     await _request(
