@@ -73,7 +73,11 @@ def load_allowed_roots(conn: sqlite3.Connection) -> None:
 def get_openrouter_key(
     conn: sqlite3.Connection, fallback: str | None = None
 ) -> str:
-    """Effective OpenRouter key: the wizard's stored value, then *fallback*.
+    """Effective OpenRouter key: the stored value, else *fallback*.
+
+    A stored row wins even when it is empty: clearing the key writes an
+    explicit tombstone so a cleared key does not fall back to the process
+    environment. Only a missing row uses *fallback*.
 
     ``fallback`` defaults to the process-wide settings value; callers with a
     request-scoped Settings object pass it explicitly.
@@ -81,9 +85,8 @@ def get_openrouter_key(
     row = conn.execute(
         "SELECT value FROM app_settings WHERE key = ?", (OPENROUTER_API_KEY_KEY,)
     ).fetchone()
-    stored = str(row["value"]).strip() if row is not None else ""
-    if stored:
-        return stored
+    if row is not None:
+        return str(row["value"]).strip()
     return settings.openrouter_api_key if fallback is None else fallback
 
 
@@ -95,6 +98,12 @@ def set_openrouter_key(conn: sqlite3.Connection, key: str) -> str:
     _set(conn, OPENROUTER_API_KEY_KEY, value)
     conn.commit()
     return value
+
+
+def clear_openrouter_key(conn: sqlite3.Connection) -> None:
+    """Write an empty tombstone so a cleared key does not fall back."""
+    _set(conn, OPENROUTER_API_KEY_KEY, "")
+    conn.commit()
 
 
 def get_enhance(conn: sqlite3.Connection) -> dict[str, str]:
