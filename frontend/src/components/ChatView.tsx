@@ -178,9 +178,6 @@ export function ChatView({
             title={threadTitle}
             projectName={projectName}
             messages={messages}
-            onCompact={isOpenCode ? () => void compact() : undefined}
-            compactDisabled={isStreaming || messages.length === 0 || compactionDraft.running}
-            compacting={compactionDraft.running}
           />
         )}
         {messages.map((message, index) => {
@@ -518,16 +515,10 @@ function ChatHeader({
   title,
   projectName,
   messages,
-  onCompact,
-  compactDisabled,
-  compacting,
 }: {
   title: string
   projectName?: string
   messages: UseChatResult['messages']
-  onCompact?: () => void
-  compactDisabled?: boolean
-  compacting?: boolean
 }) {
   const { copy, copied } = useCopy()
 
@@ -558,19 +549,6 @@ function ChatHeader({
           {title}
         </h1>
       </div>
-      {onCompact && (
-        <button
-          type="button"
-          aria-label="Compact conversation"
-          title="Summarise older messages to free context"
-          disabled={compactDisabled}
-          onClick={onCompact}
-          className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-          style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
-        >
-          {compacting ? 'Compacting…' : 'Compact'}
-        </button>
-      )}
       <button
         type="button"
         className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"

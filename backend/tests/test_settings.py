@@ -166,11 +166,11 @@ def test_stored_unknown_theme_reads_as_light(
 # -- Compaction model routes --------------------------------------------------
 
 
-def test_get_compaction_model_defaults_to_empty(client: TestClient) -> None:
-    """When nothing is persisted and no remote override is set, return ''."""
+def test_get_compaction_model_defaults_to_kimi(client: TestClient) -> None:
+    """When nothing is persisted the default is moonshotai/kimi-k2.5."""
     response = client.get("/api/settings/compaction/model")
     assert response.status_code == 200, response.text
-    assert response.json() == {"model": ""}
+    assert response.json() == {"model": "moonshotai/kimi-k2.5"}
 
 
 def test_put_then_get_compaction_model_round_trip(

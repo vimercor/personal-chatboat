@@ -486,31 +486,6 @@ describe('ChatView', () => {
     )
   })
 
-  it('test_compact_button_only_on_the_opencode_engine', () => {
-    const { rerender } = render(
-      <ChatView threadId={9} engine="opencode" threadTitle="T" chat={makeChat([u('q1'), a('r1')])} />,
-    )
-    expect(screen.getByRole('button', { name: 'Compact conversation' })).toBeTruthy()
-    rerender(<ChatView threadId={9} threadTitle="T" chat={makeChat([u('q1'), a('r1')])} />)
-    expect(screen.queryByRole('button', { name: 'Compact conversation' })).toBeNull()
-  })
-
-  it('test_compact_button_calls_compact', async () => {
-    const user = userEvent.setup()
-    const chat = makeChat([u('q1'), a('r1')])
-    render(<ChatView threadId={9} engine="opencode" threadTitle="T" chat={chat} />)
-    await user.click(screen.getByRole('button', { name: 'Compact conversation' }))
-    expect(chat.compact).toHaveBeenCalled()
-  })
-
-  it('test_compact_button_disabled_while_streaming', () => {
-    render(
-      <ChatView threadId={9} engine="opencode" threadTitle="T"
-        chat={makeChat([u('q1'), a('r1')], { isStreaming: true })} />,
-    )
-    expect((screen.getByRole('button', { name: 'Compact conversation' }) as HTMLButtonElement).disabled).toBe(true)
-  })
-
   it('test_compaction_block_shows_summary_and_kept_recent', () => {
     render(
       <ChatView threadId={9} engine="opencode" threadTitle="T"

@@ -21,6 +21,12 @@ export interface ComposerProps {
    * resolves paths relative to the thread workspace. When omitted, no picker.
    */
   onSearchFiles?: (query: string) => Promise<string[]>
+  /** OpenCode-only: trigger a manual compaction. */
+  onCompact?: () => void
+  /** Whether the Compact button should be disabled. */
+  compactDisabled?: boolean
+  /** Whether a compaction is in flight. */
+  compacting?: boolean
 }
 
 /** The fragment being typed after `@` (start is the index of the `@`). */
@@ -43,6 +49,9 @@ export function Composer({
   disabled,
   toolbar,
   onSearchFiles,
+  onCompact,
+  compactDisabled,
+  compacting,
 }: ComposerProps) {
   const [enhancing, setEnhancing] = useState(false)
   const [original, setOriginal] = useState<string | null>(null)
@@ -277,6 +286,19 @@ export function Composer({
             onClick={handleUndo}
           >
             undo
+          </button>
+        )}
+        {onCompact && (
+          <button
+            type="button"
+            aria-label="Compact conversation"
+            title="Summarise older messages to free context"
+            disabled={compactDisabled}
+            onClick={onCompact}
+            className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm disabled:cursor-not-allowed disabled:opacity-40"
+            style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+          >
+            {compacting ? 'Compacting…' : 'Compact'}
           </button>
         )}
         <button

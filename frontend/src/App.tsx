@@ -732,6 +732,17 @@ export default function App() {
                         )
                     : undefined
                 }
+                onCompact={
+                  engine === 'opencode'
+                    ? () => void chat.compact()
+                    : undefined
+                }
+                compactDisabled={
+                  chat.isStreaming ||
+                  chat.messages.length === 0 ||
+                  chat.compactionDraft.running
+                }
+                compacting={chat.compactionDraft.running}
                 toolbar={
                   engine === 'opencode' ? (
                     <OpenCodeControls

@@ -90,12 +90,16 @@ def set_enhance(conn: sqlite3.Connection, model: str, prompt: str) -> dict[str, 
     return get_enhance(conn)
 
 
+# Model used for compaction summaries when the user hasn't picked one yet.
+COMPACTION_MODEL_DEFAULT = "moonshotai/kimi-k2.5"
+
+
 def get_compaction_model(conn: sqlite3.Connection) -> str:
-    """Return the stored compaction model, empty string means use session default."""
+    """Return the stored compaction model, or the default when unset."""
     row = conn.execute(
         "SELECT value FROM app_settings WHERE key = ?", (COMPACTION_MODEL_KEY,)
     ).fetchone()
-    return str(row["value"]) if row is not None else ""
+    return str(row["value"]) if row is not None else COMPACTION_MODEL_DEFAULT
 
 
 def set_compaction_model(conn: sqlite3.Connection, model: str) -> str:

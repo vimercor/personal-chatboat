@@ -162,6 +162,33 @@ describe('Composer', () => {
 
     expect(document.activeElement).toBe(box)
   })
+
+  it('shows compact button when onCompact is provided', () => {
+    setup({ onCompact: vi.fn() })
+    expect(screen.getByRole('button', { name: 'Compact conversation' })).toBeTruthy()
+  })
+
+  it('hides compact button when onCompact is undefined', () => {
+    setup()
+    expect(screen.queryByRole('button', { name: 'Compact conversation' })).toBeNull()
+  })
+
+  it('calls onCompact when compact button is clicked', async () => {
+    const onCompact = vi.fn()
+    setup({ onCompact })
+    await userEvent.click(screen.getByRole('button', { name: 'Compact conversation' }))
+    expect(onCompact).toHaveBeenCalled()
+  })
+
+  it('disables compact button when compactDisabled is true', () => {
+    setup({ onCompact: vi.fn(), compactDisabled: true })
+    expect((screen.getByRole('button', { name: 'Compact conversation' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows Compacting… label when compacting is true', () => {
+    setup({ onCompact: vi.fn(), compacting: true })
+    expect(screen.getByRole('button', { name: 'Compact conversation' }).textContent).toBe('Compacting…')
+  })
 })
 
 function PickerHarness({
