@@ -1,6 +1,8 @@
 /** Edit the model used for compaction summaries. */
 import { useEffect, useState } from 'react'
 import { getCompactionModel as fetchModel, updateCompactionModel as saveModel } from '../api/settings'
+import { listModels } from '../api/models'
+import type { ModelOption } from '../api/models'
 
 const inputClass =
   'w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm'
@@ -15,6 +17,7 @@ export function CompactionModelSettings() {
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [models, setModels] = useState<ModelOption[] | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -27,6 +30,21 @@ export function CompactionModelSettings() {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Could not load settings')
         }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Load the model catalog; null = unavailable, fall back to text input.
+  useEffect(() => {
+    let cancelled = false
+    listModels()
+      .then((options) => {
+        if (!cancelled) setModels(options.length > 0 ? options : null)
+      })
+      .catch(() => {
+        if (!cancelled) setModels(null)
       })
     return () => {
       cancelled = true
@@ -53,17 +71,40 @@ export function CompactionModelSettings() {
     <form className="flex flex-col gap-[var(--space-2)]" onSubmit={save}>
       <label className="flex flex-col gap-[var(--space-1)] text-xs" style={{ color: 'var(--ink-muted)' }}>
         Compaction model
-        <input
-          className={inputClass}
-          style={fieldStyle}
-          value={model}
-          onChange={(event) => {
-            setModel(event.target.value)
-            setStatus(null)
-            setError(null)
-          }}
-          placeholder="provider/model (empty = use session default)"
-        />
+        {models ? (
+          <select
+            className={inputClass}
+            style={fieldStyle}
+            value={model}
+            onChange={(event) => {
+              setModel(event.target.value)
+              setStatus(null)
+              setError(null)
+            }}
+          >
+            <option value="">Use session default</option>
+            {!models.some((m) => m.id === model) && model && (
+              <option value={model}>{model}</option>
+            )}
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.id})
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            className={inputClass}
+            style={fieldStyle}
+            value={model}
+            onChange={(event) => {
+              setModel(event.target.value)
+              setStatus(null)
+              setError(null)
+            }}
+            placeholder="provider/model (empty = use session default)"
+          />
+        )}
       </label>
 
       <div className="flex items-center gap-[var(--space-2)]">
