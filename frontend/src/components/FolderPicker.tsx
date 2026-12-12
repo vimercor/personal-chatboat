@@ -1,7 +1,8 @@
 /** Filesystem folder browser: navigate allowed roots, create folders, select one. */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createFolder, listFolders } from '../api/opencode'
 import type { FolderListing } from '../api/opencode'
+import { useDialogFocus } from '../hooks/useDialogFocus'
 
 export interface FolderPickerProps {
   /** Dialog heading, e.g. "Open project" or "Choose workspace". */
@@ -65,6 +66,8 @@ export function FolderPicker({
   const [newName, setNewName] = useState('')
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(dialogRef, true, onClose)
 
   async function navigate(path?: string) {
     setLoading(true)
@@ -121,7 +124,8 @@ export function FolderPicker({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-[var(--space-4)]"
+      className="fixed inset-0 z-50 flex items-center justify-center px-[var(--space-4)]"
+      style={{ backgroundColor: 'var(--overlay)' }}
       role="presentation"
       onClick={(event) => {
         event.stopPropagation()
@@ -129,6 +133,7 @@ export function FolderPicker({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -295,7 +300,7 @@ export function FolderPicker({
             type="button"
             disabled={!listing}
             className="rounded-[var(--radius-sm)] px-[var(--space-3)] py-[var(--space-1)] text-sm disabled:opacity-40"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
             onClick={() => listing && onSelect(listing.path)}
           >
             Select folder

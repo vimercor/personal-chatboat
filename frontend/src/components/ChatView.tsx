@@ -17,9 +17,13 @@ import type {
   OpenCodeModel,
   OpenCodeSkill,
 } from '../api/opencode'
-import type { PermissionRequest, Usage } from '../types'
+import type { Compaction, Usage } from '../types'
 import { MessageRow } from './MessageRow'
 import { ThinkingBlock } from './ThinkingBlock'
+import { prefersReducedMotion } from '../lib/reducedMotion'
+import { formatRelativeTime } from '../lib/dates'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
 export interface ChatViewProps {
   threadId: number
@@ -63,22 +67,73 @@ export function ChatView({
   const {
     messages,
     reasoning,
-    permissions,
     usage,
     redoMessage,
     editMessage,
     deleteMessage,
     isStreaming,
     error,
+    compaction,
+    compactionDraft,
   } = chat ?? owned
   // OpenCode sessions are managed server-side; message edits/reverts go through
   // the OpenCode revert API rather than local row manipulation.
   const isOpenCode = engine === 'opencode'
-  const bottomRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [isNearBottom, setIsNearBottom] = useState(true)
+  const [announcement, setAnnouncement] = useState('')
+  const wasStreaming = useRef(false)
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+    if (isStreaming) {
+      wasStreaming.current = true
+      setAnnouncement('Assistant is responding')
+      return
+    }
+    if (!wasStreaming.current) return
+    wasStreaming.current = false
+    if (error) {
+      setAnnouncement('Response failed')
+    } else {
+      const last = messages[messages.length - 1]
+      setAnnouncement(
+        last?.status === 'interrupted' ? 'Response stopped' : 'Response complete',
+      )
+    }
+  }, [isStreaming, error, messages])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onScroll = () => {
+      setIsNearBottom(el.scrollHeight - el.scrollTop - el.clientHeight <= 80)
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || !isNearBottom) return
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      })
+    }
+  }, [messages, isNearBottom])
+
+  function jumpToLatest() {
+    const el = scrollRef.current
+    if (!el) return
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      })
+    }
+    setIsNearBottom(true)
+  }
 
   // Any user message is editable: the backend drops it and everything after
   // it, then re-runs with the new text. Rows before the last one warn first.
@@ -98,9 +153,25 @@ export function ChatView({
   const thinkingBeforeIndex = firstAssistantAfterLastUser
   const thinkingAfterIndex = firstAssistantAfterLastUser === -1 ? lastUserIndex : -1
 
+  const compactionIndex =
+    compaction && compaction.created_at
+      ? messages.findIndex(
+          (m) => new Date(m.created_at).getTime() > new Date(compaction.created_at).getTime(),
+        )
+      : -1
+  const compactionAtEnd = compaction != null && compactionIndex === -1
+
   return (
-    <div className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
-      <div className="mx-auto flex w-full max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-10)]">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="sr-only" role="status" aria-live="polite">
+        {announcement}
+      </div>
+      <div
+        ref={scrollRef}
+        data-testid="chat-scroll"
+        className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]"
+      >
+        <div className="mx-auto flex w-full max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-10)]">
         {threadTitle && (
           <ChatHeader
             title={threadTitle}
@@ -134,6 +205,7 @@ export function ChatView({
                   }}
                 />
               )}
+              {index === compactionIndex && compaction && <CompactionBlock compaction={compaction} />}
               {index === thinkingBeforeIndex && (
                 <ThinkingBlock text={reasoning} streaming={isStreaming} />
               )}
@@ -160,16 +232,23 @@ export function ChatView({
             </div>
           )
         })}
-        {isOpenCode && (
-          <div className="flex flex-col gap-[var(--space-2)]">
-            {permissions
-              .filter((request) => request.status === 'resolved')
-              .map((request) => (
-                <ResolvedPermissionLine key={request.id} request={request} />
-              ))}
-            {usage && <UsageLine usage={usage} />}
+        {compactionAtEnd && compaction && <CompactionBlock compaction={compaction} />}
+        {compactionDraft.running && (
+          <div
+            data-testid="compaction-live"
+            role="status"
+            className="rounded-[var(--radius-lg)] border px-[var(--space-4)] py-[var(--space-3)] text-sm"
+            style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)', color: 'var(--ink)' }}
+          >
+            Compacting conversation…
+            {compactionDraft.text && (
+              <p className="mt-[var(--space-2)] whitespace-pre-wrap" style={{ color: 'var(--ink-muted)' }}>
+                {compactionDraft.text}
+              </p>
+            )}
           </div>
         )}
+        {isOpenCode && usage && <UsageLine usage={usage} />}
         {error && (
           <div
             role="alert"
@@ -178,20 +257,24 @@ export function ChatView({
             {error}
           </div>
         )}
-        <div ref={bottomRef} />
+        </div>
       </div>
-    </div>
-  )
-}
-
-/** Quiet inline line for an already-answered permission request. */
-function ResolvedPermissionLine({ request }: { request: PermissionRequest }) {
-  return (
-    <div
-      className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-xs"
-      style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
-    >
-      Permission {request.action} · {request.decision ?? 'resolved'}
+      {!isNearBottom && (
+        <button
+          type="button"
+          aria-label="Jump to latest message"
+          className="absolute right-[var(--space-4)] bottom-[var(--space-4)] z-10 rounded-[var(--radius-lg)] border px-[var(--space-3)] py-[var(--space-1)] text-xs"
+          style={{
+            borderColor: 'var(--edge)',
+            backgroundColor: 'var(--surface)',
+            color: 'var(--ink)',
+            boxShadow: '0 4px 12px var(--shadow)',
+          }}
+          onClick={jumpToLatest}
+        >
+          ↓ Jump to latest
+        </button>
+      )}
     </div>
   )
 }
@@ -474,6 +557,44 @@ function ChatHeader({
         {copied ? 'Copied!' : '📋 Copy chat'}
       </button>
     </div>
+  )
+}
+
+/** Summary and the verbatim recent conversation OpenCode kept beside it. */
+function CompactionBlock({ compaction }: { compaction: Compaction }) {
+  const when = formatRelativeTime(compaction.created_at)
+  const before =
+    typeof compaction.before_tokens === 'number'
+      ? `${compaction.before_tokens.toLocaleString()} tokens`
+      : null
+  const header = ['Context compacted', when, before].filter(Boolean).join(' · ')
+  return (
+    <details
+      data-testid="compaction-block"
+      className="rounded-[var(--radius-lg)] border px-[var(--space-4)] py-[var(--space-2)] text-sm"
+      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)', color: 'var(--ink)' }}
+    >
+      <summary className="cursor-pointer" style={{ color: 'var(--ink-muted)' }}>
+        {header}
+      </summary>
+      <section className="mt-[var(--space-2)]">
+        <h3 className="text-xs uppercase" style={{ color: 'var(--ink-faint)' }}>Summary</h3>
+        <div className="markdown">
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{compaction.summary}</ReactMarkdown>
+        </div>
+      </section>
+      {compaction.retained && (
+        <section className="mt-[var(--space-2)]">
+          <h3 className="text-xs uppercase" style={{ color: 'var(--ink-faint)' }}>
+            Kept recent · {compaction.retained.length.toLocaleString()} chars
+          </h3>
+          <pre className="max-h-[320px] overflow-auto whitespace-pre-wrap rounded-[var(--radius-sm)] px-[var(--space-3)] py-[var(--space-2)] text-xs"
+            style={{ backgroundColor: 'var(--bg)', color: 'var(--ink)' }}>
+            {compaction.retained}
+          </pre>
+        </section>
+      )}
+    </details>
   )
 }
 

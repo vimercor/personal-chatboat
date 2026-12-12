@@ -21,6 +21,12 @@ export interface ComposerProps {
    * resolves paths relative to the thread workspace. When omitted, no picker.
    */
   onSearchFiles?: (query: string) => Promise<string[]>
+  /** OpenCode-only: trigger a manual compaction. */
+  onCompact?: () => void
+  /** Whether the Compact button should be disabled. */
+  compactDisabled?: boolean
+  /** Whether a compaction is in flight. */
+  compacting?: boolean
 }
 
 /** The fragment being typed after `@` (start is the index of the `@`). */
@@ -43,6 +49,9 @@ export function Composer({
   disabled,
   toolbar,
   onSearchFiles,
+  onCompact,
+  compactDisabled,
+  compacting,
 }: ComposerProps) {
   const [enhancing, setEnhancing] = useState(false)
   const [original, setOriginal] = useState<string | null>(null)
@@ -53,6 +62,7 @@ export function Composer({
   /** Latest draft, so the async enhance resolution can detect mid-flight edits. */
   const draftRef = useRef(draft)
   draftRef.current = draft
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const mentionSeq = useRef(0)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -121,6 +131,7 @@ export function Composer({
     setOriginal(null)
     setEnhanceError(null)
     closeMention()
+    textareaRef.current?.focus()
   }
 
   async function handleEnhance() {
@@ -245,6 +256,7 @@ export function Composer({
           </div>
         )}
         <textarea
+          ref={textareaRef}
           className="w-full resize-none rounded-[var(--radius-md)] border p-[var(--space-2)] text-base outline-none focus:border-[var(--accent)]"
           style={{ borderColor: 'var(--edge)' }}
           rows={3}
@@ -276,6 +288,19 @@ export function Composer({
             undo
           </button>
         )}
+        {onCompact && (
+          <button
+            type="button"
+            aria-label="Compact conversation"
+            title="Summarise older messages to free context"
+            disabled={compactDisabled}
+            onClick={onCompact}
+            className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm disabled:cursor-not-allowed disabled:opacity-40"
+            style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+          >
+            {compacting ? 'Compacting…' : 'Compact'}
+          </button>
+        )}
         <button
           type="button"
           className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm disabled:cursor-not-allowed disabled:opacity-40"
@@ -289,7 +314,7 @@ export function Composer({
         <button
           type="button"
           className="rounded-[var(--radius-sm)] px-[var(--space-3)] py-[var(--space-1)] text-sm font-medium disabled:opacity-50"
-          style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+          style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
           onClick={send}
           disabled={disabled || draft.trim() === ''}
         >

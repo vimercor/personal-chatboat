@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ChatView } from './ChatView'
 import type { UseChatResult } from '../hooks/useChat'
@@ -25,6 +25,7 @@ vi.mock('../api/opencode', () => ({
   getOpenCodeState: vi.fn().mockResolvedValue({
     tool_calls: [],
     permissions: [],
+    forms: [],
     usage: null,
   }),
 }))
@@ -52,6 +53,7 @@ function makeChat(
     toolCalls: [],
     reasoning: '',
     permissions: [],
+    forms: [],
     usage: null,
     send: vi.fn().mockResolvedValue(undefined),
     redoMessage: vi.fn().mockResolvedValue(undefined),
@@ -60,6 +62,11 @@ function makeChat(
     runSkill: vi.fn().mockResolvedValue(undefined),
     deleteMessage: vi.fn().mockResolvedValue(undefined),
     replyPermission: vi.fn().mockResolvedValue(undefined),
+    replyForm: vi.fn().mockResolvedValue(undefined),
+    cancelForm: vi.fn().mockResolvedValue(undefined),
+    compact: vi.fn().mockResolvedValue(undefined),
+    compaction: null,
+    compactionDraft: { running: false, text: '' },
     abort: vi.fn(),
     isStreaming: false,
     error: null,
@@ -71,8 +78,25 @@ function makeChat(
 beforeEach(() => {
   cleanup()
   // jsdom has no scrolling implementation.
-  Element.prototype.scrollIntoView = vi.fn()
+  HTMLElement.prototype.scrollTo = vi.fn()
 })
+
+function setScrollMetrics(
+  el: HTMLElement,
+  { scrollTop, scrollHeight = 1000, clientHeight = 400 }: {
+    scrollTop: number
+    scrollHeight?: number
+    clientHeight?: number
+  },
+) {
+  Object.defineProperty(el, 'scrollHeight', { configurable: true, value: scrollHeight })
+  Object.defineProperty(el, 'clientHeight', { configurable: true, value: clientHeight })
+  Object.defineProperty(el, 'scrollTop', {
+    configurable: true,
+    writable: true,
+    value: scrollTop,
+  })
+}
 
 describe('ChatView', () => {
   it('test_turn_divider_before_each_question_after_the_first', () => {
@@ -275,7 +299,7 @@ describe('ChatView', () => {
     confirm.mockRestore()
   })
 
-  it('keeps resolved permissions inline but leaves pending ones to the bar', () => {
+  it('keeps permissions out of the transcript and leaves them to the bar', () => {
     render(
       <ChatView
         threadId={9}
@@ -302,7 +326,8 @@ describe('ChatView', () => {
 
     expect(screen.queryByText(/Permission requested/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull()
-    expect(screen.getByText('Permission edit · once')).toBeTruthy()
+    expect(screen.queryByText('Permission edit · once')).toBeNull()
+    expect(screen.queryByText(/^Permission /)).toBeNull()
   })
 
   it('edits the last user message without a truncation prompt', async () => {
@@ -330,5 +355,181 @@ describe('ChatView', () => {
       expect(editMessage).toHaveBeenCalledWith(first.id, 'q1 edited'),
     )
     confirm.mockRestore()
+  })
+
+  it('scrolls to the bottom when a thread opens', () => {
+    render(<ChatView threadId={9} chat={makeChat([u('q1'), a('r1')])} />)
+    const scrollTo = HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>
+    expect(scrollTo).toHaveBeenCalled()
+  })
+
+  it('autoscrolls when the reader is near the bottom', () => {
+    const first = u('q1')
+    const reply = a('r1')
+    const { rerender } = render(
+      <ChatView threadId={9} chat={makeChat([first, reply])} />,
+    )
+    const scroller = screen.getByTestId('chat-scroll')
+    setScrollMetrics(scroller, { scrollTop: 600 })
+    fireEvent.scroll(scroller)
+    const scrollTo = HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>
+    scrollTo.mockClear()
+
+    rerender(
+      <ChatView threadId={9} chat={makeChat([first, reply, u('q2')])} />,
+    )
+    expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'smooth' })
+  })
+
+  it('does not yank a reader who scrolled up', () => {
+    const first = u('q1')
+    const reply = a('r1')
+    const { rerender } = render(
+      <ChatView threadId={9} chat={makeChat([first, reply])} />,
+    )
+    const scroller = screen.getByTestId('chat-scroll')
+    setScrollMetrics(scroller, { scrollTop: 0 })
+    fireEvent.scroll(scroller)
+    const scrollTo = HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>
+    scrollTo.mockClear()
+
+    rerender(
+      <ChatView threadId={9} chat={makeChat([first, reply, u('q2')])} />,
+    )
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole('button', { name: 'Jump to latest message' }),
+    ).toBeTruthy()
+  })
+
+  it('announces stream transitions, not every delta', () => {
+    const first = u('q1')
+    const reply = a('r1')
+    const { rerender } = render(
+      <ChatView threadId={9} chat={makeChat([first], { isStreaming: true })} />,
+    )
+    expect(screen.getByRole('status').textContent).toBe(
+      'Assistant is responding',
+    )
+
+    rerender(
+      <ChatView
+        threadId={9}
+        chat={makeChat([first, { ...reply, content: 'partial' }], {
+          isStreaming: true,
+        })}
+      />,
+    )
+    expect(screen.getByRole('status').textContent).toBe(
+      'Assistant is responding',
+    )
+
+    rerender(
+      <ChatView threadId={9} chat={makeChat([first, reply])} />,
+    )
+    expect(screen.getByRole('status').textContent).toBe('Response complete')
+
+    rerender(
+      <ChatView threadId={9} chat={makeChat([first], { isStreaming: true })} />,
+    )
+    rerender(
+      <ChatView
+        threadId={9}
+        chat={makeChat([first, { ...reply, status: 'interrupted' }])}
+      />,
+    )
+    expect(screen.getByRole('status').textContent).toBe('Response stopped')
+
+    rerender(
+      <ChatView threadId={9} chat={makeChat([first], { isStreaming: true })} />,
+    )
+    rerender(
+      <ChatView
+        threadId={9}
+        chat={makeChat([first, reply], { error: 'boom' })}
+      />,
+    )
+    expect(screen.getByRole('status').textContent).toBe('Response failed')
+  })
+
+  it('uses instant scrolling when reduced motion is requested', () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn(() => ({ matches: true })),
+    })
+
+    render(<ChatView threadId={9} chat={makeChat([u('q1')])} />)
+    const scrollTo = HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'auto' })
+    delete (window as { matchMedia?: unknown }).matchMedia
+  })
+
+  it('jump to latest returns to the bottom', async () => {
+    const user = userEvent.setup()
+    const first = u('q1')
+    const reply = a('r1')
+    render(<ChatView threadId={9} chat={makeChat([first, reply])} />)
+    const scroller = screen.getByTestId('chat-scroll')
+    setScrollMetrics(scroller, { scrollTop: 0 })
+    fireEvent.scroll(scroller)
+    const scrollTo = HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>
+    scrollTo.mockClear()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Jump to latest message' }),
+    )
+    expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'smooth' })
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: 'Jump to latest message' }),
+      ).toBeNull(),
+    )
+  })
+
+  it('test_compaction_block_shows_summary_and_kept_recent', () => {
+    render(
+      <ChatView threadId={9} engine="opencode" threadTitle="T"
+        chat={makeChat([u('q1'), a('r1')], {
+          compaction: { status: 'completed', summary: '## Objective\n- done', retained: '[Assistant]: recap', before_tokens: 800000, created_at: '' },
+        })} />,
+    )
+    const block = screen.getByTestId('compaction-block')
+    expect(block.querySelector('summary')?.textContent).toContain('Context compacted')
+    expect(block.textContent).toContain('Objective')
+    expect(block.textContent).toContain('Kept recent')
+    expect(block.textContent).toContain('[Assistant]: recap')
+  })
+
+  it('test_compaction_block_omits_kept_recent_and_size_when_absent', () => {
+    render(
+      <ChatView threadId={9} engine="opencode" threadTitle="T"
+        chat={makeChat([u('q1'), a('r1')], {
+          compaction: { status: 'completed', summary: 'Brief', created_at: '' },
+        })} />,
+    )
+    const block = screen.getByTestId('compaction-block')
+    expect(block.textContent).not.toContain('Kept recent')
+    expect(block.textContent).not.toContain('NaN')
+  })
+
+  it('test_compaction_block_sits_at_its_chronological_place', () => {
+    render(
+      <ChatView threadId={9} engine="opencode" threadTitle="T"
+        chat={makeChat([
+          { id: 1, thread_id: 9, role: 'user', content: 'old', status: 'complete', created_at: '2026-12-09T09:00:00Z' },
+          { id: 2, thread_id: 9, role: 'assistant', content: 'after', status: 'complete', created_at: '2026-12-09T11:00:00Z' },
+        ], { compaction: { status: 'completed', summary: 's', created_at: '2026-12-09T10:00:00Z' } })} />,
+    )
+    const block = screen.getByTestId('compaction-block')
+    const after = screen.getByText('after')
+    expect(block.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('test_live_card_shown_while_compacting', () => {
+    render(
+      <ChatView threadId={9} engine="opencode" threadTitle="T"
+        chat={makeChat([u('q1'), a('r1')], { compactionDraft: { running: true, text: 'partial' } })} />,
+    )
+    expect(screen.getByTestId('compaction-live').textContent).toContain('Compacting conversation')
   })
 })

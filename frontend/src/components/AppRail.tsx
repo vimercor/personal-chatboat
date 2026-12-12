@@ -19,6 +19,8 @@ export interface AppRailProps {
   onSettings: () => void
   onHelp: () => void
   onDeleteProject: (project: Project) => void | Promise<void>
+  /** Hides the rail on desktop; omitted when the rail cannot collapse. */
+  onCollapse?: () => void
   onSelectFolder: (projectId: number, folderId: number) => void
   onSelectUnfiled: (projectId: number) => void
   onCreateFolder: (projectId: number, name: string) => void | Promise<void>
@@ -43,6 +45,7 @@ export function AppRail({
   onSettings,
   onHelp,
   onDeleteProject,
+  onCollapse,
   onSelectFolder,
   onSelectUnfiled,
   onCreateFolder,
@@ -107,16 +110,30 @@ export function AppRail({
         >
           <span className="truncate font-medium">Home</span>
         </button>
-        <button
-          type="button"
-          aria-label="Add project"
-          title="Add project"
-          className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-base leading-none"
-          style={{ color: 'var(--ink-muted)' }}
-          onClick={onAddProject}
-        >
-          +
-        </button>
+        <div className="flex items-center gap-[var(--space-1)]">
+          <button
+            type="button"
+            aria-label="Add project"
+            title="Add project"
+            className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-base leading-none"
+            style={{ color: 'var(--ink-muted)' }}
+            onClick={onAddProject}
+          >
+            +
+          </button>
+          {onCollapse && (
+            <button
+              type="button"
+              aria-label="Hide sidebar"
+              title="Hide sidebar"
+              className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-sm leading-none"
+              style={{ color: 'var(--ink-muted)' }}
+              onClick={onCollapse}
+            >
+              «
+            </button>
+          )}
+        </div>
       </div>
 
       <h2

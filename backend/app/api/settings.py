@@ -29,6 +29,12 @@ class WorkspaceRootsRequest(pydantic.BaseModel):
     roots: list[str]
 
 
+class ThemeSettingsRequest(pydantic.BaseModel):
+    """Body for saving the selected built-in theme."""
+
+    theme: str
+
+
 def _workspaces_response(conn: sqlite3.Connection) -> dict[str, object]:
     return {
         "roots": app_settings.get_allowed_roots(conn),
@@ -103,6 +109,21 @@ def delete_enhance_settings(conn: Conn) -> dict[str, str]:
     return app_settings.clear_enhance(conn)
 
 
+@router.get("/theme")
+def get_theme_setting(conn: Conn) -> dict[str, str]:
+    return {"theme": app_settings.get_theme(conn)}
+
+
+@router.put("/theme")
+def put_theme_setting(body: ThemeSettingsRequest, conn: Conn) -> dict[str, str]:
+    try:
+        return {"theme": app_settings.set_theme(conn, body.theme)}
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+
+
 @router.get("/workspaces")
 def get_workspace_roots(conn: Conn) -> dict[str, object]:
     """Return user-added roots, the effective allowed list, and the workspace."""
@@ -117,3 +138,51 @@ def put_workspace_roots(
     roots = _validated_roots(body.roots)
     app_settings.set_allowed_roots(conn, roots)
     return _workspaces_response(conn)
+
+
+# -- Compaction model ---------------------------------------------------------
+
+import asyncio as _asyncio
+
+import app.providers.opencode as _opencode
+
+
+@router.get("/compaction/model")
+def get_compaction_model(conn: Conn) -> dict[str, str]:
+    """Return the locally persisted compaction model ('' means session default)."""
+    return {"model": app_settings.get_compaction_model(conn)}
+
+
+class CompactionModelRequest(pydantic.BaseModel):
+    """Body for setting the compaction model."""
+
+    model: str
+
+
+@router.put("/compaction/model")
+def put_compaction_model(
+    body: CompactionModelRequest, conn: Conn
+) -> dict[str, str]:
+    """Validate, write to remote OpenCode config, then persist locally."""
+    model = body.model
+
+    # Empty string = revert to session default (clears the agent entry).
+    if model != "":
+        try:
+            model = validate_model_id(model, field="model")
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+            ) from exc
+
+    # Write the global OpenCode config first.
+    try:
+        _asyncio.run(_opencode.write_compaction_model(model))
+    except _opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Failed to update OpenCode config: {exc}",
+        ) from exc
+
+    # Only persist on success.
+    return {"model": app_settings.set_compaction_model(conn, model)}

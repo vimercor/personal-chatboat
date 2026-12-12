@@ -32,3 +32,42 @@ export function groupThreads(
     threads: threads.filter((thread) => dateGroup(thread.created_at) === label),
   })).filter((group) => group.threads.length > 0)
 }
+
+function parse(iso: string): Date | null {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+/** Short clock time for a message row; null when the timestamp is invalid. */
+export function formatTime(iso: string): string | null {
+  const date = parse(iso)
+  if (!date) return null
+  return new Intl.DateTimeFormat(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date)
+}
+
+/** Full date and time for the row's title; null when the timestamp is invalid. */
+export function formatFullTime(iso: string): string | null {
+  const date = parse(iso)
+  if (!date) return null
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date)
+}
+
+/** Coarse relative time for a compaction header; null when the timestamp is invalid. */
+export function formatRelativeTime(iso: string | null | undefined): string | null {
+  if (!iso) return null
+  const date = parse(iso)
+  if (!date) return null
+  const seconds = Math.floor((Date.now() - date.getTime()) / 1000)
+  if (seconds < 60) return 'just now'
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
+}

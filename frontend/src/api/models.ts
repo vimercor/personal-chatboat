@@ -5,6 +5,10 @@ export interface ModelOption {
   /** Canonical provider/model ID, e.g. "deepseek/deepseek-v4-pro". */
   id: string
   name: string
+  providerID: string
+  modelID: string
+  status: string
+  variants: Array<{ id: string }>
 }
 
 export function listModels(): Promise<ModelOption[]> {

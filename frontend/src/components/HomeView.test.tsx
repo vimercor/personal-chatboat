@@ -96,6 +96,14 @@ function setup(overrides: Partial<Parameters<typeof HomeView>[0]> = {}) {
 beforeEach(cleanup)
 
 describe('HomeView', () => {
+  it('focuses the search input when asked', () => {
+    setup({ focusSearchSignal: 1 })
+
+    expect(document.activeElement).toBe(
+      screen.getByRole('searchbox', { name: 'Search sessions' }),
+    )
+  })
+
   it('test_lists_sessions_with_project_labels_and_groups', () => {
     setup()
 

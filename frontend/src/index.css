@@ -7,6 +7,8 @@
  * Tailwind arbitrary values (e.g. bg-[var(--bg)]) consume them directly.
  */
 :root {
+  color-scheme: light;
+
   /* Readability scale: rem-based sizes derive from this root. 18px is a
      comfortable reading size for desktop chat; tune here to rescale all UI. */
   font-size: 18px;
@@ -16,12 +18,28 @@
   --sidebar: #f0ede6;       /* light warm gray sidebar */
   --ink: #2b2b2e;           /* dark charcoal text */
   --ink-muted: #6e6e74;     /* secondary text */
-  --ink-faint: #9c9ca1;     /* tertiary / placeholder text */
+  --ink-faint: #707076;     /* tertiary / placeholder text */
   --edge: #e2ddd3;          /* hairline borders */
   --divider: #e2ddd3;       /* turn separators between questions */
-  --accent: #c2703d;        /* one subtle terracotta accent */
+  --accent: #9e5227;        /* one subtle terracotta accent */
   --accent-soft: #f3e2d5;   /* accent tint for backgrounds */
   --surface: #ffffff;       /* cards / bubbles on the background */
+  --on-accent: #ffffff;     /* text on --accent backgrounds */
+  --danger: #a33a2a;        /* destructive text */
+  --danger-soft: #f6e4e0;   /* destructive hover background */
+  --shadow: rgba(43, 43, 46, 0.12);
+  --overlay: rgba(0, 0, 0, 0.35);
+
+  /* Syntax palette — used only by .hljs-* rules below. */
+  --syntax-keyword: #8a3f6b;
+  --syntax-string: #4f6b2f;
+  --syntax-number: #9e5227;
+  --syntax-comment: #707076;
+  --syntax-function: #2f5d8a;
+  --syntax-type: #7a4b1f;
+  --syntax-variable: #2b2b2e;
+  --syntax-builtin: #8a3f6b;
+  --syntax-meta: #6e6e74;
 
   /* Spacing scale (rem) */
   --space-1: 0.25rem;
@@ -36,6 +54,77 @@
   --radius-sm: 0.25rem;
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
+}
+
+/* Text-size preference scales every rem-based dimension. */
+:root[data-font-size='compact'] {
+  font-size: 16px;
+}
+:root[data-font-size='comfortable'] {
+  font-size: 18px;
+}
+:root[data-font-size='large'] {
+  font-size: 20px;
+}
+
+/* Warm dark: keeps the paper feel, with a brighter terracotta. */
+:root[data-theme='dark-warm'] {
+  color-scheme: dark;
+  --bg: #1b1a18;
+  --sidebar: #141311;
+  --surface: #23211e;
+  --ink: #eae6df;
+  --ink-muted: #a8a39a;
+  --ink-faint: #8f8a80;
+  --edge: #2e2b27;
+  --divider: #2e2b27;
+  --accent: #e0915c;
+  --accent-soft: #3a2a1f;
+  --on-accent: #1b1a18;
+  --danger: #e07a6a;
+  --danger-soft: #3a201c;
+  --shadow: rgba(0, 0, 0, 0.5);
+  --overlay: rgba(0, 0, 0, 0.6);
+
+  --syntax-keyword: #e39ac0;
+  --syntax-string: #a8c98a;
+  --syntax-number: #e0915c;
+  --syntax-comment: #8f8a80;
+  --syntax-function: #8fc4e8;
+  --syntax-type: #d8b384;
+  --syntax-variable: #eae6df;
+  --syntax-builtin: #e39ac0;
+  --syntax-meta: #a8a39a;
+}
+
+/* Neutral dark: cooler greys, same terracotta accent. */
+:root[data-theme='dark-neutral'] {
+  color-scheme: dark;
+  --bg: #17181a;
+  --sidebar: #101113;
+  --surface: #1f2124;
+  --ink: #e6e8ea;
+  --ink-muted: #9ea3a8;
+  --ink-faint: #858a90;
+  --edge: #2b2e32;
+  --divider: #2b2e32;
+  --accent: #e0915c;
+  --accent-soft: #33291f;
+  --on-accent: #17181a;
+  --danger: #e07a6a;
+  --danger-soft: #3a201c;
+  --shadow: rgba(0, 0, 0, 0.5);
+  --overlay: rgba(0, 0, 0, 0.6);
+
+  --syntax-keyword: #d9a0c4;
+  --syntax-string: #a8c98a;
+  --syntax-number: #e0915c;
+  --syntax-comment: #858a90;
+  --syntax-function: #8fc4e8;
+  --syntax-type: #d8b384;
+  --syntax-variable: #e6e8ea;
+  --syntax-builtin: #d9a0c4;
+  --syntax-meta: #9ea3a8;
 }
 
 body {
@@ -185,6 +274,41 @@ body {
   color: var(--accent);
 }
 
+/* highlight.js token classes mapped onto the theme palette. */
+.hljs-keyword,
+.hljs-built_in {
+  color: var(--syntax-keyword);
+}
+.hljs-string,
+.hljs-regexp {
+  color: var(--syntax-string);
+}
+.hljs-number,
+.hljs-literal {
+  color: var(--syntax-number);
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--syntax-comment);
+  font-style: italic;
+}
+.hljs-title.function_,
+.hljs-function .hljs-title {
+  color: var(--syntax-function);
+}
+.hljs-type,
+.hljs-class .hljs-title {
+  color: var(--syntax-type);
+}
+.hljs-variable,
+.hljs-params,
+.hljs-attr {
+  color: var(--syntax-variable);
+}
+.hljs-meta {
+  color: var(--syntax-meta);
+}
+
 .codeblock pre {
   border: 0;
   border-radius: 0;
@@ -288,7 +412,7 @@ body {
   background-color: var(--surface);
   border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  box-shadow: 0 8px 24px rgba(43, 43, 46, 0.12);
+  box-shadow: 0 8px 24px var(--shadow);
   padding: var(--space-1);
 }
 
@@ -308,10 +432,35 @@ body {
 }
 
 .msg-menu-item[data-danger='true'] {
-  color: #a33a2a;
+  color: var(--danger);
 }
 
 .msg-menu-item[data-danger='true']:hover {
-  background-color: #f6e4e0;
-  color: #a33a2a;
+  background-color: var(--danger-soft);
+  color: var(--danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse {
+    animation: none;
+  }
+  .msg-menu-trigger,
+  .codeblock-copy {
+    transition: none;
+  }
+}
+
+/* Copy toast, centered near the bottom of the viewport. */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: var(--space-4);
+  z-index: 50;
+  transform: translateX(-50%);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  background-color: var(--ink);
+  color: var(--bg);
+  font-size: 0.875rem;
+  box-shadow: 0 8px 24px var(--shadow);
 }

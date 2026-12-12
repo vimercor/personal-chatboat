@@ -67,6 +67,11 @@ class EventBus:
                     data = event.get("data") or {}
                     session_id = data.get("sessionID")
                     if not session_id:
+                        # form.created nests its session id under the form.
+                        form = data.get("form")
+                        if isinstance(form, dict):
+                            session_id = form.get("sessionID")
+                    if not session_id:
                         continue
                     for subscriber in list(self._subscribers):
                         if subscriber.session_id == session_id:

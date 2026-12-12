@@ -1,5 +1,5 @@
 /** Home: searchable sessions, date-grouped or grouped by folder. */
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { groupThreads } from '../lib/dates'
 import type { Folder, Project, Thread } from '../types'
 import { SessionRow } from './SessionRow'
@@ -21,6 +21,8 @@ export interface HomeViewProps {
   onNewChat: () => void
   onRenameThread: (threadId: number, title: string) => void | Promise<void>
   onDeleteThread: (threadId: number) => void | Promise<void>
+  /** Bump to focus the search field (Mod+K). */
+  focusSearchSignal?: number
 }
 
 function newestFirst(threads: Thread[]): Thread[] {
@@ -48,8 +50,14 @@ export function HomeView({
   onNewChat,
   onRenameThread,
   onDeleteThread,
+  focusSearchSignal,
 }: HomeViewProps) {
   const [query, setQuery] = useState('')
+  const searchRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (focusSearchSignal) searchRef.current?.focus()
+  }, [focusSearchSignal])
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [folderName, setFolderName] = useState('')
@@ -139,6 +147,7 @@ export function HomeView({
         </div>
 
         <input
+          ref={searchRef}
           aria-label="Search sessions"
           type="search"
           className="w-full rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-2)] text-sm outline-none focus:border-[var(--accent)]"

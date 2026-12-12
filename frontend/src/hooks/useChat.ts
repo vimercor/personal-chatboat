@@ -2,18 +2,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { deleteMessage as deleteMessageApi, streamChat, redo, editMessage as editMessageApi } from '../api/chat'
 import {
+  compactOpenCode,
   deleteOpenCodeMessage,
   editOpenCode,
   getOpenCodeState,
   redoOpenCode,
   replyPermission as replyPermissionApi,
+  replyForm as replyFormApi,
+  cancelForm as cancelFormApi,
   runOpenCodeCommand,
   runOpenCodeSkill,
   streamOpenCodeChat,
 } from '../api/opencode'
 import { getMessages } from '../api/threads'
+import { mergeCompaction } from '../lib/compaction'
 import type {
   ChatEvent,
+  Compaction,
+  CompactionDraft,
+  FormAnswer,
+  FormRequest,
   Message,
   PermissionDecision,
   PermissionRequest,
@@ -26,7 +34,11 @@ export interface UseChatResult {
   toolCalls: ToolCall[]
   reasoning: string
   permissions: PermissionRequest[]
+  forms: FormRequest[]
   usage: Usage | null
+  compaction: Compaction | null
+  compactionDraft: CompactionDraft
+  compact: () => Promise<void>
   send: (text: string) => Promise<void>
   redoMessage: (messageId: number) => Promise<void>
   editMessage: (messageId: number, content: string) => Promise<void>
@@ -34,6 +46,8 @@ export interface UseChatResult {
   runSkill: (skillId: string) => Promise<void>
   deleteMessage: (messageId: number) => Promise<void>
   replyPermission: (requestId: string, decision: PermissionDecision) => Promise<void>
+  replyForm: (formId: string, answer: FormAnswer) => Promise<void>
+  cancelForm: (formId: string) => Promise<void>
   abort: () => void
   isStreaming: boolean
   error: string | null
@@ -59,7 +73,10 @@ export function useChat(
   const [toolCalls, setToolCalls] = useState<ToolCall[]>([])
   const [reasoning, setReasoning] = useState('')
   const [permissions, setPermissions] = useState<PermissionRequest[]>([])
+  const [forms, setForms] = useState<FormRequest[]>([])
   const [usage, setUsage] = useState<Usage | null>(null)
+  const [compaction, setCompaction] = useState<Compaction | null>(null)
+  const [compactionDraft, setCompactionDraft] = useState<CompactionDraft>({ running: false, text: '' })
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
@@ -77,7 +94,10 @@ export function useChat(
     setToolCalls([])
     setReasoning('')
     setPermissions([])
+    setForms([])
     setUsage(null)
+    setCompaction(null)
+    setCompactionDraft({ running: false, text: '' })
   }, [threadId])
 
   const load = useCallback(async () => {
@@ -93,7 +113,9 @@ export function useChat(
         if (state) {
           setToolCalls(state.tool_calls)
           setPermissions(state.permissions)
+          setForms(state.forms ?? [])
           setUsage(state.usage ?? null)
+          setCompaction((prev) => mergeCompaction(prev, state.compaction ?? null))
         }
       }
     } catch {
@@ -216,6 +238,50 @@ export function useChat(
                   : request,
               ),
             )
+          } else if (event.type === 'FORM_REQUEST') {
+            setForms((prev) =>
+              prev.some((form) => form.id === event.formId)
+                ? prev
+                : [
+                    ...prev,
+                    {
+                      id: event.formId,
+                      title: event.title,
+                      fields: event.fields,
+                      status: 'pending',
+                    },
+                  ],
+            )
+          } else if (event.type === 'FORM_RESOLVED') {
+            setForms((prev) =>
+              prev.map((form) =>
+                form.id === event.formId
+                  ? {
+                      ...form,
+                      status: 'resolved',
+                      answer: event.answer ?? form.answer,
+                    }
+                  : form,
+              ),
+            )
+          } else if (event.type === 'COMPACTION_STARTED') {
+            setCompactionDraft({ running: true, text: '' })
+          } else if (event.type === 'COMPACTION_CONTENT') {
+            setCompactionDraft((prev) => ({ running: prev.running, text: prev.text + event.delta }))
+          } else if (event.type === 'COMPACTION_ENDED') {
+            const nextLive: Compaction = {
+              status: 'completed' as const,
+              summary: event.text,
+              reason: event.reason ?? null,
+              cost: event.cost ?? null,
+              tokens: event.tokens,
+              created_at: new Date().toISOString(),
+            }
+            setCompaction((prev) => mergeCompaction(prev, nextLive))
+            setCompactionDraft({ running: false, text: '' })
+          } else if (event.type === 'COMPACTION_FAILED') {
+            setError(event.message)
+            setCompactionDraft({ running: false, text: '' })
           } else if (event.type === 'USAGE_UPDATED') {
             setUsage({ cost: event.cost, tokens: event.tokens })
           } else if (event.type === 'RUN_ERROR') {
@@ -273,6 +339,7 @@ export function useChat(
       setReasoning('')
       setToolCalls([])
       setPermissions([])
+      setForms([])
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
@@ -388,6 +455,17 @@ export function useChat(
     [finalize, isStreaming, runStream, threadId],
   )
 
+  const compact = useCallback(async () => {
+    if (isStreaming) return
+    setError(null)
+    setIsStreaming(true)
+    setCompactionDraft({ running: false, text: '' })
+    const controller = new AbortController()
+    controllerRef.current = controller
+    await runStream(compactOpenCode(threadId, controller.signal), threadId)
+    await finalize(threadId)
+  }, [finalize, isStreaming, runStream, threadId])
+
   const deleteMessage = useCallback(
     async (messageId: number) => {
       if (engine === 'opencode') {
@@ -429,12 +507,60 @@ export function useChat(
     controllerRef.current?.abort()
   }, [])
 
+  const replyForm = useCallback(
+    async (formId: string, answer: FormAnswer) => {
+      setForms((prev) =>
+        prev.map((form) =>
+          form.id === formId ? { ...form, status: 'resolved', answer } : form,
+        ),
+      )
+      try {
+        await replyFormApi(threadId, formId, answer)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Form reply failed')
+        setForms((prev) =>
+          prev.map((form) =>
+            form.id === formId
+              ? { ...form, status: 'pending', answer: undefined }
+              : form,
+          ),
+        )
+      }
+    },
+    [threadId],
+  )
+
+  const cancelForm = useCallback(
+    async (formId: string) => {
+      setForms((prev) =>
+        prev.map((form) =>
+          form.id === formId ? { ...form, status: 'cancelled' } : form,
+        ),
+      )
+      try {
+        await cancelFormApi(threadId, formId)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Form cancel failed')
+        setForms((prev) =>
+          prev.map((form) =>
+            form.id === formId ? { ...form, status: 'pending' } : form,
+          ),
+        )
+      }
+    },
+    [threadId],
+  )
+
   return {
     messages,
     toolCalls,
     reasoning,
     permissions,
+    forms,
     usage,
+    compaction,
+    compactionDraft,
+    compact,
     send,
     redoMessage,
     editMessage,
@@ -442,6 +568,8 @@ export function useChat(
     runSkill,
     deleteMessage,
     replyPermission,
+    replyForm,
+    cancelForm,
     abort,
     isStreaming,
     error,

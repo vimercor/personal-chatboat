@@ -89,6 +89,8 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
         "prompts": [],
         "interrupts": [],
         "permissions": [],
+        "forms": [],
+        "cancels": [],
         "reverts": [],
         "forks": [],
         "agents": [],
@@ -96,6 +98,8 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
         "commands": [],
         "skills": [],
         "transcripts": {},
+        "compactions": [],
+        "compaction_messages": {},
     }
 
     async def fake_info():
@@ -119,8 +123,21 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
     async def fake_reply_permission(session_id: str, request_id: str, decision: str):
         recorded["permissions"].append((session_id, request_id, decision))
 
+    async def fake_reply_form(session_id: str, form_id: str, answer: dict):
+        recorded["forms"].append((session_id, form_id, answer))
+
+    async def fake_cancel_form(session_id: str, form_id: str):
+        recorded["cancels"].append((session_id, form_id))
+
     async def fake_transcript(session_id: str):
         return recorded["transcripts"].get(session_id, [])
+
+    async def fake_compact(session_id: str, *, message_id: str | None = None):
+        recorded["compactions"].append((session_id, message_id))
+        return {"type": "compaction", "id": "msg_compact"}
+
+    async def fake_latest_compaction(session_id: str):
+        return recorded["compaction_messages"].get(session_id)
 
     async def fake_revert_stage(session_id: str, message_id: str):
         recorded["reverts"].append(("stage", session_id, message_id))
@@ -190,7 +207,11 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
     monkeypatch.setattr(opencode, "prompt", fake_prompt)
     monkeypatch.setattr(opencode, "interrupt", fake_interrupt)
     monkeypatch.setattr(opencode, "reply_permission", fake_reply_permission)
+    monkeypatch.setattr(opencode, "reply_form", fake_reply_form)
+    monkeypatch.setattr(opencode, "cancel_form", fake_cancel_form)
     monkeypatch.setattr(opencode, "transcript", fake_transcript)
+    monkeypatch.setattr(opencode, "compact", fake_compact)
+    monkeypatch.setattr(opencode, "latest_compaction", fake_latest_compaction)
     monkeypatch.setattr(opencode, "revert_stage", fake_revert_stage)
     monkeypatch.setattr(opencode, "revert_commit", fake_revert_commit)
     monkeypatch.setattr(opencode, "fork_session", fake_fork_session)
@@ -283,6 +304,54 @@ def test_model_ref_includes_variant() -> None:
     assert ref == "openrouter/deepseek/flash#max"
 
 
+def test_public_compaction_exposes_retained_and_before_tokens() -> None:
+    item = {
+        "status": "completed",
+        "summary": "## Objective",
+        "reason": "auto",
+        "time": {"created": 1796086260182},
+        "tokens": {"input": 799646, "output": 1706},
+        "cost": 0.2338,
+        "metadata": {"keepID": "msg_x", "recent": "[Assistant]: recap"},
+    }
+    out = opencode_chat.public_compaction(item)
+    assert out["summary"] == "## Objective"
+    assert out["retained"] == "[Assistant]: recap"
+    assert out["before_tokens"] == 799646
+
+
+def test_public_compaction_tolerates_missing_metadata() -> None:
+    out = opencode_chat.public_compaction({"status": "completed", "summary": "s"})
+    assert out["retained"] is None
+    assert out["before_tokens"] is None
+
+
+def test_latest_compaction_picks_newest_by_created(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_request(method: str, path: str, **kwargs):
+        assert method == "GET"
+        assert path == "/api/session/ses_test/message"
+        assert ("limit", "5") in kwargs["params"]
+        return {
+            "data": [
+                {"id": "old", "time": {"created": 100}},
+                {"id": "new", "time": {"created": 300}},
+                {"id": "mid", "time": {"created": 200}},
+            ]
+        }
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    newest = asyncio.run(opencode.latest_compaction("ses_test"))
+    assert newest is not None and newest["id"] == "new"
+
+
+def test_latest_compaction_returns_none_when_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_request(method: str, path: str, **kwargs):
+        return {"data": []}
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    assert asyncio.run(opencode.latest_compaction("ses_test")) is None
 
 
 def _create_thread(client: TestClient, title: str = "Probe") -> dict:
@@ -467,6 +536,150 @@ def test_permission_request_is_surfaced_and_replied(
             "decision": "once",
         }
     ]
+
+
+def test_form_request_is_surfaced_and_replied(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenCode asks questions with forms; render them and answer remotely."""
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "form.created",
+            "data": {
+                "form": {
+                    "id": "frm_1",
+                    "sessionID": "ses_test",
+                    "title": "Pick a direction",
+                    "fields": [
+                        {
+                            "key": "choice",
+                            "type": "string",
+                            "title": "Which one?",
+                            "required": True,
+                            "options": [
+                                {"value": "a", "label": "Option A"},
+                                {"value": "b", "label": "Option B"},
+                            ],
+                        }
+                    ],
+                }
+            },
+        },
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "go"}
+    ) as response:
+        body = "".join(response.iter_text())
+
+    assert "event: FORM_REQUEST" in body
+    assert "frm_1" in body
+    assert "Pick a direction" in body
+
+    reply = client.post(
+        f"/api/opencode/forms/{thread['id']}",
+        json={"form_id": "frm_1", "answer": {"choice": "a"}},
+    )
+    assert reply.status_code == 204
+    assert calls["forms"] == [("ses_test", "frm_1", {"choice": "a"})]
+
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["forms"] == [
+        {
+            "id": "frm_1",
+            "title": "Pick a direction",
+            "fields": [
+                {
+                    "key": "choice",
+                    "type": "string",
+                    "title": "Which one?",
+                    "required": True,
+                    "options": [
+                        {"value": "a", "label": "Option A"},
+                        {"value": "b", "label": "Option B"},
+                    ],
+                }
+            ],
+            "status": "resolved",
+            "answer": {"choice": "a"},
+        }
+    ]
+
+
+def test_form_replied_event_marks_the_form_resolved(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reply made elsewhere (e.g. the TUI) hides the form here too."""
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "form.created",
+            "data": {
+                "form": {
+                    "id": "frm_2",
+                    "sessionID": "ses_test",
+                    "title": "Continue?",
+                    "fields": [{"key": "ok", "type": "boolean"}],
+                }
+            },
+        },
+        {
+            "type": "form.replied",
+            "data": {"sessionID": "ses_test", "id": "frm_2", "answer": {"ok": True}},
+        },
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "go"}
+    ) as response:
+        body = "".join(response.iter_text())
+
+    assert "event: FORM_RESOLVED" in body
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["forms"][0]["status"] == "resolved"
+    assert state["forms"][0]["answer"] == {"ok": True}
+
+
+def test_form_cancel_rejects_remotely_and_locally(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "form.created",
+            "data": {
+                "form": {
+                    "id": "frm_3",
+                    "sessionID": "ses_test",
+                    "title": "Skip me",
+                    "fields": [{"key": "ok", "type": "boolean"}],
+                }
+            },
+        },
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "go"}
+    ) as response:
+        "".join(response.iter_text())
+
+    cancel = client.post(
+        f"/api/opencode/forms/{thread['id']}/cancel", json={"form_id": "frm_3"}
+    )
+    assert cancel.status_code == 204
+    assert calls["cancels"] == [("ses_test", "frm_3")]
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["forms"][0]["status"] == "cancelled"
 
 
 def test_reply_permission_maps_http_404_to_permission_gone(
@@ -1539,3 +1752,201 @@ def test_workspace_files_lists_filters_and_skips_noise(
         "/api/opencode/workspace/files", params={"thread_id": 9999}
     )
     assert missing.status_code == 404
+
+
+def _compact_events(text: str = "## Summary") -> list[dict]:
+    return [
+        {"type": "server.connected", "data": {}},
+        {"type": "session.compaction.started", "data": {"sessionID": "ses_test", "reason": "manual"}},
+        {"type": "session.compaction.delta", "data": {"sessionID": "ses_test", "text": text}},
+        {"type": "session.compaction.ended", "data": {"sessionID": "ses_test", "text": text, "reason": "manual"}},
+    ]
+
+
+def test_compact_route_streams_summary(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(_compact_events()))
+
+    with client.stream("POST", f"/api/opencode/chat/{thread['id']}/compact", json={}) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    assert "event: RUN_STARTED" in body
+    assert "event: COMPACTION_STARTED" in body
+    assert "event: COMPACTION_CONTENT" in body
+    assert "event: COMPACTION_ENDED" in body
+    assert "event: RUN_FINISHED" in body
+    assert calls["compactions"] == [("ses_test", None)]
+
+
+def test_compact_route_idle_before_start_reports_failure(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {"type": "session.idle", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream("POST", f"/api/opencode/chat/{thread['id']}/compact", json={}) as response:
+        body = "".join(response.iter_text())
+
+    assert "event: COMPACTION_FAILED" in body
+    assert "Compaction did not start" in body
+    assert "event: RUN_FINISHED" in body
+
+
+def test_compact_route_rejects_non_opencode_thread(client: TestClient, calls: dict) -> None:
+    # A plain thread has no OpenCode mapping. Same setup as
+    # test_chat_rejects_non_opencode_thread (line ~813).
+    thread_id = client.post("/api/threads", json={"agent_id": 1}).json()["id"]
+    response = client.post(f"/api/opencode/chat/{thread_id}/compact", json={})
+    assert response.status_code == 404
+
+
+def test_compact_route_503_when_server_down(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+
+    async def boom():
+        raise opencode.OpenCodeError("down")
+
+    monkeypatch.setattr(opencode, "info", boom)
+    response = client.post(f"/api/opencode/chat/{thread['id']}/compact", json={})
+    assert response.status_code == 503
+
+
+# ---------------------------------------------------------------------------
+# Compaction model provider wrappers (read / write agents.compaction.model)
+# ---------------------------------------------------------------------------
+
+_REAL_CONFIG_RESPONSE = [
+    # Directory entries have no "info" key — must not crash.
+    {"type": "directory", "path": "/home/vito/.config/opencode"},
+    {
+        "type": "document",
+        "path": "/home/vito/.config/opencode/opencode.json",
+        "info": {
+            "model": {"providerID": "opencode", "model": "nemotron"},
+            "agents": {"build": {"model": "openai/gpt-5"}},
+        },
+    },
+    {
+        "type": "document",
+        "path": "/home/vito/.config/opencode/opencode.jsonc",
+        "info": {
+            "agents": {"compaction": {"model": "openai/gpt-4"}},
+        },
+    },
+    {"type": "directory", "path": "/home/vito/.opencode"},
+]
+
+
+def test_read_compaction_model_returns_string_form(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When a document sets agents.compaction.model as a string, return it."""
+    async def fake_request(method: str, path: str, **kwargs):
+        assert method == "GET" and path == "/api/config"
+        return _REAL_CONFIG_RESPONSE
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    assert asyncio.run(opencode.read_compaction_model()) == "openai/gpt-4"
+
+
+def test_read_compaction_model_returns_empty_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """When no document defines agents.compaction.model, return ''."""
+    async def fake_request(method: str, path: str, **kwargs):
+        return [
+            {"type": "directory", "path": "/tmp"},
+            {"type": "document", "path": "/tmp/x.json", "info": {"agents": {}}},
+        ]
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    assert asyncio.run(opencode.read_compaction_model()) == ""
+
+
+def test_read_compaction_model_tolerates_info_less_directory_entries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Directory entries lack an 'info' key entirely — must not crash."""
+    async def fake_request(method: str, path: str, **kwargs):
+        return [{"type": "directory", "path": "/tmp"}]
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    assert asyncio.run(opencode.read_compaction_model()) == ""
+
+
+def test_read_compaction_model_accepts_object_form(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Some documents store model as {providerID, model}; normalise to string."""
+    async def fake_request(method: str, path: str, **kwargs):
+        return [
+            {
+                "type": "document",
+                "path": "/tmp/x.json",
+                "info": {
+                    "agents": {
+                        "compaction": {
+                            "model": {"providerID": "openai", "model": "gpt-4"},
+                        }
+                    }
+                },
+            }
+        ]
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    assert asyncio.run(opencode.read_compaction_model()) == "openai/gpt-4"
+
+
+def test_write_compaction_model_patches_agents_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Setting a model must PATCH /api/experimental/config with the right body."""
+    captured: dict = {}
+
+    async def fake_request(method: str, path: str, **kwargs):
+        captured["method"] = method
+        captured["path"] = path
+        captured["body"] = kwargs.get("json_body")
+        return None
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    asyncio.run(opencode.write_compaction_model("openai/gpt-4"))
+
+    assert captured["method"] == "PATCH"
+    assert captured["path"] == "/api/experimental/config"
+    assert captured["body"] == {"agents": {"compaction": {"model": "openai/gpt-4"}}}
+
+
+def test_write_compaction_model_null_clears_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Empty string or None must send model=null to clear the key."""
+    captured: dict = {}
+
+    async def fake_request(method: str, path: str, **kwargs):
+        captured["method"] = method
+        captured["path"] = path
+        captured["body"] = kwargs.get("json_body")
+        return None
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    asyncio.run(opencode.write_compaction_model(""))
+
+    assert captured["body"] == {"agents": {"compaction": {"model": None}}}
+
+
+def test_read_compaction_model_raises_on_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_request(method: str, path: str, **kwargs):
+        raise opencode.OpenCodeError("down", status_code=503)
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    with pytest.raises(opencode.OpenCodeError):
+        asyncio.run(opencode.read_compaction_model())
+
+
+def test_write_compaction_model_raises_on_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_request(method: str, path: str, **kwargs):
+        raise opencode.OpenCodeError("down", status_code=503)
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    with pytest.raises(opencode.OpenCodeError):
+        asyncio.run(opencode.write_compaction_model("openai/gpt-4"))

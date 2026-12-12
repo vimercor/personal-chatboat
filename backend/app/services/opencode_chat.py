@@ -71,6 +71,61 @@ def _block_key(data: dict[str, Any]) -> str:
     return f"{message_key}:{ordinal}" if ordinal is not None else message_key
 
 
+def _error_message(error: Any) -> str:
+    """Extract a readable message from an OpenCode structured error."""
+    if isinstance(error, dict):
+        return str(error.get("message") or error.get("name") or error)
+    return str(error or "Compaction failed")
+
+
+def _compaction_event(event_type: str, data: dict[str, Any]) -> dict[str, Any] | None:
+    """Translate an OpenCode compaction event into the app's SSE vocabulary."""
+    if event_type == "session.compaction.started":
+        return {"type": "COMPACTION_STARTED", "reason": data.get("reason")}
+    if event_type == "session.compaction.delta":
+        delta = data.get("text") or ""
+        return {"type": "COMPACTION_CONTENT", "delta": delta} if delta else None
+    if event_type == "session.compaction.ended":
+        return {
+            "type": "COMPACTION_ENDED",
+            "text": data.get("text") or "",
+            "reason": data.get("reason"),
+            "cost": data.get("cost"),
+            "tokens": data.get("tokens"),
+        }
+    if event_type == "session.compaction.failed":
+        return {
+            "type": "COMPACTION_FAILED",
+            "message": _error_message(data.get("error")),
+        }
+    return None
+
+
+def public_compaction(item: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a transcript compaction message for the state endpoint."""
+    created = (item.get("time") or {}).get("created")
+    created_at = _utc_now()
+    if isinstance(created, (int, float)):
+        from datetime import UTC, datetime
+
+        created_at = datetime.fromtimestamp(created / 1000, UTC).isoformat()
+    summary = item.get("summary")
+    metadata = item.get("metadata")
+    retained = metadata.get("recent") if isinstance(metadata, dict) else None
+    tokens = item.get("tokens")
+    before = tokens.get("input") if isinstance(tokens, dict) else None
+    return {
+        "status": str(item.get("status") or "completed"),
+        "summary": summary if isinstance(summary, str) else "",
+        "reason": item.get("reason"),
+        "cost": item.get("cost"),
+        "tokens": item.get("tokens"),
+        "created_at": created_at,
+        "retained": retained if isinstance(retained, str) else None,
+        "before_tokens": before if isinstance(before, int) else None,
+    }
+
+
 async def _reconcile(
     conn: sqlite3.Connection,
     thread_id: int,
@@ -180,7 +235,21 @@ async def stream_run(
             async for event in events:
                 event_type = event.get("type")
                 data = event.get("data") or {}
-                if data.get("sessionID") != session_id:
+                # Most events carry sessionID at the top level; form.created
+                # nests it under the form payload instead.
+                event_session = data.get("sessionID")
+                if not event_session:
+                    form_payload = data.get("form")
+                    if isinstance(form_payload, dict):
+                        event_session = form_payload.get("sessionID")
+                if event_session != session_id:
+                    continue
+
+                # Automatic compaction can happen inside a normal turn. Surface
+                # it so the summary appears without hiding the assistant reply.
+                compaction_event = _compaction_event(str(event_type), data)
+                if compaction_event is not None:
+                    yield {**base, **compaction_event}
                     continue
 
                 if event_type == "session.tool.input.started":
@@ -288,6 +357,57 @@ async def stream_run(
                             "type": "PERMISSION_RESOLVED",
                             "requestId": str(request_id),
                             "decision": data.get("reply"),
+                        }
+                    continue
+
+                if event_type == "form.created":
+                    # OpenCode asks the user a question by creating a form; the
+                    # run stays paused until it is answered or cancelled.
+                    form = data.get("form") or {}
+                    form_id = form.get("id")
+                    if form_id:
+                        fields = form.get("fields") or []
+                        opencode_state.upsert_form(
+                            conn,
+                            thread_id,
+                            str(form_id),
+                            str(form.get("title") or "Question"),
+                            fields,
+                            "pending",
+                        )
+                        yield {
+                            **base,
+                            "type": "FORM_REQUEST",
+                            "formId": str(form_id),
+                            "title": form.get("title") or "Question",
+                            "fields": fields,
+                        }
+                    continue
+
+                if event_type == "form.replied":
+                    form_id = data.get("id")
+                    if form_id:
+                        opencode_state.resolve_form(
+                            conn, thread_id, str(form_id), data.get("answer")
+                        )
+                        yield {
+                            **base,
+                            "type": "FORM_RESOLVED",
+                            "formId": str(form_id),
+                            "answer": data.get("answer"),
+                        }
+                    continue
+
+                if event_type == "form.cancelled":
+                    form_id = data.get("id")
+                    if form_id:
+                        opencode_state.resolve_form(
+                            conn, thread_id, str(form_id), status="cancelled"
+                        )
+                        yield {
+                            **base,
+                            "type": "FORM_RESOLVED",
+                            "formId": str(form_id),
                         }
                     continue
 
@@ -457,6 +577,69 @@ async def stream_run(
         finalize("interrupted")
         _spawn_interrupt(session_id)
         raise
+
+
+async def compact_run(
+    conn: sqlite3.Connection, thread_id: int
+) -> AsyncIterator[dict]:
+    """Ask OpenCode to compact a session and stream the summary progress."""
+    mapping = validate_chat(conn, thread_id)
+    session_id = str(mapping["session_id"])
+
+    run_id = uuid.uuid4().hex
+    base = {"runId": run_id, "threadId": thread_id}
+    started = False
+
+    yield {**base, "type": "RUN_STARTED"}
+
+    try:
+        async with opencode_bus.subscribe(session_id) as events:
+            await opencode.compact(session_id)
+            async for event in events:
+                event_type = event.get("type")
+                data = event.get("data") or {}
+                if data.get("sessionID") != session_id:
+                    continue
+
+                translated = _compaction_event(str(event_type), data)
+                if translated is None:
+                    # A queued request merges into a pending compaction. If the
+                    # session goes idle without one starting, report it instead
+                    # of leaving the UI waiting forever.
+                    if event_type == "session.idle" and not started:
+                        yield {
+                            **base,
+                            "type": "COMPACTION_FAILED",
+                            "message": "Compaction did not start. Try again.",
+                        }
+                        yield {**base, "type": "RUN_FINISHED"}
+                        return
+                    continue
+
+                started = True
+                yield {**base, **translated}
+                if translated["type"] in (
+                    "COMPACTION_ENDED",
+                    "COMPACTION_FAILED",
+                ):
+                    yield {**base, "type": "RUN_FINISHED"}
+                    return
+
+        yield {
+            **base,
+            "type": "COMPACTION_FAILED",
+            "message": "OpenCode event stream ended before compaction finished",
+        }
+        yield {**base, "type": "RUN_FINISHED"}
+    except (GeneratorExit, asyncio.CancelledError):
+        # The compaction keeps running remotely; a later load picks it up.
+        raise
+    except opencode.OpenCodeError as exc:
+        yield {**base, "type": "COMPACTION_FAILED", "message": str(exc)}
+        yield {**base, "type": "RUN_FINISHED"}
+    except Exception as exc:
+        yield {**base, "type": "COMPACTION_FAILED", "message": str(exc)}
+        yield {**base, "type": "RUN_FINISHED"}
 
 
 async def _revert_remote(conn: sqlite3.Connection, thread_id: int, remote_id: str) -> None:

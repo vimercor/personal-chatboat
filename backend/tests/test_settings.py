@@ -129,3 +129,126 @@ def test_put_same_keys_twice_updates_in_place(client: TestClient, db_path: Path)
         "enhance_model": "test/second",
         "enhance_prompt": "Second prompt:",
     }
+
+
+def test_theme_defaults_to_light(client: TestClient) -> None:
+    assert client.get("/api/settings/theme").json() == {"theme": "light"}
+
+
+def test_theme_round_trip(client: TestClient) -> None:
+    saved = client.put("/api/settings/theme", json={"theme": "dark-warm"})
+    assert saved.status_code == 200
+    assert saved.json() == {"theme": "dark-warm"}
+    assert client.get("/api/settings/theme").json() == {"theme": "dark-warm"}
+
+
+def test_unknown_theme_rejected(client: TestClient) -> None:
+    assert (
+        client.put("/api/settings/theme", json={"theme": "sepia"}).status_code == 422
+    )
+
+
+def test_stored_unknown_theme_reads_as_light(
+    client: TestClient, db_path: Path
+) -> None:
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)"
+            " VALUES ('theme', 'sepia', 'now')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    assert client.get("/api/settings/theme").json() == {"theme": "light"}
+
+
+# -- Compaction model routes --------------------------------------------------
+
+
+def test_get_compaction_model_defaults_to_kimi(client: TestClient) -> None:
+    """When nothing is persisted the default is moonshotai/kimi-k2.5."""
+    response = client.get("/api/settings/compaction/model")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"model": "moonshotai/kimi-k2.5"}
+
+
+def test_put_then_get_compaction_model_round_trip(
+    client: TestClient, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saving a model persists locally and returns the saved value."""
+    import app.providers.opencode as provider
+
+    async def fake_write(model: str):
+        pass
+
+    monkeypatch.setattr(provider, "write_compaction_model", fake_write)
+
+    saved = client.put(
+        "/api/settings/compaction/model", json={"model": "openai/gpt-4"}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {"model": "openai/gpt-4"}
+
+    # GET reads from local persistence without hitting the remote.
+    result = client.get("/api/settings/compaction/model")
+    assert result.status_code == 200, result.text
+    assert result.json() == {"model": "openai/gpt-4"}
+
+    assert _rows(db_path) == [("compaction_model", "openai/gpt-4")]
+
+
+def test_put_empty_compaction_model_clears_remote_entry(
+    client: TestClient, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saving '' must call write_compaction_model('') to clear the agent entry."""
+    import app.providers.opencode as provider
+
+    captured: list = []
+
+    async def fake_write(model: str):
+        captured.append(model)
+
+    monkeypatch.setattr(provider, "write_compaction_model", fake_write)
+
+    saved = client.put("/api/settings/compaction/model", json={"model": ""})
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {"model": ""}
+    assert captured == [""]
+    assert _rows(db_path) == [("compaction_model", "")]
+
+
+def test_put_no_slash_compaction_model_422_and_persists_nothing(
+    client: TestClient, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model without a slash must be rejected and nothing persisted."""
+    import app.providers.opencode as provider
+
+    async def fake_write(model: str):
+        raise AssertionError("write_compaction_model must not be called")
+
+    monkeypatch.setattr(provider, "write_compaction_model", fake_write)
+
+    response = client.put(
+        "/api/settings/compaction/model", json={"model": "no-slash"}
+    )
+    assert response.status_code == 422, response.text
+    assert _rows(db_path) == []
+
+
+def test_put_compaction_model_503_when_remote_fails(
+    client: TestClient, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If write_compaction_model raises OpenCodeError, return 503 and persist nothing."""
+    import app.providers.opencode as provider
+
+    async def fake_write(model: str):
+        raise provider.OpenCodeError("server down", status_code=503)
+
+    monkeypatch.setattr(provider, "write_compaction_model", fake_write)
+
+    response = client.put(
+        "/api/settings/compaction/model", json={"model": "openai/gpt-4"}
+    )
+    assert response.status_code == 503, response.text
+    assert _rows(db_path) == []

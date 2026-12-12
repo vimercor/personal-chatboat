@@ -1,6 +1,6 @@
 /** Tests for MessageRow: markdown rendering and hover redo on assistant messages. */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MessageRow } from './MessageRow'
 import type { Message } from '../types'
@@ -17,7 +17,10 @@ function msg(partial: Partial<Message> = {}): Message {
   }
 }
 
-beforeEach(() => cleanup())
+beforeEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 describe('MessageRow', () => {
   it('renders markdown content in assistant messages', () => {
@@ -206,4 +209,144 @@ describe('MessageRow', () => {
     // Raw code only: no fences in the rendered pre.
     expect(document.querySelector('.codeblock pre')?.textContent).toContain('print("hi")')
     expect(document.querySelector('.codeblock pre')?.textContent).not.toContain('```')
+  })
+
+  it('highlights a known code language with theme classes', () => {
+    const md = [
+      '```python',
+      'def greet():',
+      '    return "hi"',
+      '```',
+    ].join('\n')
+    render(<MessageRow message={msg({ content: md })} canRedo={false} />)
+
+    expect(document.querySelector('.codeblock .hljs-keyword')?.textContent).toBe(
+      'def',
+    )
+    expect(document.querySelector('.codeblock .hljs-string')).toBeTruthy()
+  })
+
+  it('renders an unknown language as plain escaped code', () => {
+    const md = ['```weird', 'alpha <beta>', '```'].join('\n')
+    render(<MessageRow message={msg({ content: md })} canRedo={false} />)
+
+    expect(document.querySelector('.codeblock pre')?.textContent).toContain(
+      'alpha <beta>',
+    )
+    expect(document.querySelector('.codeblock .hljs-keyword')).toBeNull()
+    expect(document.querySelector('.codeblock .hljs-string')).toBeNull()
+  })
+
+  it('opens the message menu after a touch long-press', () => {
+    vi.useFakeTimers()
+    render(<MessageRow message={msg()} canRedo={false} onDeleteMessage={vi.fn()} />)
+    const row = document.querySelector('.msg-row') as HTMLElement
+
+    fireEvent.pointerDown(row, { pointerType: 'touch', clientX: 10, clientY: 10 })
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+
+    expect(screen.getByRole('menu')).toBeTruthy()
+    vi.useRealTimers()
+  })
+
+  it('does not open the menu on a short touch or a drag', () => {
+    vi.useFakeTimers()
+    render(<MessageRow message={msg()} canRedo={false} onDeleteMessage={vi.fn()} />)
+    const row = document.querySelector('.msg-row') as HTMLElement
+
+    fireEvent.pointerDown(row, { pointerType: 'touch', clientX: 10, clientY: 10 })
+    fireEvent.pointerUp(row)
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    fireEvent.pointerDown(row, { pointerType: 'touch', clientX: 10, clientY: 10 })
+    fireEvent.pointerMove(row, { pointerType: 'touch', clientX: 40, clientY: 10 })
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+    expect(screen.queryByRole('menu')).toBeNull()
+    vi.useRealTimers()
+  })
+
+  it('does not start a long-press on a link', () => {
+    vi.useFakeTimers()
+    render(
+      <MessageRow
+        message={msg({ content: '[site](https://example.com)' })}
+        canRedo={false}
+        onDeleteMessage={vi.fn()}
+      />,
+    )
+    const link = screen.getByRole('link', { name: 'site' })
+
+    fireEvent.pointerDown(link, {
+      pointerType: 'touch',
+      clientX: 10,
+      clientY: 10,
+    })
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+
+    expect(screen.queryByRole('menu')).toBeNull()
+    vi.useRealTimers()
+  })
+
+  it('opens external links in a new tab and leaves anchors alone', () => {
+    render(
+      <MessageRow
+        message={msg({
+          content: '[site](https://example.com) and [jump](#section)',
+        })}
+        canRedo={false}
+      />,
+    )
+
+    const external = screen.getByRole('link', { name: 'site' })
+    expect(external.getAttribute('target')).toBe('_blank')
+    expect(external.getAttribute('rel')).toBe('noopener noreferrer')
+
+    const anchor = screen.getByRole('link', { name: 'jump' })
+    expect(anchor.getAttribute('target')).toBeNull()
+  })
+
+  it('shows a message time and hides it for invalid dates', () => {
+    const { rerender } = render(
+      <MessageRow message={msg()} canRedo={false} />,
+    )
+    const time = document.querySelector('time')
+    expect(time).toBeTruthy()
+    expect(time?.textContent).toMatch(/\d{1,2}:\d{2}/)
+    expect(time?.getAttribute('title')).toBeTruthy()
+
+    rerender(
+      <MessageRow
+        message={msg({ created_at: 'not a date' })}
+        canRedo={false}
+      />,
+    )
+    expect(document.querySelector('time')).toBeNull()
+  })
+
+  it('downloads the code block with a language extension', async () => {
+    const create = vi.fn(() => 'blob:test')
+    const revoke = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: create })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revoke })
+    let downloaded = ''
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+      function (this: HTMLAnchorElement) {
+        downloaded = this.download
+      },
+    )
+    const md = ['```python', 'print("hi")', '```'].join('\n')
+
+    render(<MessageRow message={msg({ content: md })} canRedo={false} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Download code' }))
+
+    expect(downloaded).toBe('snippet.py')
   })

@@ -23,8 +23,8 @@ function blockingGen(
   })()
 }
 
-// jsdom has no scrollIntoView (ChatView auto-scrolls on message changes).
-Element.prototype.scrollIntoView = vi.fn()
+// jsdom has no scrolling (ChatView auto-scrolls on message changes).
+HTMLElement.prototype.scrollTo = vi.fn()
 // renderHook + act need the act environment flag under React 19; without it
 // streaming state updates from un-awaited promises are processed unpredictably.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT =
@@ -92,6 +92,7 @@ vi.mock('./api/opencode', async (importOriginal) => {
     switchOpenCodeAgent: vi.fn().mockResolvedValue(undefined),
     switchOpenCodeModel: vi.fn().mockResolvedValue(undefined),
     streamOpenCodeChat: vi.fn(),
+    compactOpenCode: vi.fn(),
     runOpenCodeCommand: vi.fn(),
     runOpenCodeSkill: vi.fn(),
   }
@@ -102,6 +103,18 @@ vi.mock('./api/chat', () => ({
   enhancePrompt: vi.fn(),
   deleteMessage: vi.fn(),
 }))
+vi.mock('./api/settings', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./api/settings')>()
+  return {
+    ...actual,
+    getTheme: vi.fn().mockResolvedValue({ theme: 'light' }),
+    updateTheme: vi.fn().mockResolvedValue({ theme: 'light' }),
+    getEnhanceSettings: vi.fn().mockResolvedValue({ model: 'm', prompt: 'p' }),
+    getWorkspaceRoots: vi
+      .fn()
+      .mockResolvedValue({ roots: [], allowed: [], workspace: '/tmp' }),
+  }
+})
 
 const agent: Agent = {
   id: 1,
@@ -145,7 +158,10 @@ const message: Message = {
 }
 
 describe('App', () => {
-  beforeEach(cleanup)
+  beforeEach(() => {
+    cleanup()
+    localStorage.clear()
+  })
 
   it('shows the project rail and home session list, then opens a session', async () => {
     const { listAgents } = await import('./api/agents')
@@ -289,6 +305,49 @@ describe('App', () => {
         20,
         'init',
         'build the thing',
+        expect.any(AbortSignal),
+      )
+    })
+    expect(vi.mocked(streamOpenCodeChat)).not.toHaveBeenCalled()
+  })
+
+  it('slash_compact_runs_compaction_not_a_prompt', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { getOpenCodeCommands, compactOpenCode, streamOpenCodeChat } =
+      await import('./api/opencode')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeCommands).mockResolvedValue({
+      commands: [{ name: 'init', description: 'Initialize' }],
+    })
+    vi.mocked(compactOpenCode).mockImplementation(() =>
+      (async function* () {
+        yield { type: 'RUN_STARTED', runId: 'r' }
+        yield { type: 'COMPACTION_STARTED' }
+        yield { type: 'COMPACTION_ENDED', text: 'ok' }
+        yield { type: 'RUN_FINISHED' }
+      })(),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('Code session'))
+
+    const textarea = await screen.findByPlaceholderText('Ask anything…')
+    fireEvent.change(textarea, { target: { value: '/compact' } })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+
+    await waitFor(() => {
+      expect(vi.mocked(compactOpenCode)).toHaveBeenCalledWith(
+        20,
         expect.any(AbortSignal),
       )
     })
@@ -586,5 +645,252 @@ describe('App', () => {
     await waitFor(() => {
       expect(alert).toHaveBeenCalledWith('Agent is in use by existing chats')
     })
+  })
+
+  it('keeps a draft per conversation across switches', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([
+      thread,
+      { ...thread, id: 11, title: 'Second thread' },
+    ])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+    fireEvent.change(box, { target: { value: 'first draft' } })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(await screen.findByText('Second thread'))
+    const second = await screen.findByRole('textbox', { name: 'Message draft' })
+    expect((second as HTMLTextAreaElement).value).toBe('')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(await screen.findByText('First thread'))
+    const back = await screen.findByRole('textbox', { name: 'Message draft' })
+    expect((back as HTMLTextAreaElement).value).toBe('first draft')
+  })
+
+  it('restores a cached draft on reload', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    localStorage.setItem(
+      'chatbot.drafts',
+      JSON.stringify({ '10': 'restored text' }),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+
+    expect((box as HTMLTextAreaElement).value).toBe('restored text')
+  })
+
+  it('focuses search with Mod+K', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+
+    render(<App />)
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('searchbox', { name: 'Search sessions' }),
+      ),
+    )
+  })
+
+  it('opens shortcut help with ? and from the Help view', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+
+    render(<App />)
+    fireEvent.keyDown(window, { key: '?' })
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Keyboard shortcuts' }),
+    ).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Help' }))
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Keyboard shortcuts' }),
+    )
+    expect(
+      await screen.findByRole('dialog', { name: 'Keyboard shortcuts' }),
+    ).toBeTruthy()
+  })
+
+  it('collapses the sidebar and persists the choice', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Hide sidebar' }),
+    )
+
+    expect(screen.queryByRole('button', { name: 'Hide sidebar' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Show sidebar' })).toBeTruthy()
+    expect(localStorage.getItem('chatbot.sidebarCollapsed')).toBe('1')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Show sidebar' }))
+    expect(
+      await screen.findByRole('button', { name: 'Hide sidebar' }),
+    ).toBeTruthy()
+  })
+
+  it('starts collapsed from the cache', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    localStorage.setItem('chatbot.sidebarCollapsed', '1')
+
+    render(<App />)
+
+    expect(
+      await screen.findByRole('button', { name: 'Show sidebar' }),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Hide sidebar' })).toBeNull()
+  })
+
+  it('mobile drawer still opens while collapsed', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    localStorage.setItem('chatbot.sidebarCollapsed', '1')
+
+    render(<App />)
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Toggle sidebar' }),
+    )
+
+    expect(
+      await screen.findByRole('button', { name: 'Hide sidebar' }),
+    ).toBeTruthy()
+  })
+
+  it('sending clears only the current draft', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { streamChat } = await import('./api/chat')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([
+      thread,
+      { ...thread, id: 11, title: 'Second thread' },
+    ])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    vi.mocked(streamChat).mockImplementation(async function* () {})
+    localStorage.setItem(
+      'chatbot.drafts',
+      JSON.stringify({ '10': 'first', '11': 'second' }),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+    expect((box as HTMLTextAreaElement).value).toBe('first')
+
+    await userEvent.click(screen.getByRole('button', { name: /send/i }))
+
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(''))
+    expect(JSON.parse(localStorage.getItem('chatbot.drafts')!)).toEqual({
+      '11': 'second',
+    })
+  })
+})
+
+describe('theme', () => {
+  beforeEach(() => {
+    cleanup()
+    localStorage.clear()
+    delete document.documentElement.dataset.theme
+  })
+
+  it('test_server_theme_overrides_a_stale_cache', async () => {
+    const { getTheme } = await import('./api/settings')
+    localStorage.setItem('chatbot.theme', 'dark-warm')
+    vi.mocked(getTheme).mockResolvedValue({ theme: 'light' })
+
+    render(<App />)
+
+    await waitFor(() =>
+      expect(document.documentElement.dataset.theme).toBe('light'),
+    )
+  })
+
+  it('test_theme_change_reverts_and_reports_a_failed_save', async () => {
+    const { getTheme, updateTheme } = await import('./api/settings')
+    vi.mocked(getTheme).mockResolvedValue({ theme: 'light' })
+    vi.mocked(updateTheme).mockRejectedValue(new Error('nope'))
+
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    await userEvent.click(
+      screen.getByRole('radio', { name: /Dark — neutral/ }),
+    )
+
+    await waitFor(() =>
+      expect(document.documentElement.dataset.theme).toBe('light'),
+    )
+    expect(screen.getAllByRole('alert')[0].textContent).toContain('Could not save')
+  })
+
+  it('test_a_newer_theme_choice_survives_an_older_failed_save', async () => {
+    const { getTheme, updateTheme } = await import('./api/settings')
+    vi.mocked(getTheme).mockResolvedValue({ theme: 'light' })
+    let rejectWarm: (error: Error) => void = () => {}
+    const warmSave = new Promise<never>((_, reject) => {
+      rejectWarm = reject
+    })
+    vi.mocked(updateTheme).mockImplementation((id) =>
+      id === 'dark-warm' ? warmSave : new Promise<never>(() => {}),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    // Pick warm, then neutral, and only then let warm's save fail: the
+    // rejection must not revert the newer choice.
+    fireEvent.click(screen.getByRole('radio', { name: /Dark — warm/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /Dark — neutral/ }))
+    await act(async () => {
+      rejectWarm(new Error('nope'))
+    })
+
+    expect(document.documentElement.dataset.theme).toBe('dark-neutral')
+  })
+
+  it('test_a_late_server_theme_does_not_override_a_user_pick', async () => {
+    const { getTheme, updateTheme } = await import('./api/settings')
+    let resolveTheme: (value: { theme: string }) => void = () => {}
+    vi.mocked(getTheme).mockReturnValue(
+      new Promise((resolve) => {
+        resolveTheme = resolve
+      }),
+    )
+    vi.mocked(updateTheme).mockResolvedValue({ theme: 'dark-neutral' })
+
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Dark — neutral/ }))
+    await act(async () => {
+      resolveTheme({ theme: 'light' })
+    })
+
+    expect(document.documentElement.dataset.theme).toBe('dark-neutral')
   })
 })

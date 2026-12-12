@@ -8,8 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.db import get_db
 from app.models import Message, Thread, ThreadCreate, ThreadFolderUpdate
+from app.providers import opencode
 from app.services import folders as folders_service
-from app.services import opencode_state
+from app.services import opencode_chat, opencode_state
 from app.services import opencode_threads as opencode_threads_service
 from app.services import threads as threads_service
 from app.services.threads import (
@@ -54,17 +55,28 @@ def get_messages(thread_id: int, conn: Conn) -> list[Message]:
 
 
 @router.get("/{thread_id}/opencode")
-def get_opencode_state(thread_id: int, conn: Conn) -> dict:
-    """Persisted tool calls and permission requests for an OpenCode thread."""
-    if not threads_service.is_opencode_thread(conn, thread_id):
+async def get_opencode_state(thread_id: int, conn: Conn) -> dict:
+    """Persisted state plus the latest remote compaction for an OpenCode thread."""
+    mapping = opencode_threads_service.get_opencode_thread(conn, thread_id)
+    if mapping is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Thread {thread_id} is not OpenCode-backed.",
         )
+    compaction = None
+    try:
+        item = await opencode.latest_compaction(str(mapping["session_id"]))
+        if item is not None:
+            compaction = opencode_chat.public_compaction(item)
+    except opencode.OpenCodeError:
+        # Keep the locally persisted state useful when the server is down.
+        compaction = None
     return {
         "tool_calls": opencode_state.list_tool_calls(conn, thread_id),
         "permissions": opencode_state.list_permissions(conn, thread_id),
+        "forms": opencode_state.list_forms(conn, thread_id),
         "usage": opencode_state.get_usage(conn, thread_id),
+        "compaction": compaction,
     }
 
 

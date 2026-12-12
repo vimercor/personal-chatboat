@@ -45,7 +45,14 @@ EVENT_TYPES = (
     "session.tool.failed",
     "permission.asked",
     "permission.replied",
+    "form.created",
+    "form.replied",
+    "form.cancelled",
     "session.usage.updated",
+    "session.compaction.started",
+    "session.compaction.delta",
+    "session.compaction.ended",
+    "session.compaction.failed",
     "session.idle",
 )
 
@@ -60,6 +67,10 @@ class OpenCodeError(Exception):
 
 class PermissionGoneError(OpenCodeError):
     """The remote permission request no longer exists (expired or restarted)."""
+
+
+class FormGoneError(OpenCodeError):
+    """The remote question form no longer exists (answered or restarted)."""
 
 
 def _service() -> tuple[str, str]:
@@ -173,6 +184,21 @@ async def interrupt(session_id: str) -> None:
     await _request("POST", f"/api/session/{session_id}/interrupt")
 
 
+async def compact(session_id: str, *, message_id: str | None = None) -> dict[str, Any]:
+    """Queue a manual session compaction and return its inbox item.
+
+    The request is accepted immediately; completion arrives as
+    ``session.compaction.ended`` (or `.failed`) events. Passing *message_id*
+    makes an exact retry idempotent.
+    """
+    body: dict[str, Any] = {}
+    if message_id:
+        body["id"] = message_id
+    result = await _request("POST", f"/api/session/{session_id}/compact", json_body=body)
+    item = result.get("data") if isinstance(result, dict) else None
+    return item if isinstance(item, dict) else {}
+
+
 async def reply_permission(session_id: str, request_id: str, decision: str) -> None:
     """Answer a pending permission request (once | always | reject)."""
     try:
@@ -184,6 +210,30 @@ async def reply_permission(session_id: str, request_id: str, decision: str) -> N
     except OpenCodeError as exc:
         if exc.status_code == 404:
             raise PermissionGoneError(str(exc), status_code=404) from exc
+        raise
+
+
+async def reply_form(session_id: str, form_id: str, answer: dict[str, Any]) -> None:
+    """Answer a pending question form with one value per field key."""
+    try:
+        await _request(
+            "POST",
+            f"/api/session/{session_id}/form/{form_id}/reply",
+            json_body={"answer": answer},
+        )
+    except OpenCodeError as exc:
+        if exc.status_code == 404:
+            raise FormGoneError(str(exc), status_code=404) from exc
+        raise
+
+
+async def cancel_form(session_id: str, form_id: str) -> None:
+    """Dismiss a pending question form without answering it."""
+    try:
+        await _request("DELETE", f"/api/session/{session_id}/form/{form_id}")
+    except OpenCodeError as exc:
+        if exc.status_code == 404:
+            raise FormGoneError(str(exc), status_code=404) from exc
         raise
 
 
@@ -222,6 +272,21 @@ async def transcript_pages(session_id: str, *, limit: int = 100) -> list[dict[st
             break
     items.sort(key=lambda message: ((message.get("time") or {}).get("created") or 0))
     return items
+
+
+async def latest_compaction(session_id: str, *, limit: int = 5) -> dict[str, Any] | None:
+    """Return the newest compaction message for a session, if there is one."""
+    result = await _request(
+        "GET",
+        f"/api/session/{session_id}/message",
+        params=[("type", "compaction"), ("limit", str(limit))],
+    )
+    items = result.get("data") if isinstance(result, dict) else result
+    rows = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+    if not rows:
+        return None
+    rows.sort(key=lambda item: (item.get("time") or {}).get("created") or 0, reverse=True)
+    return rows[0]
 
 
 async def fork_session(session_id: str, before: str | None) -> dict[str, Any]:
@@ -307,6 +372,55 @@ async def send_command(session_id: str, name: str, text: str) -> None:
         "POST",
         f"/api/session/{session_id}/command",
         json_body={"name": name, "text": text},
+    )
+
+
+async def read_compaction_model() -> str:
+    """Return agents.compaction.model from the global config, '' when unset.
+
+    Reads the full config array from ``GET /api/config``, scanning every
+    document entry for ``agents.compaction.model``. Accepts both the
+    ``"provider/model"`` string form and the ``{providerID, model}`` object
+    form. Directory entries (no ``info`` key) are skipped silently.
+    """
+    entries = await _request("GET", "/api/config")
+    if not isinstance(entries, list):
+        return ""
+    for entry in entries:
+        info = entry.get("info")
+        if not isinstance(info, dict):
+            continue
+        agents = info.get("agents")
+        if not isinstance(agents, dict):
+            continue
+        compaction = agents.get("compaction")
+        if not isinstance(compaction, dict):
+            continue
+        model = compaction.get("model")
+        if model is None:
+            continue
+        if isinstance(model, str):
+            return model
+        if isinstance(model, dict):
+            pid = model.get("providerID")
+            mid = model.get("model")
+            if pid and mid:
+                return f"{pid}/{mid}"
+    return ""
+
+
+async def write_compaction_model(model: str) -> None:
+    """Set or clear the global ``agents.compaction.model``.
+
+    ``model`` should be a ``"provider/model"`` ID. An empty string sends
+    ``null`` to clear the key, reverting to the session model default.
+    """
+    await _request(
+        "PATCH",
+        "/api/experimental/config",
+        json_body={
+            "agents": {"compaction": {"model": model or None}},
+        },
     )
 
 

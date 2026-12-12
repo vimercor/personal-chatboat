@@ -99,6 +99,19 @@ class PermissionReplyRequest(pydantic.BaseModel):
     decision: Literal["once", "always", "reject"]
 
 
+class FormReplyRequest(pydantic.BaseModel):
+    """Answer to a pending OpenCode question form, one value per field key."""
+
+    form_id: str
+    answer: dict[str, Any]
+
+
+class FormCancelRequest(pydantic.BaseModel):
+    """Dismiss a pending OpenCode question form without answering it."""
+
+    form_id: str
+
+
 class OpenCodeRedoRequest(pydantic.BaseModel):
     """Redo an OpenCode reply, keyed by its local assistant message id."""
 
@@ -515,6 +528,52 @@ async def reply_permission(
     opencode_state.resolve_permission(conn, thread_id, body.request_id, body.decision)
 
 
+@router.post("/forms/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def reply_form(thread_id: int, body: FormReplyRequest, conn: Conn) -> None:
+    """Answer a pending question form for an OpenCode-backed thread."""
+    try:
+        mapping = opencode_threads_service.validate_chat(conn, thread_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    try:
+        await opencode.reply_form(
+            str(mapping["session_id"]), body.form_id, body.answer
+        )
+    except opencode.FormGoneError:
+        # The remote form expired (answered elsewhere or OpenCode restarted).
+        # Clearing the local row prevents a permanent dead-end card.
+        opencode_state.resolve_form(
+            conn, thread_id, body.form_id, status="cancelled"
+        )
+        return
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    opencode_state.resolve_form(conn, thread_id, body.form_id, body.answer)
+
+
+@router.post("/forms/{thread_id}/cancel", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_form(thread_id: int, body: FormCancelRequest, conn: Conn) -> None:
+    """Dismiss a pending question form for an OpenCode-backed thread."""
+    try:
+        mapping = opencode_threads_service.validate_chat(conn, thread_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    try:
+        await opencode.cancel_form(str(mapping["session_id"]), body.form_id)
+    except opencode.FormGoneError:
+        opencode_state.resolve_form(
+            conn, thread_id, body.form_id, status="cancelled"
+        )
+        return
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+    opencode_state.resolve_form(conn, thread_id, body.form_id, status="cancelled")
+
+
 async def _event_stream(
     conn: sqlite3.Connection, thread_id: int, text: str
 ) -> AsyncIterator[str]:
@@ -544,6 +603,29 @@ async def chat(body: OpenCodeChatRequest, conn: Conn) -> StreamingResponse:
         _event_stream(conn, body.thread_id, body.text),
         media_type="text/event-stream",
     )
+
+
+@router.post("/chat/{thread_id}/compact")
+async def compact_session(thread_id: int, conn: Conn) -> StreamingResponse:
+    """Compact an OpenCode session and stream the summary progress."""
+    try:
+        opencode_chat.validate_chat(conn, thread_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    # Fail fast when the local server is down, before opening the SSE stream.
+    try:
+        await opencode.info()
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+    async def stream() -> AsyncIterator[str]:
+        async for event in opencode_chat.compact_run(conn, thread_id):
+            yield sse_event(event)
+
+    return StreamingResponse(stream(), media_type="text/event-stream")
 
 
 @router.post("/chat/{thread_id}/redo")

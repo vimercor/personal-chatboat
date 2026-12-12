@@ -1,6 +1,8 @@
 /** Edit the model and instruction used by the Enhance rewrite. */
 import { useEffect, useState } from 'react'
 import { getEnhanceSettings, resetEnhanceSettings, updateEnhanceSettings } from '../api/settings'
+import { listModels } from '../api/models'
+import type { ModelOption } from '../api/models'
 
 const inputClass =
   'w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm'
@@ -16,6 +18,7 @@ export function EnhanceSettings() {
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [models, setModels] = useState<ModelOption[] | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -29,6 +32,21 @@ export function EnhanceSettings() {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Could not load settings')
         }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Load the model catalog; null = unavailable, fall back to text input.
+  useEffect(() => {
+    let cancelled = false
+    listModels()
+      .then((options) => {
+        if (!cancelled) setModels(options.length > 0 ? options : null)
+      })
+      .catch(() => {
+        if (!cancelled) setModels(null)
       })
     return () => {
       cancelled = true
@@ -78,13 +96,32 @@ export function EnhanceSettings() {
     <form className="flex flex-col gap-[var(--space-2)]" onSubmit={save}>
       <label className="flex flex-col gap-[var(--space-1)] text-xs" style={{ color: 'var(--ink-muted)' }}>
         Enhance model
-        <input
-          className={inputClass}
-          style={fieldStyle}
-          value={model}
-          onChange={(event) => edit(setModel, event.target.value)}
-          placeholder="provider/model"
-        />
+        {models ? (
+          <select
+            className={inputClass}
+            style={fieldStyle}
+            value={model}
+            onChange={(event) => edit(setModel, event.target.value)}
+          >
+            {!model && <option value="">Choose a model…</option>}
+            {!models.some((m) => m.id === model) && model && (
+              <option value={model}>{model}</option>
+            )}
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.id})
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            className={inputClass}
+            style={fieldStyle}
+            value={model}
+            onChange={(event) => edit(setModel, event.target.value)}
+            placeholder="provider/model"
+          />
+        )}
       </label>
 
       <label className="flex flex-col gap-[var(--space-1)] text-xs" style={{ color: 'var(--ink-muted)' }}>

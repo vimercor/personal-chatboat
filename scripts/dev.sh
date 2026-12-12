@@ -165,7 +165,7 @@ ensure_opencode || true
 printf '==> backend   http://localhost:8000\n'
 printf '==> frontend  http://localhost:5173\n\n'
 
-start backend "$ROOT/backend" uv run uvicorn app.main:app --reload
+start backend "$ROOT/backend" uv run uvicorn app.main:app --reload --reload-dir app
 start frontend "$ROOT/frontend" npm run dev
 
 status=0

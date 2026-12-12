@@ -5,6 +5,7 @@ import { useChat } from './useChat'
 import { streamChat, redo } from '../api/chat'
 import { getMessages } from '../api/threads'
 import {
+  compactOpenCode,
   deleteOpenCodeMessage,
   getOpenCodeState,
   redoOpenCode,
@@ -29,6 +30,7 @@ vi.mock('../api/threads', () => ({
 }))
 vi.mock('../api/opencode', () => ({
   streamOpenCodeChat: vi.fn(),
+  compactOpenCode: vi.fn(),
   redoOpenCode: vi.fn(),
   editOpenCode: vi.fn(),
   runOpenCodeCommand: vi.fn(),
@@ -131,6 +133,7 @@ beforeEach(() => {
   vi.mocked(replyPermission).mockReset()
   vi.mocked(getOpenCodeState).mockReset()
   vi.mocked(runOpenCodeCommand).mockReset()
+  vi.mocked(compactOpenCode).mockReset()
   vi.mocked(runOpenCodeSkill).mockReset()
   vi.mocked(deleteOpenCodeMessage).mockReset()
   vi.mocked(getMessages).mockReset()
@@ -360,6 +363,7 @@ describe('useChat', () => {
       permissions: [
         { id: 'per_1', action: 'shell', resources: [], status: 'resolved', decision: 'once' },
       ],
+      forms: [],
       usage: { cost: 0.002, tokens: { input: 12, output: 3 } },
     })
     vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
@@ -606,5 +610,67 @@ describe('useChat', () => {
     await act(async () => {
       await pending
     })
+  })
+
+  it('test_compact_streams_summary_into_the_block', async () => {
+    vi.mocked(getMessages).mockResolvedValue([])
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(0))
+    vi.mocked(compactOpenCode).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r' },
+        { type: 'COMPACTION_STARTED', reason: 'manual' },
+        { type: 'COMPACTION_CONTENT', delta: 'Sum' },
+        { type: 'COMPACTION_CONTENT', delta: 'mary' },
+        { type: 'COMPACTION_ENDED', text: 'Summary' },
+        { type: 'RUN_FINISHED', runId: 'r' },
+      ]),
+    )
+    await act(async () => { await result.current.compact() })
+    expect(vi.mocked(compactOpenCode)).toHaveBeenCalledWith(1, expect.anything())
+    expect(result.current.compaction?.status).toBe('completed')
+    expect(result.current.compaction?.summary).toBe('Summary')
+    expect(result.current.compactionDraft.running).toBe(false)
+  })
+
+  it('test_compaction_started_shows_a_running_draft', async () => {
+    vi.mocked(getMessages).mockResolvedValue([])
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(0))
+    const m = manualGen()
+    vi.mocked(compactOpenCode).mockImplementation(() => m.stream)
+    let done: Promise<void>
+    act(() => { done = result.current.compact() })
+    await act(async () => { m.push({ type: 'COMPACTION_STARTED' }); m.push({ type: 'COMPACTION_CONTENT', delta: 'half' }) })
+    expect(result.current.compactionDraft).toEqual({ running: true, text: 'half' })
+    await act(async () => { m.push({ type: 'COMPACTION_ENDED', text: 'half done' }); m.push({ type: 'RUN_FINISHED' }); m.finish(); await done })
+    expect(result.current.compactionDraft.running).toBe(false)
+  })
+
+  it('test_compaction_failure_sets_error_and_clears_draft', async () => {
+    vi.mocked(getMessages).mockResolvedValue([])
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(0))
+    vi.mocked(compactOpenCode).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r' },
+        { type: 'COMPACTION_STARTED' },
+        { type: 'COMPACTION_FAILED', message: 'did not start' },
+        { type: 'RUN_FINISHED' },
+      ]),
+    )
+    await act(async () => { await result.current.compact() })
+    expect(result.current.error).toBe('did not start')
+    expect(result.current.compactionDraft.running).toBe(false)
+  })
+
+  it('test_load_hydrates_compaction_from_state', async () => {
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeState).mockResolvedValue({
+      tool_calls: [], permissions: [], forms: [], usage: null,
+      compaction: { status: 'completed', summary: 'from server', created_at: '2026-12-09T10:00:00Z' },
+    })
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.compaction?.summary).toBe('from server'))
   })
 })

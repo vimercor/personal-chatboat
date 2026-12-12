@@ -8,6 +8,18 @@ export interface EnhanceSettingsValues {
   prompt: string
 }
 
+export interface ThemeSetting {
+  theme: string
+}
+
+export function getTheme(): Promise<ThemeSetting> {
+  return getJSON<ThemeSetting>('/api/settings/theme')
+}
+
+export function updateTheme(theme: string): Promise<ThemeSetting> {
+  return putJSON<ThemeSetting>('/api/settings/theme', { theme })
+}
+
 export function getEnhanceSettings(): Promise<EnhanceSettingsValues> {
   return getJSON<EnhanceSettingsValues>('/api/settings/enhance')
 }
@@ -41,4 +53,12 @@ export function updateWorkspaceRoots(
   roots: string[],
 ): Promise<WorkspaceRootsValues> {
   return putJSON<WorkspaceRootsValues>('/api/settings/workspaces', { roots })
+}
+
+export function getCompactionModel(): Promise<{ model: string }> {
+  return getJSON<{ model: string }>('/api/settings/compaction/model')
+}
+
+export function updateCompactionModel(model: string): Promise<{ model: string }> {
+  return putJSON<{ model: string }>('/api/settings/compaction/model', { model })
 }

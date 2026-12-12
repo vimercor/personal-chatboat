@@ -1,10 +1,15 @@
 /** One conversation row: role-styled bubble, markdown body, redo/edit/fork actions. */
 import { useEffect, useRef, useState } from 'react'
+import type {
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Message } from '../types'
 import { CodeBlock } from './CodeBlock'
 import { useCopy } from '../hooks/useCopy'
+import { formatFullTime, formatTime } from '../lib/dates'
 
 export interface MessageRowProps {
   message: Message
@@ -35,27 +40,30 @@ const statusNote: Partial<Record<Message['status'], string>> = {
 function MessageMenu({
   content,
   streaming,
+  open,
+  onOpenChange,
   onReply,
   onEdit,
   onDeleteMessage,
 }: {
   content: string
   streaming: boolean
+  open: boolean
+  onOpenChange: (open: boolean) => void
   onReply?: (content: string) => void
   onEdit?: () => void
   onDeleteMessage?: () => void
 }) {
-  const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const { copy: doCopy, copied } = useCopy()
 
   useEffect(() => {
     if (!open) return
     function onOutside(event: MouseEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+      if (!rootRef.current?.contains(event.target as Node)) onOpenChange(false)
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key === 'Escape') onOpenChange(false)
     }
     document.addEventListener('mousedown', onOutside)
     document.addEventListener('keydown', onKey)
@@ -63,7 +71,7 @@ function MessageMenu({
       document.removeEventListener('mousedown', onOutside)
       document.removeEventListener('keydown', onKey)
     }
-  }, [open])
+  }, [open, onOpenChange])
 
   async function copy() {
     await doCopy(content)
@@ -78,7 +86,7 @@ function MessageMenu({
         aria-label="Message actions"
         aria-expanded={open}
         title="Message actions"
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => onOpenChange(!open)}
       >
         …
       </button>
@@ -101,7 +109,7 @@ function MessageMenu({
               className="msg-menu-item"
               onClick={() => {
                 onReply(content)
-                setOpen(false)
+                onOpenChange(false)
               }}
             >
               Reply
@@ -113,7 +121,7 @@ function MessageMenu({
               role="menuitem"
               className="msg-menu-item"
               onClick={() => {
-                setOpen(false)
+                onOpenChange(false)
                 onEdit()
               }}
             >
@@ -129,7 +137,7 @@ function MessageMenu({
               onClick={() => {
                 if (window.confirm('Delete this message and everything after it?')) {
                   onDeleteMessage()
-                  setOpen(false)
+                  onOpenChange(false)
                 }
               }}
             >
@@ -182,6 +190,48 @@ export function MessageRow({
   const showEdit = isUser && canEdit === true && onEdit !== undefined
   const showFork = canFork === true && onFork !== undefined && !editing
   const streaming = message.status === 'streaming'
+  const shortTime = formatTime(message.created_at)
+  const fullTime = formatFullTime(message.created_at)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const longPressTimer = useRef<number | null>(null)
+  const pressStart = useRef<{ x: number; y: number } | null>(null)
+  const suppressContextMenu = useRef(false)
+
+  function cancelLongPress() {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current)
+    }
+    longPressTimer.current = null
+    pressStart.current = null
+  }
+
+  useEffect(() => cancelLongPress, [])
+
+  function handlePointerDown(event: ReactPointerEvent) {
+    if (event.pointerType === 'mouse') return
+    if ((event.target as Element).closest('a')) return
+    if (window.getSelection()?.toString()) return
+    pressStart.current = { x: event.clientX, y: event.clientY }
+    longPressTimer.current = window.setTimeout(() => {
+      setMenuOpen(true)
+      suppressContextMenu.current = true
+      longPressTimer.current = null
+    }, 500)
+  }
+
+  function handlePointerMove(event: ReactPointerEvent) {
+    const start = pressStart.current
+    if (!start) return
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 10) {
+      cancelLongPress()
+    }
+  }
+
+  function handleContextMenu(event: ReactMouseEvent) {
+    if (!suppressContextMenu.current) return
+    event.preventDefault()
+    suppressContextMenu.current = false
+  }
 
   if (isUser && editing) {
     return (
@@ -213,7 +263,7 @@ export function MessageRow({
           <button
             type="button"
             className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] font-medium disabled:opacity-50"
-            style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
             disabled={!draft.trim()}
             onClick={() => {
               if (editWarning && !window.confirm(editWarning)) return
@@ -231,7 +281,15 @@ export function MessageRow({
   const badgeText = isUser ? 'You' : (agentName?.trim()?.charAt(0).toUpperCase() || '✦')
 
   return (
-    <div className={'msg-row flex flex-col gap-1 group ' + (isUser ? 'items-end' : 'items-start')}>
+    <div
+      className={'msg-row flex flex-col gap-1 group ' + (isUser ? 'items-end' : 'items-start')}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={cancelLongPress}
+      onPointerCancel={cancelLongPress}
+      onPointerLeave={cancelLongPress}
+      onContextMenu={handleContextMenu}
+    >
       <div className={'flex max-w-[85%] items-start gap-[var(--space-2)] ' + (isUser ? 'flex-row-reverse' : '')}>
         {/* Role badge: scannable sign while scrolling (survives grayscale). */}
         <span
@@ -258,6 +316,26 @@ export function MessageRow({
                   remarkPlugins={[remarkGfm]}
                   components={{
                     pre: (props) => <CodeBlock>{props.children}</CodeBlock>,
+                    a: ({ node, href, children, ...rest }) => {
+                      void node
+                      if (href?.startsWith('#')) {
+                        return (
+                          <a href={href} {...rest}>
+                            {children}
+                          </a>
+                        )
+                      }
+                      return (
+                        <a
+                          href={href}
+                          {...rest}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {children}
+                        </a>
+                      )
+                    },
                   }}
                 >
                   {message.content}
@@ -276,6 +354,8 @@ export function MessageRow({
               <MessageMenu
                 content={message.content}
                 streaming={streaming}
+                open={menuOpen}
+                onOpenChange={setMenuOpen}
                 onReply={onReply}
                 onEdit={showEdit ? () => setEditing(true) : undefined}
                 onDeleteMessage={onDeleteMessage}
@@ -284,7 +364,24 @@ export function MessageRow({
           )}
         </div>
       </div>
-      <CopyAction content={message.content} />
+      <div
+        className={
+          'flex items-center gap-[var(--space-2)] ' +
+          (isUser ? 'self-end' : 'self-start')
+        }
+      >
+        <CopyAction content={message.content} />
+        {shortTime && (
+          <time
+            dateTime={message.created_at}
+            title={fullTime ?? undefined}
+            className="text-xs"
+            style={{ color: 'var(--ink-faint)' }}
+          >
+            {shortTime}
+          </time>
+        )}
+      </div>
       {showEdit && (
         <button
           type="button"

@@ -61,6 +61,15 @@ function setup(overrides: Partial<Parameters<typeof AppRail>[0]> = {}) {
 beforeEach(cleanup)
 
 describe('AppRail', () => {
+  it('hides the rail through the collapse control', async () => {
+    const onCollapse = vi.fn()
+    setup({ onCollapse })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Hide sidebar' }))
+
+    expect(onCollapse).toHaveBeenCalledOnce()
+  })
+
   it('test_lists_projects_and_navigates', async () => {
     const props = setup()
 

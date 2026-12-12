@@ -11,6 +11,10 @@ from app.providers.openrouter import ENHANCE_INSTRUCTION
 ENHANCE_MODEL_KEY = "enhance_model"
 ENHANCE_PROMPT_KEY = "enhance_prompt"
 ALLOWED_ROOTS_KEY = "allowed_roots"
+THEME_KEY = "theme"
+THEME_IDS = ("light", "dark-warm", "dark-neutral")
+DEFAULT_THEME = "light"
+COMPACTION_MODEL_KEY = "compaction_model"
 
 # Extra roots saved in Settings, loaded at startup and on save so folder
 # browsing sees them immediately without restarting the process.
@@ -84,6 +88,44 @@ def set_enhance(conn: sqlite3.Connection, model: str, prompt: str) -> dict[str, 
     _set(conn, ENHANCE_PROMPT_KEY, prompt)
     conn.commit()
     return get_enhance(conn)
+
+
+# Model used for compaction summaries when the user hasn't picked one yet.
+COMPACTION_MODEL_DEFAULT = "moonshotai/kimi-k2.5"
+
+
+def get_compaction_model(conn: sqlite3.Connection) -> str:
+    """Return the stored compaction model, or the default when unset."""
+    row = conn.execute(
+        "SELECT value FROM app_settings WHERE key = ?", (COMPACTION_MODEL_KEY,)
+    ).fetchone()
+    return str(row["value"]) if row is not None else COMPACTION_MODEL_DEFAULT
+
+
+def set_compaction_model(conn: sqlite3.Connection, model: str) -> str:
+    """Persist the compaction model and return it."""
+    _set(conn, COMPACTION_MODEL_KEY, model)
+    conn.commit()
+    return model
+
+
+def get_theme(conn: sqlite3.Connection) -> str:
+    """Return the stored theme id, or the default when unset/unknown."""
+    row = conn.execute(
+        "SELECT value FROM app_settings WHERE key = ?", (THEME_KEY,)
+    ).fetchone()
+    stored = str(row["value"]) if row is not None else DEFAULT_THEME
+    return stored if stored in THEME_IDS else DEFAULT_THEME
+
+
+def set_theme(conn: sqlite3.Connection, theme: str) -> str:
+    """Persist a known theme id; raises ``ValueError`` for anything else."""
+    if theme not in THEME_IDS:
+        allowed = ", ".join(THEME_IDS)
+        raise ValueError(f"theme must be one of: {allowed}; got {theme!r}")
+    _set(conn, THEME_KEY, theme)
+    conn.commit()
+    return theme
 
 
 def clear_enhance(conn: sqlite3.Connection) -> dict[str, str]:
