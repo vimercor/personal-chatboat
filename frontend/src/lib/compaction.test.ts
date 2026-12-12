@@ -28,4 +28,11 @@ describe('mergeCompaction', () => {
     const done = c('2026-12-09T10:00:00Z', 'done')
     expect(mergeCompaction(done, c('', 'x'))?.summary).toBe('done')
   })
+  it('live summary survives a stale server refetch immediately after the stream ends', () => {
+    const now = '2026-12-09T12:00:00.000Z'
+    const live = c(now, 'streamed')
+    const stale = c('2026-12-09T11:00:00Z', 'old from server')
+    expect(mergeCompaction(live, stale)?.summary).toBe('streamed')
+    expect(mergeCompaction(live, stale)?.created_at).toBe(now)
+  })
 })

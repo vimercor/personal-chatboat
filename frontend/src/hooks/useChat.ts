@@ -269,14 +269,15 @@ export function useChat(
           } else if (event.type === 'COMPACTION_CONTENT') {
             setCompactionDraft((prev) => ({ running: prev.running, text: prev.text + event.delta }))
           } else if (event.type === 'COMPACTION_ENDED') {
-            setCompaction({
+            const nextLive = {
               status: 'completed',
               summary: event.text,
               reason: event.reason ?? null,
               cost: event.cost ?? null,
               tokens: event.tokens,
-              created_at: '',
-            })
+              created_at: new Date().toISOString(),
+            }
+            setCompaction((prev) => mergeCompaction(prev, nextLive))
             setCompactionDraft({ running: false, text: '' })
           } else if (event.type === 'COMPACTION_FAILED') {
             setError(event.message)
