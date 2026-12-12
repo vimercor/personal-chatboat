@@ -62,3 +62,24 @@ export function getCompactionModel(): Promise<{ model: string }> {
 export function updateCompactionModel(model: string): Promise<{ model: string }> {
   return putJSON<{ model: string }>('/api/settings/compaction/model', { model })
 }
+
+export interface ProviderStatus {
+  /** Provider base URL the backend will call. */
+  base_url: string
+  /** Whether a key is stored. */
+  configured: boolean
+  /** Masked hint (last four characters) or dots; never the full key. */
+  hint: string
+}
+
+export function getProvider(): Promise<ProviderStatus> {
+  return getJSON<ProviderStatus>('/api/settings/provider')
+}
+
+export function saveProviderKey(key: string): Promise<ProviderStatus> {
+  return putJSON<ProviderStatus>('/api/settings/provider', { key })
+}
+
+export function removeProviderKey(): Promise<ProviderStatus> {
+  return request<ProviderStatus>('/api/settings/provider', { method: 'DELETE' })
+}
