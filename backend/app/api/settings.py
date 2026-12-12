@@ -5,11 +5,11 @@ from pathlib import Path
 from typing import Annotated
 
 import pydantic
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.config import validate_model_id
 from app.db import get_db
-from app.services import app_settings, workspaces
+from app.services import app_settings, provider_key, workspaces
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -138,6 +138,70 @@ def put_workspace_roots(
     roots = _validated_roots(body.roots)
     app_settings.set_allowed_roots(conn, roots)
     return _workspaces_response(conn)
+
+
+# -- Provider ----------------------------------------------------------------
+
+
+class ProviderKeyRequest(pydantic.BaseModel):
+    """Body for saving the provider API key."""
+
+    key: str
+
+
+def _hint(key: str) -> str:
+    """A masked hint: the last four characters, or dots for a short key."""
+    return f"…{key[-4:]}" if len(key) >= 8 else "••••"
+
+
+def _provider_status(
+    key: str, base_url: str
+) -> dict[str, object]:
+    return {
+        "base_url": base_url,
+        "configured": bool(key),
+        "hint": _hint(key) if key else "••••",
+    }
+
+
+@router.get("/provider")
+def get_provider(request: Request, conn: Conn) -> dict[str, object]:
+    """Report the base URL, whether a key is stored, and a masked hint."""
+    settings = request.app.state.settings
+    key = app_settings.get_openrouter_key(
+        conn, fallback=settings.openrouter_api_key
+    )
+    return _provider_status(key, settings.provider_base_url)
+
+
+@router.put("/provider")
+async def put_provider(
+    body: ProviderKeyRequest, request: Request, conn: Conn
+) -> dict[str, object]:
+    """Validate and store the key, then report the new status."""
+    settings = request.app.state.settings
+    key = body.key.strip()
+    if len(key) < 10:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="API key looks too short",
+        )
+    try:
+        await provider_key.validate_key(key, settings.provider_base_url)
+    except provider_key.ProviderKeyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=exc.detail
+        ) from exc
+    provider_key.store_key(conn, settings, key)
+    return _provider_status(key, settings.provider_base_url)
+
+
+@router.delete("/provider")
+def delete_provider(request: Request, conn: Conn) -> dict[str, object]:
+    """Clear the stored key and blank the env files."""
+    settings = request.app.state.settings
+    provider_key.clear_key(conn, settings)
+    return _provider_status("", settings.provider_base_url)
 
 
 # -- Compaction model ---------------------------------------------------------
