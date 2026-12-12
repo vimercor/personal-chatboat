@@ -51,7 +51,8 @@ SETUP_PAGE = """<!doctype html>
 <main>
   <h1>Connect OpenRouter</h1>
   <p>The app needs an OpenRouter API key before it can start. Get one at
-     <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">openrouter.ai/keys</a>.</p>
+     <a href="https://openrouter.ai/keys"
+        target="_blank" rel="noreferrer">openrouter.ai/keys</a>.</p>
   <form id="setup">
     <label for="token">Setup token (printed by <code>personal-chatbot setup</code>)</label>
     <input id="token" name="token" autocomplete="off" spellcheck="false">

@@ -45,6 +45,17 @@ def test_status_required_without_key(setup_client) -> None:
     assert response.json() == {"required": True}
 
 
+def test_status_ignores_process_global_key(setup_client) -> None:
+    """An ambient key in the process-wide settings must not mask the wizard."""
+    client, _settings, monkeypatch = setup_client
+    monkeypatch.setattr(
+        app_settings, "settings", Settings(openrouter_api_key="sk-or-v1-ambient")
+    )
+    response = client.get("/api/setup/status")
+    assert response.status_code == 200
+    assert response.json() == {"required": True}
+
+
 def test_rejects_wrong_token(setup_client) -> None:
     client, _settings, _monkeypatch = setup_client
     response = client.post(

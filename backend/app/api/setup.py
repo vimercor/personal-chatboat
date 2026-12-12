@@ -105,9 +105,18 @@ def _restart_opencode(settings: Settings) -> None:
 
 
 @router.get("/status")
-def setup_status(conn: Conn) -> dict[str, bool]:
-    """Whether the app still needs an OpenRouter key."""
-    return {"required": not bool(app_settings.get_openrouter_key(conn))}
+def setup_status(conn: Conn, request: Request) -> dict[str, bool]:
+    """Whether the app still needs an OpenRouter key.
+
+    Resolve the fallback from this app's settings, not the process-wide
+    module default, so an isolated app instance (tests, embedding) reports
+    its own state.
+    """
+    settings: Settings = request.app.state.settings
+    key = app_settings.get_openrouter_key(
+        conn, fallback=settings.openrouter_api_key
+    )
+    return {"required": not bool(key)}
 
 
 @router.post("/key")
