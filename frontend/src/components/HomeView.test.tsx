@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HomeView } from './HomeView'
 import type { Folder, Project, Thread } from '../types'
@@ -87,6 +87,8 @@ function setup(overrides: Partial<Parameters<typeof HomeView>[0]> = {}) {
     onNewChat: vi.fn(),
     onRenameThread: vi.fn(),
     onDeleteThread: vi.fn(),
+    onSelectProject: vi.fn(),
+    onAddProject: vi.fn(),
     recentThreadIds: [] as number[],
     ...overrides,
   }
@@ -110,7 +112,8 @@ describe('HomeView', () => {
 
     expect(screen.getByText('Today')).toBeTruthy()
     expect(screen.getByText('Folder picker work')).toBeTruthy()
-    expect(screen.getByText('personal-chatbot')).toBeTruthy()
+    const list = screen.getByRole('list')
+    expect(within(list).getByText('personal-chatbot')).toBeTruthy()
     expect(screen.getByText('Local chat about lunch')).toBeTruthy()
   })
 
@@ -308,5 +311,75 @@ describe('HomeView', () => {
     expect(
       screen.getByRole('button', { name: 'Session actions for Chat 4' }),
     ).toBeTruthy()
+  })
+
+  it('test_project_cards_show_counts_and_open_the_project', async () => {
+    const props = setup()
+
+    expect(screen.getByText('/home/vito/code/personal-chatbot')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /1 session/ }))
+    expect(props.onSelectProject).toHaveBeenCalledWith(1)
+  })
+
+  it('test_add_project_card_calls_onAddProject', async () => {
+    const props = setup()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add project' }))
+    expect(props.onAddProject).toHaveBeenCalled()
+  })
+
+  it('test_project_cards_are_hidden_while_searching', async () => {
+    setup()
+
+    await userEvent.type(screen.getByLabelText('Search sessions'), 'lunch')
+    expect(screen.queryByText('/home/vito/code/personal-chatbot')).toBeNull()
+  })
+
+  it('test_project_cards_count_each_projects_sessions_and_folders', () => {
+    const other: Project = {
+      ...project,
+      id: 2,
+      name: 'other-app',
+      path: '/srv/other-app',
+    }
+    setup({
+      projects: [project, other],
+      folders: [folderWork],
+      threads: [
+        ...threads,
+        { ...threads[1], id: 12, title: 'Chat 12', project_id: 2 },
+        { ...threads[1], id: 13, title: 'Chat 13', project_id: 2 },
+      ],
+    })
+
+    const heading = screen.getByRole('heading', { name: 'Projects' })
+    const section = heading.closest('section')
+    if (!section) throw new Error('The Projects heading is not inside a section')
+    const cards = within(section)
+    expect(cards.getByText('other-app')).toBeTruthy()
+    expect(cards.getByText('/srv/other-app')).toBeTruthy()
+    // One session and one folder read in the singular; two and none in the plural.
+    expect(
+      cards.getByText(/^1 session · 1 folder · (just now|\d+[mhd] ago)$/),
+    ).toBeTruthy()
+    expect(
+      cards.getByText(/^2 sessions · 0 folders · (just now|\d+[mhd] ago)$/),
+    ).toBeTruthy()
+  })
+
+  it('test_project_cards_are_absent_when_a_project_is_selected', () => {
+    setup({ selectedProjectId: 1 })
+
+    // The path on screen is the selected project's breadcrumb, not a card.
+    expect(screen.getByText('/home/vito/code/personal-chatbot')).toBeTruthy()
+    expect(screen.queryByText('Projects')).toBeNull()
+    expect(screen.queryByRole('button', { name: /1 session/ })).toBeNull()
+  })
+
+  it('test_project_cards_are_absent_without_projects', () => {
+    setup({ projects: [] })
+
+    expect(screen.queryByText('Projects')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add project' })).toBeNull()
   })
 })

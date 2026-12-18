@@ -540,6 +540,64 @@ describe('App', () => {
     })
   })
 
+  it('test_home_project_card_selects_the_project_and_touches_it', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    const { listProjects, touchProject } = await import('./api/projects')
+    const { listFolders } = await import('./api/folders')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([project])
+    vi.mocked(listThreads).mockResolvedValue([
+      {
+        ...thread,
+        engine: 'opencode',
+        project_id: 1,
+        project_name: 'personal-chatbot',
+      },
+    ])
+    vi.mocked(listFolders).mockResolvedValue([])
+    // Earlier tests touch project 1 from the rail; count this test's calls only.
+    vi.mocked(touchProject).mockClear()
+
+    render(<App />)
+
+    // Home's project card. Scoped to main so the rail's project button is not it.
+    const card = await within(screen.getByRole('main')).findByRole('button', {
+      name: /1 session/,
+    })
+    await userEvent.click(card)
+    await waitFor(() => {
+      expect(vi.mocked(touchProject)).toHaveBeenCalledWith(1)
+    })
+    // Home now shows that project, as selecting it in the rail does.
+    expect(
+      within(screen.getByRole('main')).getByRole('heading', {
+        name: 'personal-chatbot',
+      }),
+    ).toBeTruthy()
+  })
+
+  it('test_home_add_project_card_opens_the_folder_picker', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    const { listProjects, addProject } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([project])
+    vi.mocked(listThreads).mockResolvedValue([])
+    // An earlier test adds a project; count this test's calls only.
+    vi.mocked(addProject).mockClear()
+
+    render(<App />)
+
+    // The rail has its own "Add project" buttons; scoped to main this is Home's.
+    const home = within(screen.getByRole('main'))
+    await userEvent.click(await home.findByRole('button', { name: 'Add project' }))
+
+    // The card only opens the picker: nothing is added until a folder is chosen.
+    expect(await screen.findByRole('dialog', { name: 'Add project' })).toBeTruthy()
+    expect(vi.mocked(addProject)).not.toHaveBeenCalled()
+  })
+
   it('test_selecting_a_project_clears_the_folder_filter', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads } = await import('./api/threads')

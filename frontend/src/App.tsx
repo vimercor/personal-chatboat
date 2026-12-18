@@ -672,6 +672,8 @@ export default function App() {
             onRenameThread={handleRenameThread}
             onDeleteThread={handleDeleteThread}
             recentThreadIds={recentThreadIds}
+            onSelectProject={handleSelectProject}
+            onAddProject={() => setAddProjectOpen(true)}
             focusSearchSignal={searchFocusSignal}
           />
         )}

@@ -1,4 +1,4 @@
-/** Home: searchable sessions, date-grouped or grouped by folder. */
+/** Home: recent threads, project cards, and sessions grouped by date or folder. */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatRelativeTime, groupThreads } from '../lib/dates'
 import type { Folder, Project, Thread } from '../types'
@@ -23,6 +23,10 @@ export interface HomeViewProps {
   onDeleteThread: (threadId: number) => void | Promise<void>
   /** Ids of the threads opened most recently, newest first. */
   recentThreadIds: number[]
+  /** Opens a project from its card on Home. */
+  onSelectProject: (projectId: number | null) => void
+  /** Opens the add-project picker from the dashed card on Home. */
+  onAddProject: () => void
   /** Bump to focus the search field (Mod+K). */
   focusSearchSignal?: number
 }
@@ -53,6 +57,8 @@ export function HomeView({
   onRenameThread,
   onDeleteThread,
   recentThreadIds,
+  onSelectProject,
+  onAddProject,
   focusSearchSignal,
 }: HomeViewProps) {
   const [query, setQuery] = useState('')
@@ -118,6 +124,22 @@ export function HomeView({
     () => (selectedProject ? [] : groupThreads(visibleScoped)),
     [visibleScoped, selectedProject],
   )
+
+  // Session and folder counts for the project cards, derived from the same
+  // threads and folders the lists below are built from.
+  const projectStats = useMemo(() => {
+    const sessions = new Map<number, number>()
+    const folderCount = new Map<number, number>()
+    for (const thread of threads) {
+      if (thread.project_id != null) {
+        sessions.set(thread.project_id, (sessions.get(thread.project_id) ?? 0) + 1)
+      }
+    }
+    for (const folder of folders) {
+      folderCount.set(folder.project_id, (folderCount.get(folder.project_id) ?? 0) + 1)
+    }
+    return { sessions, folderCount }
+  }, [threads, folders])
 
   const activeFolder =
     typeof folderFilter === 'number'
@@ -222,6 +244,70 @@ export function HomeView({
                   </span>
                 </button>
               ))}
+            </div>
+          </section>
+        )}
+
+        {!selectedProject && query.trim() === '' && projects.length > 0 && (
+          <section>
+            <h2 className="section-label mb-[var(--space-2)]">Projects</h2>
+            <div className="grid grid-cols-1 gap-[var(--space-2)] sm:grid-cols-2">
+              {projects.map((project) => {
+                const sessionCount = projectStats.sessions.get(project.id) ?? 0
+                const folderCount = projectStats.folderCount.get(project.id) ?? 0
+                return (
+                  <button
+                    key={project.id}
+                    type="button"
+                    className="card flex items-start gap-[var(--space-2)] p-[var(--space-3)] text-left"
+                    onClick={() => onSelectProject(project.id)}
+                  >
+                    <span className="card-tile" aria-hidden="true">
+                      <svg
+                        viewBox="0 0 24 24"
+                        width="18"
+                        height="18"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                      >
+                        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                      </svg>
+                    </span>
+                    <span className="flex min-w-0 flex-col gap-[var(--space-1)]">
+                      <span
+                        className="truncate text-[length:var(--text-section)] font-medium"
+                        style={{ color: 'var(--ink)' }}
+                      >
+                        {project.name}
+                      </span>
+                      <span
+                        className="truncate text-xs"
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
+                        {project.path}
+                      </span>
+                      <span
+                        className="text-xs"
+                        style={{ color: 'var(--ink-faint)' }}
+                      >
+                        {sessionCount} session{sessionCount === 1 ? '' : 's'} ·{' '}
+                        {folderCount} folder{folderCount === 1 ? '' : 's'} ·{' '}
+                        {formatRelativeTime(project.last_opened_at)}
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+              <button
+                type="button"
+                className="flex items-center justify-center gap-[var(--space-1)] rounded-[var(--radius-card)] border border-dashed p-[var(--space-3)] text-sm"
+                style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+                onClick={onAddProject}
+              >
+                <span aria-hidden="true">+</span>
+                <span>Add project</span>
+              </button>
             </div>
           </section>
         )}
