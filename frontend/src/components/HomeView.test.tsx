@@ -138,8 +138,14 @@ describe('HomeView', () => {
     expect(screen.getByText('Folder picker work')).toBeTruthy()
     expect(screen.queryByText('Local chat about lunch')).toBeNull()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Back to Home' }))
     expect(props.onClearProject).toHaveBeenCalled()
+  })
+
+  it('test_back_to_home_is_only_shown_when_scoped_to_a_project', () => {
+    setup()
+
+    expect(screen.queryByRole('button', { name: 'Back to Home' })).toBeNull()
   })
 
   it('test_selecting_a_session_calls_the_parent', async () => {

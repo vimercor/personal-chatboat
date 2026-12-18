@@ -206,9 +206,22 @@ export function HomeView({
     <main className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[880px] flex-col gap-[var(--space-4)] px-[var(--space-4)] py-[var(--space-6)]">
         <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)]">
-          <h1 className="text-base font-medium" style={{ color: 'var(--ink)' }}>
-            {selectedProject ? selectedProject.name : 'Sessions'}
-          </h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-[var(--space-2)]">
+            {selectedProject && (
+              <button
+                type="button"
+                aria-label="Back to Home"
+                className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm"
+                style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+                onClick={onClearProject}
+              >
+                <span aria-hidden="true">←</span> Home
+              </button>
+            )}
+            <h1 className="truncate text-base font-medium" style={{ color: 'var(--ink)' }}>
+              {selectedProject ? selectedProject.name : 'Sessions'}
+            </h1>
+          </div>
           <div className="flex gap-[var(--space-2)]">
             <button
               type="button"
@@ -408,14 +421,6 @@ export function HomeView({
             style={{ color: 'var(--ink-muted)' }}
           >
             <span className="truncate">{selectedProject.path}</span>
-            <button
-              type="button"
-              className="rounded-[var(--radius-sm)] border px-[var(--space-1)]"
-              style={{ borderColor: 'var(--edge)' }}
-              onClick={onClearProject}
-            >
-              Clear
-            </button>
             {activeFolder && (
               <span
                 className="flex items-center gap-[var(--space-1)] rounded-[var(--radius-sm)] border px-[var(--space-2)]"
