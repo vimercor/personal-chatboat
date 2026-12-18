@@ -279,8 +279,10 @@ export default function App() {
     }
   }, [engine])
 
-  const handleNewChat = useCallback(
-    async (agent?: Agent) => {
+  // Starts a local chat, optionally with a starter prompt already in the
+  // composer. `initialDraft` is only kept once the thread exists.
+  const createChat = useCallback(
+    async (agent?: Agent, initialDraft?: string) => {
       // A local chat is unfiled; leave any folder-scoped list behind.
       setSelectedProjectId(null)
       setFolderFilter(null)
@@ -292,6 +294,13 @@ export default function App() {
       try {
         const thread = await createThread(chosen.id)
         await refreshThreads()
+        if (initialDraft) {
+          setDrafts((prev) => {
+            const next = setDraft(prev, thread.id, initialDraft)
+            writeDrafts(next)
+            return next
+          })
+        }
         setView({ kind: 'session', threadId: thread.id })
         setSidebarOpen(false)
       } catch {
@@ -299,6 +308,11 @@ export default function App() {
       }
     },
     [agents, refreshThreads],
+  )
+
+  const handleNewChat = useCallback(
+    (agent?: Agent) => createChat(agent),
+    [createChat],
   )
 
   const handleSearchShortcut = useCallback(() => {
@@ -674,6 +688,7 @@ export default function App() {
             recentThreadIds={recentThreadIds}
             onSelectProject={handleSelectProject}
             onAddProject={() => setAddProjectOpen(true)}
+            onStartStarter={(prompt) => void createChat(undefined, prompt)}
             focusSearchSignal={searchFocusSignal}
           />
         )}

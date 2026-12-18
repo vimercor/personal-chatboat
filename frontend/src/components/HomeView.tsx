@@ -1,6 +1,7 @@
-/** Home: recent threads, project cards, and sessions grouped by date or folder. */
+/** Home: zero-state hero, recent threads, project cards, and sessions grouped by date or folder. */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatRelativeTime, groupThreads } from '../lib/dates'
+import { STARTERS } from '../lib/starters'
 import type { Folder, Project, Thread } from '../types'
 import { SessionRow } from './SessionRow'
 
@@ -27,6 +28,8 @@ export interface HomeViewProps {
   onSelectProject: (projectId: number | null) => void
   /** Opens the add-project picker from the dashed card on Home. */
   onAddProject: () => void
+  /** Starts a new chat from a zero-state starter, with its prompt prefilled. */
+  onStartStarter: (prompt: string) => void
   /** Bump to focus the search field (Mod+K). */
   focusSearchSignal?: number
 }
@@ -59,14 +62,21 @@ export function HomeView({
   recentThreadIds,
   onSelectProject,
   onAddProject,
+  onStartStarter,
   focusSearchSignal,
 }: HomeViewProps) {
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
+  // The true zero-state: nothing to list, so nothing to search either. The
+  // hero takes the page until a thread or a project exists.
+  const zeroState = threads.length === 0 && projects.length === 0
 
+  // A focus signal is taken whenever the field is there to take it: on the
+  // zero-state the search is not rendered, so the signal sent before the first
+  // thread or project arrives waits for it.
   useEffect(() => {
     if (focusSearchSignal) searchRef.current?.focus()
-  }, [focusSearchSignal])
+  }, [focusSearchSignal, zeroState])
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [folderName, setFolderName] = useState('')
@@ -194,16 +204,67 @@ export function HomeView({
           </div>
         </div>
 
-        <input
-          ref={searchRef}
-          aria-label="Search sessions"
-          type="search"
-          className="w-full rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-2)] text-sm outline-none focus:border-[var(--accent)]"
-          style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-          placeholder="Search sessions"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
+        {zeroState && (
+          // `isolate` keeps the -z-10 backdrop above Home's own background; in
+          // the page's stacking context it is painted underneath <main>.
+          <section className="relative isolate flex flex-col items-center gap-[var(--space-3)] py-[var(--space-6)] text-center">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 -z-10"
+              style={{ background: 'radial-gradient(60% 60% at 50% 0%, var(--accent-soft), transparent 70%)' }}
+            />
+            <h2 className="text-[length:var(--text-hero)] font-medium" style={{ color: 'var(--ink)' }}>
+              Nothing here yet
+            </h2>
+            <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>
+              Start a chat, or add a project to give OpenCode a workspace.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-[var(--space-2)]">
+              <button
+                type="button"
+                className="rounded-[var(--radius-md)] px-[var(--space-3)] py-[var(--space-2)] text-sm font-medium"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
+                onClick={onNewChat}
+              >
+                Start a chat
+              </button>
+              <button
+                type="button"
+                className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-sm"
+                style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+                onClick={onAddProject}
+              >
+                Add a project
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-[var(--space-3)]">
+              {STARTERS.map((starter) => (
+                <button
+                  key={starter.id}
+                  type="button"
+                  className="text-sm underline-offset-4 hover:underline"
+                  style={{ color: 'var(--ink-muted)' }}
+                  onClick={() => onStartStarter(starter.prompt)}
+                >
+                  {starter.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {!zeroState && (
+          <input
+            ref={searchRef}
+            aria-label="Search sessions"
+            type="search"
+            className="w-full rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-2)] text-sm outline-none focus:border-[var(--accent)]"
+            style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+            placeholder="Search sessions"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        )}
 
         {continueThreads.length > 0 && (
           <section>
@@ -519,7 +580,7 @@ export function HomeView({
 
         {!selectedProject && (
           <>
-            {groups.length === 0 && continueThreads.length === 0 && (
+            {!zeroState && groups.length === 0 && continueThreads.length === 0 && (
               <p
                 className="py-[var(--space-6)] text-center text-sm"
                 style={{ color: 'var(--ink-faint)' }}

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HomeView } from './HomeView'
+import { STARTERS } from '../lib/starters'
 import type { Folder, Project, Thread } from '../types'
 
 const now = new Date().toISOString()
@@ -69,6 +70,9 @@ const threadB: Thread = {
   folder_name: folderHome.name,
 }
 
+/** Home's empty message once it has a project but no sessions. */
+const emptyHomeCopy = 'No sessions yet. Start a new session or add a project.'
+
 function setup(overrides: Partial<Parameters<typeof HomeView>[0]> = {}) {
   const props = {
     threads,
@@ -89,6 +93,7 @@ function setup(overrides: Partial<Parameters<typeof HomeView>[0]> = {}) {
     onDeleteThread: vi.fn(),
     onSelectProject: vi.fn(),
     onAddProject: vi.fn(),
+    onStartStarter: vi.fn(),
     recentThreadIds: [] as number[],
     ...overrides,
   }
@@ -381,5 +386,110 @@ describe('HomeView', () => {
 
     expect(screen.queryByText('Projects')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add project' })).toBeNull()
+  })
+
+  it('test_zero_state_offers_starters_and_hides_search', () => {
+    setup({ threads: [], projects: [], recentThreadIds: [] })
+
+    expect(screen.getByText('Nothing here yet')).toBeTruthy()
+    expect(screen.queryByLabelText('Search sessions')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Explain a snippet' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Review a diff' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Draft a commit message' })).toBeTruthy()
+  })
+
+  it('test_starter_button_passes_its_prompt', async () => {
+    const props = setup({ threads: [], projects: [], recentThreadIds: [] })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Review a diff' }))
+    expect(props.onStartStarter).toHaveBeenCalledWith(STARTERS[1].prompt)
+  })
+
+  it('test_zero_state_is_absent_once_a_project_exists', () => {
+    setup({ threads: [], projects: [project] })
+
+    expect(screen.queryByText('Nothing here yet')).toBeNull()
+    expect(screen.getByLabelText('Search sessions')).toBeTruthy()
+  })
+
+  it('test_zero_state_is_absent_once_a_session_exists', () => {
+    setup({ threads: [threads[1]], projects: [] })
+
+    expect(screen.queryByText('Nothing here yet')).toBeNull()
+    expect(screen.getByLabelText('Search sessions')).toBeTruthy()
+  })
+
+  it('test_zero_state_hides_the_legacy_empty_message', () => {
+    setup({ threads: [], projects: [], recentThreadIds: [] })
+
+    // Without the guard the hero is followed by the old empty message.
+    expect(screen.queryByText(emptyHomeCopy)).toBeNull()
+  })
+
+  it('test_hero_isolates_its_backdrop', () => {
+    setup({ threads: [], projects: [], recentThreadIds: [] })
+    const hero = screen
+      .getByRole('heading', { name: 'Nothing here yet' })
+      .closest('section')
+    if (!hero) throw new Error('The hero heading is not inside a section')
+
+    // jsdom cannot paint, so this pins the one class the backdrop's visibility
+    // rests on: at -z-10 it is drawn under Home's background unless the
+    // section is its own stacking context.
+    expect(hero.className.split(/\s+/)).toContain('isolate')
+  })
+
+  it('test_project_without_sessions_keeps_search_and_the_empty_message', () => {
+    setup({ threads: [], projects: [project] })
+
+    expect(screen.getByLabelText('Search sessions')).toBeTruthy()
+    expect(screen.getByText(emptyHomeCopy)).toBeTruthy()
+  })
+
+  it('test_zero_state_ctas_call_onNewChat_and_onAddProject', async () => {
+    const props = setup({ threads: [], projects: [], recentThreadIds: [] })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Start a chat' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Add a project' }))
+
+    expect(props.onNewChat).toHaveBeenCalledTimes(1)
+    expect(props.onAddProject).toHaveBeenCalledTimes(1)
+  })
+
+  it('test_each_starter_passes_its_own_prompt', async () => {
+    const props = setup({ threads: [], projects: [], recentThreadIds: [] })
+
+    for (const starter of STARTERS) {
+      await userEvent.click(
+        screen.getByRole('button', { name: starter.label }),
+      )
+    }
+
+    // One call per button, in button order, each with its own prompt.
+    STARTERS.forEach((starter, index) => {
+      expect(props.onStartStarter).toHaveBeenNthCalledWith(
+        index + 1,
+        starter.prompt,
+      )
+    })
+  })
+
+  it('test_focus_signal_waits_for_the_search_to_exist', () => {
+    // setup() renders once; start over to hold the zero-state, then end it.
+    const props = setup({
+      threads: [],
+      projects: [],
+      recentThreadIds: [],
+      focusSearchSignal: 1,
+    })
+    cleanup()
+    const { rerender } = render(<HomeView {...props} />)
+
+    // Nothing to focus on the zero-state, so the signal stays pending.
+    expect(document.activeElement).toBe(document.body)
+    rerender(<HomeView {...props} threads={threads} />)
+    expect(document.activeElement).toBe(
+      screen.getByRole('searchbox', { name: 'Search sessions' }),
+    )
   })
 })

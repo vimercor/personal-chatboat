@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach } from 'vitest'
 import App from './App'
 import { ApiError } from './api/client'
+import { readDrafts } from './lib/drafts'
+import { STARTERS } from './lib/starters'
 import type { Agent, ChatEvent, Message, Thread } from './types'
 
 /** Generator that yields events then blocks until the signal aborts, then throws AbortError. */
@@ -783,6 +785,101 @@ describe('App', () => {
     await waitFor(() => expect(vi.mocked(createThread)).toHaveBeenCalled())
     await userEvent.click(screen.getByRole('button', { name: 'Home' }))
     expect(screen.getByRole('heading', { name: 'Sessions' })).toBeTruthy()
+  })
+
+  it('test_starter_creates_a_thread_and_prefills_the_draft', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, createThread, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(createThread).mockResolvedValue({ ...thread, id: 42, title: 'New chat' })
+
+    render(<App />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Draft a commit message' }))
+    await waitFor(() => expect(createThread).toHaveBeenCalledWith(1))
+    await waitFor(() => expect(readDrafts()['42']).toContain('commit message'))
+  })
+
+  it('test_starter_prompt_appears_in_the_new_chat_composer', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, createThread, getMessages } =
+      await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(createThread).mockResolvedValue({ ...thread, id: 42 })
+
+    render(<App />)
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Review a diff' }),
+    )
+
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+    expect((box as HTMLTextAreaElement).value).toBe(STARTERS[1].prompt)
+    // The new chat replaced Home, and with it the zero-state hero.
+    expect(screen.queryByText('Nothing here yet')).toBeNull()
+  })
+
+  it('test_starter_without_an_agent_opens_the_agent_modal', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, createThread, getMessages } =
+      await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([])
+    vi.mocked(listThreads).mockResolvedValue([])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(createThread).mockClear()
+
+    render(<App />)
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Review a diff' }),
+    )
+
+    // No agent to chat with: the owner is asked to create one, and the prompt
+    // is dropped rather than kept for a thread that does not exist.
+    const dialog = await screen.findByRole('dialog', { name: 'New agent' })
+    expect(dialog).toBeTruthy()
+    expect(createThread).not.toHaveBeenCalled()
+    expect(readDrafts()).toEqual({})
+  })
+
+  it('test_new_chat_shortcut_creates_a_thread_without_a_draft', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, createThread, getMessages } =
+      await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    let resolveAgents: (agents: Agent[]) => void = () => {}
+    vi.mocked(listAgents).mockReturnValue(
+      new Promise((resolve) => {
+        resolveAgents = resolve
+      }),
+    )
+    vi.mocked(listThreads).mockResolvedValue([])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(createThread).mockResolvedValue({ ...thread, id: 43 })
+
+    render(<App />)
+
+    // A new chat needs an agent, so let the initial load deliver one first.
+    await act(async () => {
+      resolveAgents([agent])
+    })
+    fireEvent.keyDown(window, { key: 'n', altKey: true })
+
+    await waitFor(() => expect(createThread).toHaveBeenCalledWith(1))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+    expect((box as HTMLTextAreaElement).value).toBe('')
+    expect(readDrafts()['43']).toBeUndefined()
   })
 
   it('surfaces the 409 detail when deleting an agent in use', async () => {
