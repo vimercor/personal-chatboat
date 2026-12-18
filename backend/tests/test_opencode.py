@@ -1046,15 +1046,24 @@ def test_unknown_agent_is_rejected(
     assert calls["created"] == []
 
 
-def test_every_agent_gets_explicit_ask_ruleset(
+def test_session_rulesets_follow_agent_policy(
     client: TestClient, calls: dict
 ) -> None:
-    """Plan sessions are guarded too, so plan → build switches stay safe."""
+    """ask-chat only prompts before edits; guarded agents still ask for all."""
     _create_thread(client)  # ask-chat
     client.post("/api/opencode/threads", json={"title": "Build it", "agent": "build-chat"})
+    client.post("/api/opencode/threads", json={"title": "Plan it", "agent": "plan-chat"})
 
-    assert [call["agent"] for call in calls["created"]] == ["ask-chat", "build-chat"]
+    assert [call["agent"] for call in calls["created"]] == [
+        "ask-chat",
+        "build-chat",
+        "plan-chat",
+    ]
     assert [call["permissions"] for call in calls["created"]] == [
+        [
+            {"action": "*", "resource": "*", "effect": "allow"},
+            {"action": "edit", "resource": "*", "effect": "ask"},
+        ],
         opencode_threads_service.ASK_RULESET,
         opencode_threads_service.ASK_RULESET,
     ]

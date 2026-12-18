@@ -20,10 +20,19 @@ SYSTEM_AGENT_NAME = "OpenCode"
 SYSTEM_AGENT_PROMPT = "Remote OpenCode agent; the real system prompt lives in OpenCode."
 SYSTEM_AGENT_MODEL = "opencode/agent"
 
-# The chatbot's own editable agents are the only selectable ones. Each session
-# starts with an explicit ``ask`` ruleset so tools cannot run silently.
+# The chatbot's own editable agents are the only selectable ones. OpenCode
+# appends a session's ruleset after the agent's own rules, so a session rule
+# wins. Guarded agents get an explicit ``ask`` ruleset so tools cannot run
+# silently; ``ask-chat`` is the deliberate exception (allow everything, but
+# ask before edits) and keeps its policy in the Markdown file.
 ALLOWED_AGENTS = frozenset(CHAT_AGENTS)
 ASK_RULESET = [{"action": "*", "resource": "*", "effect": "ask"}]
+SESSION_RULESETS: dict[str, list[dict[str, str]]] = {
+    "ask-chat": [
+        {"action": "*", "resource": "*", "effect": "allow"},
+        {"action": "edit", "resource": "*", "effect": "ask"},
+    ],
+}
 
 
 class OpenCodeThreadNotFoundError(Exception):
@@ -73,6 +82,11 @@ def _resolve_agent(agent: str | None) -> str:
         allowed = ", ".join(sorted(ALLOWED_AGENTS))
         raise AgentNotAllowedError(f"agent must be one of: {allowed}; got {name!r}")
     return name
+
+
+def _session_ruleset(agent_name: str) -> list[dict[str, str]]:
+    """Session rules appended after *agent_name*'s own policy."""
+    return SESSION_RULESETS.get(agent_name, ASK_RULESET)
 
 
 def _ensure_system_agent(conn: sqlite3.Connection) -> int:
@@ -131,7 +145,7 @@ async def create_opencode_thread(
         title=clean_title,
         workspace=workspace_path,
         agent=agent_name,
-        permissions=ASK_RULESET,
+        permissions=_session_ruleset(agent_name),
     )
     session_id = session.get("id")
     if not session_id:

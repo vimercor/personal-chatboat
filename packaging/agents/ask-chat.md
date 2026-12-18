@@ -7,33 +7,9 @@ permissions:
 - action: '*'
   resource: '*'
   effect: allow
-- action: read
-  resource: '*.env'
-  effect: ask
-- action: read
-  resource: '*.env.*'
-  effect: ask
-- action: read
-  resource: '*.env.example'
-  effect: allow
-- action: subagent
-  resource: '*'
-  effect: allow
-- action: read
-  resource: '*'
-  effect: allow
-- action: shell
-  resource: '*'
-  effect: deny
 - action: edit
   resource: '*'
-  effect: deny
-- action: browser
-  resource: '*'
-  effect: deny
-- action: skill
-  resource: browser
-  effect: deny
+  effect: ask
 steps: 15
 ---
 
