@@ -1,6 +1,6 @@
 /** Home: searchable sessions, date-grouped or grouped by folder. */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { groupThreads } from '../lib/dates'
+import { formatRelativeTime, groupThreads } from '../lib/dates'
 import type { Folder, Project, Thread } from '../types'
 import { SessionRow } from './SessionRow'
 
@@ -21,6 +21,8 @@ export interface HomeViewProps {
   onNewChat: () => void
   onRenameThread: (threadId: number, title: string) => void | Promise<void>
   onDeleteThread: (threadId: number) => void | Promise<void>
+  /** Ids of the threads opened most recently, newest first. */
+  recentThreadIds: number[]
   /** Bump to focus the search field (Mod+K). */
   focusSearchSignal?: number
 }
@@ -50,6 +52,7 @@ export function HomeView({
   onNewChat,
   onRenameThread,
   onDeleteThread,
+  recentThreadIds,
   focusSearchSignal,
 }: HomeViewProps) {
   const [query, setQuery] = useState('')
@@ -88,9 +91,32 @@ export function HomeView({
     })
   }, [query, folderFilter, selectedProject, threads])
 
+  // Continue offers the last three opened threads that still exist. It hides
+  // while a project, a search or a folder filter scopes the list: with none of
+  // those, `scoped` is every thread, so existing is the only bar to clear.
+  const continueThreads = useMemo(() => {
+    if (selectedProject || query.trim() !== '' || folderFilter !== null) return []
+    const byId = new Map(threads.map((thread) => [thread.id, thread]))
+    return recentThreadIds
+      .map((id) => byId.get(id))
+      .filter((thread): thread is Thread => thread !== undefined)
+      .slice(0, 3)
+  }, [recentThreadIds, threads, selectedProject, query, folderFilter])
+
+  // A thread shown as a Continue card leaves the list below; when Continue
+  // hides, nothing is removed and the full list renders.
+  const continuedIds = useMemo(
+    () => new Set(continueThreads.map((thread) => thread.id)),
+    [continueThreads],
+  )
+  const visibleScoped = useMemo(
+    () => scoped.filter((thread) => !continuedIds.has(thread.id)),
+    [scoped, continuedIds],
+  )
+
   const groups = useMemo(
-    () => (selectedProject ? [] : groupThreads(scoped)),
-    [scoped, selectedProject],
+    () => (selectedProject ? [] : groupThreads(visibleScoped)),
+    [visibleScoped, selectedProject],
   )
 
   const activeFolder =
@@ -156,6 +182,49 @@ export function HomeView({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
+
+        {continueThreads.length > 0 && (
+          <section>
+            <h2 className="section-label mb-[var(--space-2)]">Continue</h2>
+            <div className="grid grid-cols-1 gap-[var(--space-2)] sm:grid-cols-3">
+              {continueThreads.map((thread) => (
+                <button
+                  key={thread.id}
+                  type="button"
+                  className="card flex flex-col gap-[var(--space-1)] p-[var(--space-3)] text-left"
+                  onClick={() => onSelectThread(thread.id)}
+                >
+                  <span
+                    className="line-clamp-2 text-base font-medium"
+                    style={{ color: 'var(--ink)' }}
+                  >
+                    {thread.title}
+                  </span>
+                  <span
+                    className="flex flex-wrap items-center gap-[var(--space-1)] text-xs"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    {thread.project_name && (
+                      <span className="truncate">{thread.project_name}</span>
+                    )}
+                    {thread.engine === 'opencode' && (
+                      <span
+                        className="rounded-[var(--radius-sm)] px-[var(--space-1)]"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          color: 'var(--ink)',
+                        }}
+                      >
+                        OpenCode
+                      </span>
+                    )}
+                    <span>{formatRelativeTime(thread.created_at)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         {selectedProject && (
           <div
@@ -364,7 +433,7 @@ export function HomeView({
 
         {!selectedProject && (
           <>
-            {groups.length === 0 && (
+            {groups.length === 0 && continueThreads.length === 0 && (
               <p
                 className="py-[var(--space-6)] text-center text-sm"
                 style={{ color: 'var(--ink-faint)' }}

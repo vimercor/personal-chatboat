@@ -186,6 +186,29 @@ describe('App', () => {
     })
   })
 
+  it('test_opening_a_session_records_it_in_the_recent_history', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+
+    await userEvent.click(await screen.findByText('First thread'))
+
+    await waitFor(() => {
+      expect(
+        JSON.parse(localStorage.getItem('chatbot.recent-threads')!),
+      ).toEqual([10])
+    })
+
+    // Back home, the opened thread is offered once more, as a Continue card.
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    expect(await screen.findByRole('heading', { name: 'Continue' })).toBeTruthy()
+    expect(screen.getAllByText('First thread')).toHaveLength(1)
+  })
+
   it('shows a Stop button while streaming that aborts to an interrupted partial', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads, getMessages } = await import('./api/threads')
@@ -521,8 +544,8 @@ describe('App', () => {
 
     render(<App />)
 
-    await userEvent.click(await screen.findByText(thread.title))
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    // From a fresh load the thread is a plain row with its actions menu; once
+    // opened it would become a Continue card, which has none.
     await userEvent.click(
       await screen.findByRole('button', {
         name: `Session actions for ${thread.title}`,
@@ -551,8 +574,9 @@ describe('App', () => {
     const alert = vi.spyOn(window, 'alert').mockImplementation(() => {})
 
     render(<App />)
-    await userEvent.click(await screen.findByText(thread.title))
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+
+    // From a fresh load the thread is a plain row with its actions menu; once
+    // opened it would become a Continue card, which has none.
     await userEvent.click(
       await screen.findByRole('button', {
         name: `Session actions for ${thread.title}`,

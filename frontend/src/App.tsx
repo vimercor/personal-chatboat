@@ -41,6 +41,7 @@ import {
   readSidebarCollapsed,
   writeSidebarCollapsed,
 } from './lib/layoutPrefs'
+import { pushRecent, readRecent, writeRecent } from './lib/recentThreads'
 import { useChat } from './hooks/useChat'
 import { useEscapeStop } from './hooks/useEscapeStop'
 import { useShortcuts } from './hooks/useShortcuts'
@@ -97,6 +98,9 @@ export default function App() {
   )
   const [searchFocusSignal, setSearchFocusSignal] = useState(0)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [recentThreadIds, setRecentThreadIds] = useState<number[]>(() =>
+    readRecent(),
+  )
 
   const activeThreadId = view.kind === 'session' ? view.threadId : null
   const draft =
@@ -216,6 +220,17 @@ export default function App() {
   useEffect(() => {
     applyFontSize(fontSize)
   }, [fontSize])
+
+  // Record every opened session in one place, so the rail, new chats and
+  // OpenCode creation all feed the Continue strip without each remembering to.
+  useEffect(() => {
+    if (view.kind !== 'session') return
+    setRecentThreadIds((prev) => {
+      const next = pushRecent(prev, view.threadId)
+      writeRecent(next)
+      return next
+    })
+  }, [view])
 
   const handleFontSizeChange = useCallback((next: FontSize) => {
     applyFontSize(next)
@@ -652,6 +667,7 @@ export default function App() {
             onNewChat={() => void handleNewChat()}
             onRenameThread={handleRenameThread}
             onDeleteThread={handleDeleteThread}
+            recentThreadIds={recentThreadIds}
             focusSearchSignal={searchFocusSignal}
           />
         )}

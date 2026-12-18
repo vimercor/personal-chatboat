@@ -87,6 +87,7 @@ function setup(overrides: Partial<Parameters<typeof HomeView>[0]> = {}) {
     onNewChat: vi.fn(),
     onRenameThread: vi.fn(),
     onDeleteThread: vi.fn(),
+    recentThreadIds: [] as number[],
     ...overrides,
   }
   render(<HomeView {...props} />)
@@ -222,5 +223,90 @@ describe('HomeView', () => {
 
     expect(screen.getByText(threadA.title)).toBeTruthy()
     expect(screen.queryByText('Work notes')).toBeNull()
+  })
+
+  it('test_continue_shows_recent_threads_as_cards', () => {
+    setup({ recentThreadIds: [11, 10] })
+
+    expect(screen.getByText('Continue')).toBeTruthy()
+    expect(screen.getAllByText('Local chat about lunch')).toHaveLength(1)
+  })
+
+  it('test_continue_removes_its_threads_from_the_session_list', () => {
+    setup({ recentThreadIds: [10] })
+
+    // Once as a Continue card, never again as a row under "Today".
+    expect(screen.getAllByText('Folder picker work')).toHaveLength(1)
+  })
+
+  it('test_fully_continued_list_shows_no_empty_message', () => {
+    setup({ recentThreadIds: [10, 11] })
+
+    expect(screen.queryByText('No sessions match this search.')).toBeNull()
+    expect(screen.queryByText(/No sessions yet/)).toBeNull()
+  })
+
+  it('test_continue_is_absent_without_history', () => {
+    setup()
+
+    expect(screen.queryByText('Continue')).toBeNull()
+  })
+
+  it('test_continue_skips_ids_for_deleted_threads', () => {
+    setup({ recentThreadIds: [999] })
+
+    expect(screen.queryByText('Continue')).toBeNull()
+  })
+
+  it('test_continue_is_absent_when_a_project_is_selected', () => {
+    setup({ recentThreadIds: [10], selectedProjectId: 1 })
+
+    expect(screen.queryByText('Continue')).toBeNull()
+  })
+
+  it('test_continue_card_opens_that_thread', async () => {
+    const props = setup({ recentThreadIds: [11, 10] })
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /Local chat about lunch/ }),
+    )
+
+    expect(props.onSelectThread).toHaveBeenCalledWith(11)
+  })
+
+  it('test_search_hides_continue_and_restores_the_row', async () => {
+    setup({ recentThreadIds: [10] })
+
+    await userEvent.type(
+      screen.getByRole('searchbox', { name: 'Search sessions' }),
+      'picker',
+    )
+
+    // While searching nothing is deduped: the row, with its actions, is back.
+    expect(screen.queryByText('Continue')).toBeNull()
+    expect(
+      screen.getByRole('button', {
+        name: 'Session actions for Folder picker work',
+      }),
+    ).toBeTruthy()
+  })
+
+  it('test_continue_shows_at_most_three_cards', () => {
+    setup({
+      threads: [1, 2, 3, 4].map((id) => ({
+        ...threads[1],
+        id,
+        title: `Chat ${id}`,
+      })),
+      recentThreadIds: [1, 2, 3, 4],
+    })
+
+    expect(screen.getByText('Chat 1')).toBeTruthy()
+    expect(screen.getByText('Chat 2')).toBeTruthy()
+    expect(screen.getByText('Chat 3')).toBeTruthy()
+    // The fourth recent thread stays in the list below the strip.
+    expect(
+      screen.getByRole('button', { name: 'Session actions for Chat 4' }),
+    ).toBeTruthy()
   })
 })
