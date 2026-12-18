@@ -240,6 +240,14 @@ describe('HomeView', () => {
     expect(screen.getAllByText('Local chat about lunch')).toHaveLength(1)
   })
 
+  it('test_continue_cards_stack_on_narrow_widths', () => {
+    setup({ recentThreadIds: [10] })
+
+    const card = screen.getByRole('button', { name: /Folder picker work/ })
+    expect(card.parentElement?.className).toContain('grid-cols-1')
+    expect(card.parentElement?.className).toContain('sm:grid-cols-3')
+  })
+
   it('test_continue_removes_its_threads_from_the_session_list', () => {
     setup({ recentThreadIds: [10] })
 

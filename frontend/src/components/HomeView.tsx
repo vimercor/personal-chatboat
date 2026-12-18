@@ -179,7 +179,7 @@ export function HomeView({
 
   return (
     <main className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-[var(--space-4)] px-[var(--space-4)] py-[var(--space-6)]">
+      <div className="mx-auto flex w-full max-w-[880px] flex-col gap-[var(--space-4)] px-[var(--space-4)] py-[var(--space-6)]">
         <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)]">
           <h1 className="text-base font-medium" style={{ color: 'var(--ink)' }}>
             {selectedProject ? selectedProject.name : 'Sessions'}
@@ -430,10 +430,7 @@ export function HomeView({
               const isCollapsed = collapsed[key] ?? false
               return (
                 <section key={folder.id}>
-                  <h2
-                    className="mb-[var(--space-1)] text-xs font-medium uppercase tracking-wide"
-                    style={{ color: 'var(--ink-faint)' }}
-                  >
+                  <h2 className="section-label mb-[var(--space-1)]">
                     <button
                       type="button"
                       aria-expanded={!isCollapsed}
@@ -468,10 +465,7 @@ export function HomeView({
 
             {unfiledVisible.length > 0 && (
               <section>
-                <h2
-                  className="mb-[var(--space-1)] text-xs font-medium uppercase tracking-wide"
-                  style={{ color: 'var(--ink-faint)' }}
-                >
+                <h2 className="section-label mb-[var(--space-1)]">
                   <button
                     type="button"
                     aria-expanded={!(collapsed.unfiled ?? false)}
@@ -555,10 +549,7 @@ export function HomeView({
 
         {selectedProject && folderFilter !== null && (
           <section>
-            <h2
-              className="mb-[var(--space-1)] text-xs font-medium uppercase tracking-wide"
-              style={{ color: 'var(--ink-faint)' }}
-            >
+            <h2 className="section-label mb-[var(--space-1)]">
               {activeFolder ? activeFolder.name : 'Unfiled'}
             </h2>
             <ul>
@@ -592,10 +583,7 @@ export function HomeView({
             )}
             {groups.map((group) => (
               <section key={group.label}>
-                <h2
-                  className="mb-[var(--space-1)] text-xs font-medium uppercase tracking-wide"
-                  style={{ color: 'var(--ink-faint)' }}
-                >
+                <h2 className="section-label mb-[var(--space-1)]">
                   {group.label}
                 </h2>
                 <ul>
