@@ -3,7 +3,7 @@ import { useRef } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 
 const SHORTCUTS: { keys: string; label: string }[] = [
-  { keys: 'Mod+K', label: 'Search sessions' },
+  { keys: 'Mod+K', label: 'Command palette' },
   { keys: 'Alt+N', label: 'New chat' },
   { keys: '?', label: 'Keyboard shortcuts' },
   { keys: 'Esc', label: 'Stop generation or close a dialog' },

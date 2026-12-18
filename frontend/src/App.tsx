@@ -49,6 +49,7 @@ import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { ActivityDrawer } from './components/ActivityDrawer'
 import { AgentModal } from './components/AgentModal'
 import { AppRail } from './components/AppRail'
+import { CommandPalette, type PaletteAction, type PaletteActionId } from './components/CommandPalette'
 import { ChatView, OpenCodeControls } from './components/ChatView'
 import { Composer } from './components/Composer'
 import { PermissionBar } from './components/PermissionBar'
@@ -98,7 +99,7 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
     readSidebarCollapsed(),
   )
-  const [searchFocusSignal, setSearchFocusSignal] = useState(0)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [recentThreadIds, setRecentThreadIds] = useState<number[]>(() =>
     readRecent(),
@@ -137,7 +138,11 @@ export default function App() {
   useEscapeStop(
     chat.isStreaming,
     chat.abort,
-    modal !== null || openCodeModal || addProjectOpen || shortcutsOpen,
+    modal !== null ||
+      openCodeModal ||
+      addProjectOpen ||
+      shortcutsOpen ||
+      paletteOpen,
   )
   const activeAgent = useMemo(
     () =>
@@ -326,22 +331,20 @@ export default function App() {
     [createChat],
   )
 
-  const handleSearchShortcut = useCallback(() => {
-    setSelectedProjectId(null)
-    setFolderFilter(null)
-    setView({ kind: 'home' })
-    setSearchFocusSignal((value) => value + 1)
-  }, [])
   const handleNewChatShortcut = useCallback(() => {
     void handleNewChat()
   }, [handleNewChat])
   useShortcuts(
     {
-      onSearch: handleSearchShortcut,
+      onSearch: () => setPaletteOpen(true),
       onNewChat: handleNewChatShortcut,
       onHelp: () => setShortcutsOpen(true),
     },
-    !shortcutsOpen && modal === null && !openCodeModal && !addProjectOpen,
+    !shortcutsOpen &&
+      modal === null &&
+      !openCodeModal &&
+      !addProjectOpen &&
+      !paletteOpen,
   )
 
   const handleCreateOpenCodeThread = useCallback(
@@ -587,6 +590,12 @@ export default function App() {
         ? openCodeAgent.agent
         : 'OpenCode'
       : activeAgent?.name
+  const paletteActions: PaletteAction[] = [
+    { id: 'new-chat', label: 'New chat' },
+    { id: 'new-session', label: 'New session' },
+    { id: 'add-project', label: 'Add project' },
+    { id: 'settings', label: 'Settings' },
+  ]
 
   return (
     <div className="flex h-screen">
@@ -705,8 +714,6 @@ export default function App() {
             onSelectProject={handleSelectProject}
             onAddProject={() => setAddProjectOpen(true)}
             onStartStarter={(prompt) => void createChat(undefined, prompt)}
-            focusSearchSignal={searchFocusSignal}
-            onSearchFocused={() => setSearchFocusSignal(0)}
           />
         )}
 
@@ -833,6 +840,29 @@ export default function App() {
         />
       )}
       <Toaster />
+      {paletteOpen && (
+        <CommandPalette
+          threads={threads}
+          projects={projects}
+          actions={paletteActions}
+          onSelectThread={(threadId) => {
+            setPaletteOpen(false)
+            handleSelectThread(threadId)
+          }}
+          onSelectProject={(projectId) => {
+            setPaletteOpen(false)
+            handleSelectProject(projectId)
+          }}
+          onAction={(id: PaletteActionId) => {
+            setPaletteOpen(false)
+            if (id === 'new-chat') void handleNewChat()
+            else if (id === 'new-session') setOpenCodeModal(true)
+            else if (id === 'add-project') setAddProjectOpen(true)
+            else setView({ kind: 'settings' })
+          }}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
       {shortcutsOpen && (
         <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />
       )}

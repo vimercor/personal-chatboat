@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
 import { HomeView } from './HomeView'
 import { STARTERS } from '../lib/starters'
 import type { Folder, Project, Thread } from '../types'
@@ -105,14 +104,6 @@ function setup(overrides: Partial<Parameters<typeof HomeView>[0]> = {}) {
 beforeEach(cleanup)
 
 describe('HomeView', () => {
-  it('focuses the search input when asked', () => {
-    setup({ focusSearchSignal: 1 })
-
-    expect(document.activeElement).toBe(
-      screen.getByRole('searchbox', { name: 'Search sessions' }),
-    )
-  })
-
   it('test_lists_sessions_with_project_labels_and_groups', () => {
     setup()
 
@@ -521,31 +512,5 @@ describe('HomeView', () => {
         starter.prompt,
       )
     })
-  })
-
-  it('test_focus_signal_waits_for_the_search_to_exist', () => {
-    // setup() renders once; start over to hold the zero-state, then end it.
-    const props = setup({
-      threads: [],
-      projects: [],
-      recentThreadIds: [],
-    })
-    cleanup()
-    function PendingSearch({ sessions }: { sessions: Thread[] }) {
-      const [pending, setPending] = useState(1)
-      return <HomeView {...props} threads={sessions} focusSearchSignal={pending}
-        onSearchFocused={() => setPending(0)} />
-    }
-    const { rerender } = render(<PendingSearch sessions={[]} />)
-
-    // Nothing to focus on the zero-state, so the signal stays pending.
-    expect(document.activeElement).toBe(document.body)
-    rerender(<PendingSearch sessions={threads} />)
-    expect(document.activeElement).toBe(
-      screen.getByRole('searchbox', { name: 'Search sessions' }),
-    )
-    rerender(<PendingSearch sessions={[]} />)
-    rerender(<PendingSearch sessions={threads} />)
-    expect(document.activeElement).not.toBe(screen.getByRole('searchbox'))
   })
 })

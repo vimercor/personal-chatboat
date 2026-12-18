@@ -1,5 +1,5 @@
 /** Home: zero-state hero, recent threads, project cards, and sessions grouped by date or folder. */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { formatRelativeTime, groupThreads } from '../lib/dates'
 import { STARTERS } from '../lib/starters'
 import type { Folder, Project, Thread } from '../types'
@@ -32,9 +32,6 @@ export interface HomeViewProps {
   onAddProject: () => void
   /** Starts a new chat from a zero-state starter, with its prompt prefilled. */
   onStartStarter: (prompt: string) => void
-  /** Bump to focus the search field (Mod+K). */
-  focusSearchSignal?: number
-  onSearchFocused?: () => void
 }
 
 function newestFirst(threads: Thread[]): Thread[] {
@@ -68,8 +65,6 @@ export function HomeView({
   onSelectProject,
   onAddProject,
   onStartStarter,
-  focusSearchSignal,
-  onSearchFocused,
 }: HomeViewProps) {
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
@@ -77,15 +72,6 @@ export function HomeView({
   // hero takes the page until a thread or a project exists.
   const zeroState = threads.length === 0 && projects.length === 0
 
-  // A focus signal is taken whenever the field is there to take it: on the
-  // zero-state the search is not rendered, so the signal sent before the first
-  // thread or project arrives waits for it.
-  useEffect(() => {
-    const input = searchRef.current
-    if (!focusSearchSignal || !input) return
-    input.focus()
-    if (document.activeElement === input) onSearchFocused?.()
-  }, [focusSearchSignal, onSearchFocused, status, zeroState])
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [folderName, setFolderName] = useState('')

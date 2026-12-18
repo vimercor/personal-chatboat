@@ -986,27 +986,120 @@ describe('App', () => {
     expect((box as HTMLTextAreaElement).value).toBe('restored text')
   })
 
-  it('consumes Mod+K before leaving Home and returning from a session', async () => {
+  it('opens the command palette with Mod+K and closes it with Escape', async () => {
     const { listAgents } = await import('./api/agents')
-    const { listThreads, getMessages } = await import('./api/threads')
-    vi.mocked(getMessages).mockResolvedValue([message])
+    const { listThreads } = await import('./api/threads')
     vi.mocked(listAgents).mockResolvedValue([agent])
     vi.mocked(listThreads).mockResolvedValue([thread])
 
     render(<App />)
+    await screen.findByText('First thread')
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
 
+    const palette = await screen.findByRole('dialog', { name: 'Command palette' })
+    expect(within(palette).getByRole('option', { name: /First thread/ })).toBeTruthy()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole('searchbox', { name: 'Search sessions' }),
-      ),
+      expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull(),
     )
-    await userEvent.click(screen.getByText(thread.title))
+  })
+
+  it('opens the palette from a session and jumps to another session', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([
+      thread,
+      { ...thread, id: 11, title: 'Second thread' },
+    ])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    vi.mocked(getMessages).mockClear()
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
     await screen.findByText(message.content)
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
-    expect(document.activeElement).not.toBe(screen.getByRole('searchbox'))
+
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
-    expect(document.activeElement).toBe(screen.getByRole('searchbox'))
+    const palette = await screen.findByRole('dialog', { name: 'Command palette' })
+    await userEvent.click(within(palette).getByRole('option', { name: /Second thread/ }))
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull(),
+    )
+    await waitFor(() => expect(vi.mocked(getMessages)).toHaveBeenCalledWith(11))
+  })
+
+  it('runs New chat from the palette', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, createThread } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(createThread).mockResolvedValue({ ...thread, id: 12 })
+    vi.mocked(createThread).mockClear()
+
+    render(<App />)
+    await screen.findByText('First thread')
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+
+    const palette = await screen.findByRole('dialog', { name: 'Command palette' })
+    await userEvent.click(within(palette).getByRole('option', { name: 'New chat' }))
+
+    await waitFor(() => expect(vi.mocked(createThread)).toHaveBeenCalled())
+  })
+
+  it('keeps a streaming run alive when Escape closes the palette', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { streamChat } = await import('./api/chat')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    vi.mocked(streamChat).mockImplementation(
+      (_tid: number, _text: string, signal?: AbortSignal) =>
+        blockingGen(
+          [
+            { type: 'RUN_STARTED', runId: 'r1' },
+            { type: 'TEXT_MESSAGE_START', messageId: 101 },
+            { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'Partial reply' },
+          ],
+          signal as AbortSignal,
+        ),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const textarea = await screen.findByPlaceholderText('Ask anything…')
+    fireEvent.change(textarea, { target: { value: 'hello' } })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+    await screen.findByText('hello')
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    await screen.findByRole('dialog', { name: 'Command palette' })
+    fireEvent.keyDown(window, { key: 'Escape' })
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull(),
+    )
+    // The run is still streaming: Stop is still offered.
+    expect(screen.getByRole('button', { name: /stop/i })).toBeTruthy()
+  })
+
+  it('does not start a chat with Alt+N while the palette is open', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, createThread } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(createThread).mockClear()
+
+    render(<App />)
+    await screen.findByText('First thread')
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    await screen.findByRole('dialog', { name: 'Command palette' })
+
+    fireEvent.keyDown(window, { key: 'n', altKey: true })
+
+    expect(vi.mocked(createThread)).not.toHaveBeenCalled()
   })
 
   it('opens shortcut help with ? and from the Help view', async () => {
