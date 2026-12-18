@@ -95,8 +95,8 @@ Phase A froze.
   - unfiled scope: `Home / <project> / Unfiled`, same rules.
 - Parents render at `text-sm` in `--ink-muted`, separators `/` in `--ink-faint`,
   current segment `text-base font-medium` in `--ink`.
-- Wrapped in `<nav aria-label="Breadcrumb">` with an ordered list; current
-  segment carries `aria-current="page"`.
+- Wrapped in `<nav aria-label="Breadcrumb">` with an ordered list; the current
+  segment is an `<h1>`, not a link, so no `aria-current` is needed.
 - The current segment is the `<h1>`, not plain text: existing App tests assert
   `heading "Sessions"` (`App.test.tsx:826`) and `heading "<project>"`
   (`App.test.tsx:614`), and a page-level heading is the right structure. Parents
