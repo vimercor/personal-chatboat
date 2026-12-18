@@ -54,6 +54,12 @@
   --radius-sm: 0.25rem;
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
+
+  /* Home chrome (sizes only — colours stay in the theme blocks) */
+  --text-hero: 2.25rem;
+  --text-section: 1.125rem;
+  --radius-card: 1rem;
+  --radius-tile: 0.625rem;
 }
 
 /* Text-size preference scales every rem-based dimension. */
@@ -227,6 +233,39 @@ body {
 .markdown hr {
   border: 0;
   border-top: 1px solid var(--divider);
+}
+
+/* Home cards: Continue and project cards share one chrome. */
+.card {
+  background-color: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-card);
+  box-shadow: 0 1px 2px var(--shadow);
+  transition: transform 150ms ease-out, box-shadow 150ms ease-out;
+}
+
+.card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px var(--shadow);
+}
+
+.card-tile {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: var(--radius-tile);
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.section-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-faint);
 }
 
 /* Slim chat header above the conversation. */
@@ -447,6 +486,12 @@ body {
   .msg-menu-trigger,
   .codeblock-copy {
     transition: none;
+  }
+  .card {
+    transition: none;
+  }
+  .card:hover {
+    transform: none;
   }
 }
 
