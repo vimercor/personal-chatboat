@@ -533,8 +533,9 @@ describe('App', () => {
     await waitFor(() => {
       expect(vi.mocked(addProject)).toHaveBeenCalledWith('/sandbox/project-a')
     })
-    // Home now filters on the new project.
-    expect(await screen.findByText('/sandbox/project-a')).toBeTruthy()
+    // Home now filters on the new project; its path lives on the breadcrumb.
+    const crumb = await screen.findByRole('heading', { name: 'project-a' })
+    expect(crumb.getAttribute('title')).toBe('/sandbox/project-a')
 
     // Opening the new-session modal preselects the filtered project folder.
     await userEvent.click(screen.getByRole('button', { name: '+ New session' }))

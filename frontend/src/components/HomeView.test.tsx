@@ -129,14 +129,45 @@ describe('HomeView', () => {
     expect(screen.getByText('Folder picker work')).toBeTruthy()
     expect(screen.queryByText('Local chat about lunch')).toBeNull()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Back to Home' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
     expect(props.onClearProject).toHaveBeenCalled()
   })
 
-  it('test_back_to_home_is_only_shown_when_scoped_to_a_project', () => {
+  it('test_breadcrumb_is_absent_at_the_top_level', () => {
     setup()
 
-    expect(screen.queryByRole('button', { name: 'Back to Home' })).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Sessions' })).toBeTruthy()
+  })
+
+  it('test_breadcrumb_walks_home_project_folder', async () => {
+    const props = setup({
+      selectedProjectId: 1,
+      folderFilter: folderWork.id,
+      folders: [folderWork],
+      threads: [threadA],
+    })
+
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(trail).getByRole('button', { name: 'Home' })).toBeTruthy()
+    expect(within(trail).getByRole('button', { name: 'personal-chatbot' })).toBeTruthy()
+    expect(within(trail).getByRole('heading', { name: 'Work' })).toBeTruthy()
+
+    await userEvent.click(within(trail).getByRole('button', { name: 'personal-chatbot' }))
+    expect(props.onSelectFolder).toHaveBeenCalledWith(null)
+  })
+
+  it('test_breadcrumb_shows_unfiled_and_no_dangling_separator', () => {
+    setup({
+      selectedProjectId: 1,
+      folderFilter: 'unfiled',
+      folders: [],
+      threads: [{ ...threadA, folder_id: null, folder_name: null }],
+    })
+
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(trail).getByRole('heading', { name: 'Unfiled' })).toBeTruthy()
+    expect(within(trail).getAllByText('/')).toHaveLength(2)
   })
 
   it('test_selecting_a_session_calls_the_parent', async () => {
@@ -172,7 +203,7 @@ describe('HomeView', () => {
     expect(screen.getByText(threadA.title)).toBeTruthy()
   })
 
-  it('test_folder_filter_shows_only_that_folder_and_a_clear_chip', async () => {
+  it('test_folder_filter_shows_only_that_folder_and_a_project_crumb', async () => {
     const props = setup({
       selectedProjectId: 1,
       folderFilter: folderWork.id,
@@ -183,7 +214,8 @@ describe('HomeView', () => {
     expect(screen.getByText(threadA.title)).toBeTruthy()
     expect(screen.queryByText(threadB.title)).toBeNull()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Clear folder' }))
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    await userEvent.click(within(trail).getByRole('button', { name: 'personal-chatbot' }))
     expect(props.onSelectFolder).toHaveBeenCalledWith(null)
   })
 
@@ -319,7 +351,8 @@ describe('HomeView', () => {
     await userEvent.type(search, scope === 'folder' ? 'Other' : 'missing')
     expect(screen.getByText('No sessions match this search.')).toBeTruthy()
     expect(screen.queryByText(/^No sessions yet/)).toBeNull()
-    expect(screen.queryByRole('heading', { name: /Work/ })).toBeNull()
+    // The current folder remains in the breadcrumb; its session group is gone.
+    expect(screen.queryByRole('heading', { name: /Work/, level: 2 })).toBeNull()
     expect(screen.queryByText('Projects')).toBeNull()
     expect(screen.queryByText('Continue')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
@@ -413,8 +446,10 @@ describe('HomeView', () => {
   it('test_project_cards_are_absent_when_a_project_is_selected', () => {
     setup({ selectedProjectId: 1 })
 
-    // The path on screen is the selected project's breadcrumb, not a card.
-    expect(screen.getByText('/home/vito/code/personal-chatbot')).toBeTruthy()
+    // The path lives on the selected project's breadcrumb, not a card.
+    expect(
+      screen.getByRole('heading', { name: 'personal-chatbot' }).getAttribute('title'),
+    ).toBe('/home/vito/code/personal-chatbot')
     expect(screen.queryByText('Projects')).toBeNull()
     expect(screen.queryByRole('button', { name: /1 session/ })).toBeNull()
   })

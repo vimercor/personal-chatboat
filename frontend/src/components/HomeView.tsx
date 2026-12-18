@@ -151,6 +151,8 @@ export function HomeView({
     typeof folderFilter === 'number'
       ? (folders.find((folder) => folder.id === folderFilter) ?? null)
       : null
+  const folderLabel =
+    activeFolder?.name ?? (folderFilter === 'unfiled' ? 'Unfiled' : null)
   const unfiledVisible = scoped.filter((thread) => thread.folder_id == null)
 
   function toggle(key: string) {
@@ -192,21 +194,69 @@ export function HomeView({
     <main className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[880px] flex-col gap-[var(--space-4)] px-[var(--space-4)] py-[var(--space-6)]">
         <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)]">
-          <div className="flex min-w-0 flex-wrap items-center gap-[var(--space-2)]">
-            {selectedProject && (
-              <button
-                type="button"
-                aria-label="Back to Home"
-                className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm"
-                style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
-                onClick={onClearProject}
+          <div className="min-w-0">
+            {selectedProject ? (
+              <nav aria-label="Breadcrumb" className="min-w-0">
+                <ol className="flex min-w-0 flex-wrap items-center gap-[var(--space-1)]">
+                  <li>
+                    <button
+                      type="button"
+                      className="text-sm"
+                      style={{ color: 'var(--ink-muted)' }}
+                      onClick={onClearProject}
+                    >
+                      Home
+                    </button>
+                  </li>
+                  <li aria-hidden="true" style={{ color: 'var(--ink-faint)' }}>
+                    /
+                  </li>
+                  <li className="min-w-0">
+                    {folderLabel ? (
+                      <button
+                        type="button"
+                        className="max-w-full truncate text-sm"
+                        style={{ color: 'var(--ink-muted)' }}
+                        title={selectedProject.path}
+                        onClick={() => onSelectFolder(null)}
+                      >
+                        {selectedProject.name}
+                      </button>
+                    ) : (
+                      <h1
+                        className="truncate text-base font-medium"
+                        style={{ color: 'var(--ink)' }}
+                        title={selectedProject.path}
+                      >
+                        {selectedProject.name}
+                      </h1>
+                    )}
+                  </li>
+                  {folderLabel && (
+                    <>
+                      <li aria-hidden="true" style={{ color: 'var(--ink-faint)' }}>
+                        /
+                      </li>
+                      <li className="min-w-0">
+                        <h1
+                          className="truncate text-base font-medium"
+                          style={{ color: 'var(--ink)' }}
+                        >
+                          {folderLabel}
+                        </h1>
+                      </li>
+                    </>
+                  )}
+                </ol>
+              </nav>
+            ) : (
+              <h1
+                className="truncate text-base font-medium"
+                style={{ color: 'var(--ink)' }}
               >
-                <span aria-hidden="true">←</span> Home
-              </button>
+                Sessions
+              </h1>
             )}
-            <h1 className="truncate text-base font-medium" style={{ color: 'var(--ink)' }}>
-              {selectedProject ? selectedProject.name : 'Sessions'}
-            </h1>
           </div>
           <div className="flex gap-[var(--space-2)]">
             <button
@@ -399,45 +449,6 @@ export function HomeView({
               </button>
             </div>
           </section>
-        )}
-
-        {selectedProject && (
-          <div
-            className="flex flex-wrap items-center gap-[var(--space-2)] text-xs"
-            style={{ color: 'var(--ink-muted)' }}
-          >
-            <span className="truncate">{selectedProject.path}</span>
-            {activeFolder && (
-              <span
-                className="flex items-center gap-[var(--space-1)] rounded-[var(--radius-sm)] border px-[var(--space-2)]"
-                style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
-              >
-                {activeFolder.name}
-                <button
-                  type="button"
-                  aria-label="Clear folder"
-                  onClick={() => onSelectFolder(null)}
-                >
-                  ×
-                </button>
-              </span>
-            )}
-            {folderFilter === 'unfiled' && (
-              <span
-                className="flex items-center gap-[var(--space-1)] rounded-[var(--radius-sm)] border px-[var(--space-2)]"
-                style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
-              >
-                Unfiled
-                <button
-                  type="button"
-                  aria-label="Clear folder"
-                  onClick={() => onSelectFolder(null)}
-                >
-                  ×
-                </button>
-              </span>
-            )}
-          </div>
         )}
 
         {searchEmpty && (
