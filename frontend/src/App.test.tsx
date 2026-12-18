@@ -171,6 +171,44 @@ describe('App', () => {
     localStorage.clear()
   })
 
+  it('waits for sessions and agent availability before offering starters', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    let resolveAgents!: (agents: Agent[]) => void
+    let resolveThreads!: (threads: Thread[]) => void
+    vi.mocked(listAgents).mockReturnValueOnce(new Promise(resolve => { resolveAgents = resolve }))
+    vi.mocked(listThreads).mockReturnValueOnce(new Promise(resolve => { resolveThreads = resolve }))
+    vi.mocked(listProjects).mockResolvedValueOnce([])
+    render(<App />)
+    expect(screen.queryByText('Nothing here yet')).toBeNull()
+    expect(screen.getByText('Loading sessions…')).toBeTruthy()
+    await act(async () => resolveThreads([]))
+    expect(screen.queryByText('Explain a snippet')).toBeNull()
+    await act(async () => resolveAgents([agent]))
+    expect(screen.getByText('Explain a snippet')).toBeTruthy()
+  })
+
+  it.each(['agents', 'threads', 'projects'] as const)('retries unavailable %s without showing starters', async (failed) => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const lists = {
+      agents: vi.mocked(listAgents).mockResolvedValue([agent]),
+      threads: vi.mocked(listThreads).mockResolvedValue([]),
+      projects: vi.mocked(listProjects).mockResolvedValue([]),
+    }
+    lists[failed].mockRejectedValueOnce(new Error('offline'))
+    render(<App />)
+    await screen.findByText('Could not load Home.')
+    expect(screen.queryByText('Nothing here yet')).toBeNull()
+    expect(screen.queryByText('Explain a snippet')).toBeNull()
+    lists.threads.mockResolvedValueOnce([thread])
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(thread.title)).toBeTruthy()
+    expect(screen.queryByText('Could not load Home.')).toBeNull()
+  })
+
   it('shows the project rail and home session list, then opens a session', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads, getMessages } = await import('./api/threads')
@@ -948,9 +986,10 @@ describe('App', () => {
     expect((box as HTMLTextAreaElement).value).toBe('restored text')
   })
 
-  it('focuses search with Mod+K', async () => {
+  it('consumes Mod+K before leaving Home and returning from a session', async () => {
     const { listAgents } = await import('./api/agents')
-    const { listThreads } = await import('./api/threads')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(getMessages).mockResolvedValue([message])
     vi.mocked(listAgents).mockResolvedValue([agent])
     vi.mocked(listThreads).mockResolvedValue([thread])
 
@@ -962,6 +1001,12 @@ describe('App', () => {
         screen.getByRole('searchbox', { name: 'Search sessions' }),
       ),
     )
+    await userEvent.click(screen.getByText(thread.title))
+    await screen.findByText(message.content)
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    expect(document.activeElement).not.toBe(screen.getByRole('searchbox'))
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'))
   })
 
   it('opens shortcut help with ? and from the Help view', async () => {

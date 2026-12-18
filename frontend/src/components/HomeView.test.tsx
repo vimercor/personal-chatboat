@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { HomeView } from './HomeView'
 import { STARTERS } from '../lib/starters'
 import type { Folder, Project, Thread } from '../types'
@@ -307,6 +308,36 @@ describe('HomeView', () => {
     ).toBeTruthy()
   })
 
+  it.each(['global', 'no threads', 'project', 'grouped project', 'folder'])('clears unmatched search in %s', async (scope) => {
+    const global = scope === 'global' || scope === 'no threads'
+    const sessions = scope === 'project' ? threads : [threadA, threadB, { ...threads[1], id: 12 }]
+    const props = setup({
+      threads: scope === 'no threads' ? [] : sessions,
+      recentThreadIds: [12],
+      selectedProjectId: global ? null : project.id,
+      folders: scope === 'project' ? [] : [folderWork, folderHome],
+      folderFilter: scope === 'folder' ? folderWork.id : null,
+    })
+    const search = screen.getByRole('searchbox') as HTMLInputElement
+    await userEvent.type(search, scope === 'folder' ? 'Other' : 'missing')
+    expect(screen.getByText('No sessions match this search.')).toBeTruthy()
+    expect(screen.queryByText(/^No sessions yet/)).toBeNull()
+    expect(screen.queryByRole('heading', { name: /Work/ })).toBeNull()
+    expect(screen.queryByText('Projects')).toBeNull()
+    expect(screen.queryByText('Continue')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(search.value).toBe('')
+    expect(screen.queryByText('No sessions match this search.')).toBeNull()
+    expect(props.onClearProject).not.toHaveBeenCalled()
+    expect(props.onSelectFolder).not.toHaveBeenCalled()
+    if (global) expect(screen.getByText('Projects')).toBeTruthy()
+    if (scope === 'global') expect(screen.getByText('Continue')).toBeTruthy()
+    if (scope === 'no threads') expect(screen.getByText(emptyHomeCopy)).toBeTruthy()
+    else expect(screen.getByText(threadA.title)).toBeTruthy()
+    if (!global) expect(screen.queryByText(threads[1].title)).toBeNull()
+    if (scope === 'folder') expect(screen.queryByText(threadB.title)).toBeNull()
+  })
+
   it('test_continue_shows_at_most_three_cards', () => {
     setup({
       threads: [1, 2, 3, 4].map((id) => ({
@@ -314,12 +345,14 @@ describe('HomeView', () => {
         id,
         title: `Chat ${id}`,
       })),
-      recentThreadIds: [1, 2, 3, 4],
+      recentThreadIds: [2, 3, 1, 4],
     })
 
-    expect(screen.getByText('Chat 1')).toBeTruthy()
-    expect(screen.getByText('Chat 2')).toBeTruthy()
-    expect(screen.getByText('Chat 3')).toBeTruthy()
+    const section = screen.getByRole('heading', { name: 'Continue' }).closest('section')!
+    const buttons = within(section).getAllByRole('button')
+    expect(buttons).toHaveLength(3)
+    expect(buttons.map((button) => within(button).getByText(/^Chat \d$/).textContent))
+      .toEqual(['Chat 2', 'Chat 3', 'Chat 1'])
     // The fourth recent thread stays in the list below the strip.
     expect(
       screen.getByRole('button', { name: 'Session actions for Chat 4' }),
@@ -330,7 +363,9 @@ describe('HomeView', () => {
     const props = setup()
 
     expect(screen.getByText('/home/vito/code/personal-chatbot')).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: /1 session/ }))
+    await userEvent.click(screen.getByRole('button', {
+      name: 'personal-chatbot, /home/vito/code/personal-chatbot, 1 session, 0 folders, just now',
+    }))
     expect(props.onSelectProject).toHaveBeenCalledWith(1)
   })
 
@@ -372,12 +407,10 @@ describe('HomeView', () => {
     expect(cards.getByText('other-app')).toBeTruthy()
     expect(cards.getByText('/srv/other-app')).toBeTruthy()
     // One session and one folder read in the singular; two and none in the plural.
-    expect(
-      cards.getByText(/^1 session · 1 folder · (just now|\d+[mhd] ago)$/),
-    ).toBeTruthy()
-    expect(
-      cards.getByText(/^2 sessions · 0 folders · (just now|\d+[mhd] ago)$/),
-    ).toBeTruthy()
+    const first = within(cards.getByRole('button', { name: /^personal-chatbot/ }))
+    const second = within(cards.getByRole('button', { name: /^other-app/ }))
+    expect(first.getByText(/^1 session · 1 folder · (just now|\d+[mhd] ago)$/)).toBeTruthy()
+    expect(second.getByText(/^2 sessions · 0 folders · (just now|\d+[mhd] ago)$/)).toBeTruthy()
   })
 
   it('test_project_cards_are_absent_when_a_project_is_selected', () => {
@@ -458,6 +491,8 @@ describe('HomeView', () => {
     const props = setup({ threads: [], projects: [], recentThreadIds: [] })
 
     await userEvent.click(screen.getByRole('button', { name: 'Start a chat' }))
+    expect(props.onNewChat).toHaveBeenCalledTimes(1)
+    expect(props.onAddProject).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Add a project' }))
 
     expect(props.onNewChat).toHaveBeenCalledTimes(1)
@@ -488,16 +523,23 @@ describe('HomeView', () => {
       threads: [],
       projects: [],
       recentThreadIds: [],
-      focusSearchSignal: 1,
     })
     cleanup()
-    const { rerender } = render(<HomeView {...props} />)
+    function PendingSearch({ sessions }: { sessions: Thread[] }) {
+      const [pending, setPending] = useState(1)
+      return <HomeView {...props} threads={sessions} focusSearchSignal={pending}
+        onSearchFocused={() => setPending(0)} />
+    }
+    const { rerender } = render(<PendingSearch sessions={[]} />)
 
     // Nothing to focus on the zero-state, so the signal stays pending.
     expect(document.activeElement).toBe(document.body)
-    rerender(<HomeView {...props} threads={threads} />)
+    rerender(<PendingSearch sessions={threads} />)
     expect(document.activeElement).toBe(
       screen.getByRole('searchbox', { name: 'Search sessions' }),
     )
+    rerender(<PendingSearch sessions={[]} />)
+    rerender(<PendingSearch sessions={threads} />)
+    expect(document.activeElement).not.toBe(screen.getByRole('searchbox'))
   })
 })

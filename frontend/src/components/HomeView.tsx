@@ -6,6 +6,8 @@ import type { Folder, Project, Thread } from '../types'
 import { SessionRow } from './SessionRow'
 
 export interface HomeViewProps {
+  status?: 'loading' | 'ready' | 'error'
+  onRetry?: () => void
   threads: Thread[]
   projects: Project[]
   selectedProjectId: number | null
@@ -32,6 +34,7 @@ export interface HomeViewProps {
   onStartStarter: (prompt: string) => void
   /** Bump to focus the search field (Mod+K). */
   focusSearchSignal?: number
+  onSearchFocused?: () => void
 }
 
 function newestFirst(threads: Thread[]): Thread[] {
@@ -44,6 +47,8 @@ function newestFirst(threads: Thread[]): Thread[] {
 }
 
 export function HomeView({
+  status = 'ready',
+  onRetry,
   threads,
   projects,
   selectedProjectId,
@@ -64,6 +69,7 @@ export function HomeView({
   onAddProject,
   onStartStarter,
   focusSearchSignal,
+  onSearchFocused,
 }: HomeViewProps) {
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
@@ -75,8 +81,11 @@ export function HomeView({
   // zero-state the search is not rendered, so the signal sent before the first
   // thread or project arrives waits for it.
   useEffect(() => {
-    if (focusSearchSignal) searchRef.current?.focus()
-  }, [focusSearchSignal, zeroState])
+    const input = searchRef.current
+    if (!focusSearchSignal || !input) return
+    input.focus()
+    if (document.activeElement === input) onSearchFocused?.()
+  }, [focusSearchSignal, onSearchFocused, status, zeroState])
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [creatingFolder, setCreatingFolder] = useState(false)
   const [folderName, setFolderName] = useState('')
@@ -106,6 +115,7 @@ export function HomeView({
       )
     })
   }, [query, folderFilter, selectedProject, threads])
+  const searchEmpty = !zeroState && query.trim() !== '' && scoped.length === 0
 
   // Continue offers the last three opened threads that still exist. It hides
   // while a project, a search or a folder filter scopes the list: with none of
@@ -175,6 +185,21 @@ export function HomeView({
         error instanceof Error ? error.message : 'Could not create the folder.',
       )
     }
+  }
+
+  if (status !== 'ready') {
+    return (
+      <main className="flex flex-1 justify-center gap-[var(--space-2)] py-[var(--space-6)] text-sm" style={{ color: 'var(--ink-muted)' }}>
+        {status === 'loading' ? (
+          <p role="status">Loading sessions…</p>
+        ) : (
+          <>
+            <p role="alert">Could not load Home.</p>
+            <button type="button" className="self-start underline" onClick={onRetry}>Retry</button>
+          </>
+        )}
+      </main>
+    )
   }
 
   return (
@@ -316,9 +341,15 @@ export function HomeView({
               {projects.map((project) => {
                 const sessionCount = projectStats.sessions.get(project.id) ?? 0
                 const folderCount = projectStats.folderCount.get(project.id) ?? 0
+                const stats = [
+                  `${sessionCount} session${sessionCount === 1 ? '' : 's'}`,
+                  `${folderCount} folder${folderCount === 1 ? '' : 's'}`,
+                  formatRelativeTime(project.last_opened_at),
+                ]
                 return (
                   <button
                     key={project.id}
+                    aria-label={[project.name, project.path, ...stats].join(', ')}
                     type="button"
                     className="card flex items-start gap-[var(--space-2)] p-[var(--space-3)] text-left"
                     onClick={() => onSelectProject(project.id)}
@@ -352,9 +383,7 @@ export function HomeView({
                         className="text-xs"
                         style={{ color: 'var(--ink-faint)' }}
                       >
-                        {sessionCount} session{sessionCount === 1 ? '' : 's'} ·{' '}
-                        {folderCount} folder{folderCount === 1 ? '' : 's'} ·{' '}
-                        {formatRelativeTime(project.last_opened_at)}
+                        {stats.join(' · ')}
                       </span>
                     </span>
                   </button>
@@ -420,7 +449,16 @@ export function HomeView({
           </div>
         )}
 
-        {selectedProject && folderFilter === null && (
+        {searchEmpty && (
+          <div className="flex justify-center gap-[var(--space-2)] text-sm" style={{ color: 'var(--ink-muted)' }}>
+            <p>No sessions match this search.</p>
+            <button type="button" className="underline" onClick={() => setQuery('')}>
+              Clear search
+            </button>
+          </div>
+        )}
+
+        {!searchEmpty && selectedProject && folderFilter === null && (
           <div className="flex flex-col gap-[var(--space-2)]">
             {projectFolders.map((folder) => {
               const key = `folder-${folder.id}`
@@ -547,7 +585,7 @@ export function HomeView({
           </div>
         )}
 
-        {selectedProject && folderFilter !== null && (
+        {!searchEmpty && selectedProject && folderFilter !== null && (
           <section>
             <h2 className="section-label mb-[var(--space-1)]">
               {activeFolder ? activeFolder.name : 'Unfiled'}
@@ -571,14 +609,12 @@ export function HomeView({
 
         {!selectedProject && (
           <>
-            {!zeroState && groups.length === 0 && continueThreads.length === 0 && (
+            {!zeroState && !searchEmpty && threads.length === 0 && (
               <p
                 className="py-[var(--space-6)] text-center text-sm"
                 style={{ color: 'var(--ink-faint)' }}
               >
-                {threads.length === 0
-                  ? 'No sessions yet. Start a new session or add a project.'
-                  : 'No sessions match this search.'}
+                No sessions yet. Start a new session or add a project.
               </p>
             )}
             {groups.map((group) => (
@@ -606,7 +642,7 @@ export function HomeView({
           </>
         )}
 
-        {selectedProject &&
+        {!searchEmpty && selectedProject &&
           folderFilter === null &&
           scoped.length === 0 &&
           projectFolders.length === 0 && (

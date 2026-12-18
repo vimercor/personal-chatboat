@@ -76,6 +76,8 @@ export default function App() {
   const [agents, setAgents] = useState<Agent[]>([])
   const [threads, setThreads] = useState<Thread[]>([])
   const [projects, setProjects] = useState<Project[]>([])
+  const [homeStatus, setHomeStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [folders, setFolders] = useState<Folder[]>([])
   const [folderFilter, setFolderFilter] = useState<number | 'unfiled' | null>(null)
   const [config, setConfig] = useState<OpenCodeConfig | null>(null)
@@ -191,21 +193,28 @@ export default function App() {
     setFolders(results.flat())
   }, [])
 
-  // Initial load: agents, sessions, projects, and OpenCode config.
+  // Only a complete snapshot can establish that Home is empty.
   useEffect(() => {
-    void (async () => {
-      const [fetchedAgents, fetchedThreads, fetchedProjects] = await Promise.all([
-        listAgents().catch(() => [] as Agent[]),
-        listThreads().catch(() => [] as Thread[]),
-        listProjects().catch(() => [] as Project[]),
-      ])
-      setAgents(fetchedAgents)
-      setThreads(fetchedThreads)
-      setProjects(fetchedProjects)
-      await refreshFolders(fetchedProjects)
-      setConfig(await getOpenCodeConfig().catch(() => null))
-    })()
-  }, [refreshFolders])
+    let cancelled = false
+    void Promise.all([listAgents(), listThreads(), listProjects()]).then(
+      ([fetchedAgents, fetchedThreads, fetchedProjects]) => {
+        if (cancelled) return
+        setAgents(fetchedAgents)
+        setThreads(fetchedThreads)
+        setProjects(fetchedProjects)
+        setHomeStatus('ready')
+        void refreshFolders(fetchedProjects)
+      },
+      () => {
+        if (!cancelled) setHomeStatus('error')
+      },
+    )
+    return () => { cancelled = true }
+  }, [loadAttempt, refreshFolders])
+
+  useEffect(() => {
+    void getOpenCodeConfig().then(setConfig).catch(() => setConfig(null))
+  }, [])
 
   // Apply the cached theme immediately, then let the server value win. The
   // inline script in index.html normally did the first part before paint.
@@ -668,6 +677,11 @@ export default function App() {
         )}
         {view.kind === 'home' && (
           <HomeView
+            status={homeStatus}
+            onRetry={() => {
+              setHomeStatus('loading')
+              setLoadAttempt((attempt) => attempt + 1)
+            }}
             threads={threads}
             projects={projects}
             selectedProjectId={selectedProjectId}
@@ -692,6 +706,7 @@ export default function App() {
             onAddProject={() => setAddProjectOpen(true)}
             onStartStarter={(prompt) => void createChat(undefined, prompt)}
             focusSearchSignal={searchFocusSignal}
+            onSearchFocused={() => setSearchFocusSignal(0)}
           />
         )}
 
