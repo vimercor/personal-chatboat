@@ -652,6 +652,8 @@ export default function App() {
             setSidebarOpen(false)
           }}
           onSelectProject={handleSelectProject}
+          onNewChat={() => void handleNewChat()}
+          onNewSession={() => setOpenCodeModal(true)}
           onAddProject={() => {
             setAddProjectOpen(true)
             setSidebarOpen(false)

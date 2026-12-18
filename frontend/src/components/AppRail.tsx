@@ -14,6 +14,10 @@ export interface AppRailProps {
   selectedFolderId: number | null
   folderFilter: number | 'unfiled' | null
   onHome: () => void
+  /** Starts a local chat from the rail's intent zone. */
+  onNewChat: () => void
+  /** Opens the OpenCode session dialog from the rail's intent zone. */
+  onNewSession: () => void
   onSelectProject: (projectId: number | null) => void
   onAddProject: () => void
   onSettings: () => void
@@ -40,6 +44,8 @@ export function AppRail({
   selectedFolderId,
   folderFilter,
   onHome,
+  onNewChat,
+  onNewSession,
   onSelectProject,
   onAddProject,
   onSettings,
@@ -100,6 +106,29 @@ export function AppRail({
       className="flex h-full w-[240px] shrink-0 flex-col border-r p-[var(--space-2)]"
       style={{ backgroundColor: 'var(--sidebar)', borderColor: 'var(--edge)' }}
     >
+      <div className="mb-[var(--space-1)] flex flex-col gap-[1px]">
+        <button
+          type="button"
+          className={itemClass}
+          style={{ color: 'var(--ink)' }}
+          onClick={onNewChat}
+        >
+          <span aria-hidden="true" style={{ color: 'var(--ink-faint)' }}>
+            +
+          </span>
+          <span className="truncate">New chat</span>
+        </button>
+        <button
+          type="button"
+          className={itemClass}
+          style={{ color: 'var(--accent)' }}
+          onClick={onNewSession}
+        >
+          <span aria-hidden="true">+</span>
+          <span className="truncate">New session</span>
+        </button>
+      </div>
+
       <div className="mb-[var(--space-2)] flex items-center justify-between px-[var(--space-1)]">
         <button
           type="button"

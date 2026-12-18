@@ -42,6 +42,8 @@ function setup(overrides: Partial<Parameters<typeof AppRail>[0]> = {}) {
     selectedFolderId: null,
     folderFilter: null,
     onHome: vi.fn(),
+    onNewChat: vi.fn(),
+    onNewSession: vi.fn(),
     onSelectProject: vi.fn(),
     onAddProject: vi.fn(),
     onSettings: vi.fn(),
@@ -207,5 +209,26 @@ describe('AppRail', () => {
     await userEvent.clear(input)
     await userEvent.type(input, 'Inbox{Enter}')
     expect(props.onRenameFolder).toHaveBeenCalledWith(folderA.id, 'Inbox')
+  })
+
+  it('test_intent_zone_starts_a_chat_and_a_session', async () => {
+    const props = setup()
+
+    await userEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    await userEvent.click(screen.getByRole('button', { name: 'New session' }))
+
+    expect(props.onNewChat).toHaveBeenCalled()
+    expect(props.onNewSession).toHaveBeenCalled()
+  })
+
+  it('test_intent_zone_sits_above_the_projects_heading', () => {
+    setup()
+
+    const intent = screen.getByRole('button', { name: 'New chat' })
+    const heading = screen.getByRole('heading', { name: 'Projects' })
+
+    expect(
+      intent.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 })
