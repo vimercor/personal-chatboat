@@ -1,7 +1,7 @@
 # Home-first restyle — design
 
 Date: 2026-12-18
-Status: draft, awaiting approval
+Status: draft — builder check resolved, awaiting owner approval
 
 ## Intent / why
 
@@ -24,8 +24,8 @@ checklist, tooltips or coach marks anywhere in this design.
 ## Goals — Phase A
 
 - Home reads as a front page: greeting + primary action, a "Continue" strip,
-  project cards, a starters grid, then all sessions.
-- A zero-state that offers intent (starter recipes) instead of an apology.
+  project cards, three starter buttons, then all sessions.
+- A zero-state that offers intent (three starter recipes) instead of an apology.
 - A visual scale upgrade: display type, card chrome, larger radii on cards only,
   accent-soft icon tiles. Existing colour tokens only.
 - The chat view is untouched.
@@ -47,7 +47,7 @@ Phase A has shipped.
 ## Anti-goals
 
 - Pushing the session list below the fold on a normal launch.
-- A starters grid on every visit. It belongs to the empty case.
+- Starter recipes on every visit. They belong to the true zero-state.
 - Card airiness leaking into chat. The dense `h-8` session rows and 945px
   reading column are correct and stay.
 - A raw colour literal anywhere in TSX (the theme guard fails the build).
@@ -71,7 +71,7 @@ Phase A has shipped.
    Mod+K command palette. Most coherent, but the palette is a new component with
    keybind routing, and the nav it replaces is nav the owner already knows.
    Deferred to Phase B, not rejected.
-3. **Home-first.** Sectioned home, starter grid, project cards, visual pass.
+3. **Home-first.** Sectioned home, starter buttons, project cards, visual pass.
    Leaves navigation alone. **Chosen** — it fixes the actual blank-slate problem
    and spends nothing on rebuilding navigation that already works.
 
@@ -89,8 +89,9 @@ Add to `:root` only (sizes and radii, not colours):
 
 Leave `--radius-sm/md/lg` untouched so chat bubbles and controls do not shift.
 
-Add shared component classes in `@layer components`, since three card types need
-identical chrome:
+Add shared component classes as plain CSS rules, since three card types need
+identical chrome. `index.css` has no `@layer` blocks today — the existing
+`.markdown` rules are written the same way — so these follow that pattern:
 
 - `.card` — `var(--surface)` background, 1px `var(--edge)` border,
   `var(--radius-card)`, `0 1px 2px var(--shadow)`, 150ms ease-out transition on
@@ -111,17 +112,50 @@ card grids room. Order, top to bottom:
 | Section | Rendered when | Contents |
 |---|---|---|
 | Header | always | Title (`Sessions` / project name) + New chat / New session, as today |
-| Zero-state hero | `threads.length === 0 && projects.length === 0` | `--text-hero` greeting, one line of plain copy, two CTAs: Start a chat, Add a project |
-| Continue | no project selected, no query, no folder filter, and `scoped.length > 0` | 3 most recent threads as cards |
-| Projects | no project selected, no query, `projects.length > 0` | Project cards, 2-up, plus an "Add project" dashed card |
-| Starters | `scoped.length === 0` | Starter grid |
-| Sessions | always | Existing date groups / folder groups / scoped folder list |
+| Search | always except the true zero-state | The existing input, directly under the header |
+| Zero-state hero | `threads.length === 0 && projects.length === 0` | `--text-hero` greeting, one line of plain copy, two CTAs (Start a chat, Add a project) and three starter buttons |
+| Continue | no project selected, no query, no folder filter, and at least one recent id survives the scope filter | 3 last-opened threads as cards |
+| Projects | no project selected, no query, `projects.length > 0` | Project cards, 2-up, plus an "Add project" dashed card. Every project, no cap |
+| Sessions | always | Existing date groups / folder groups / scoped folder list, minus the threads Continue is showing |
 | Search empty | `scoped.length === 0 && query !== ''` | "No sessions match this search." + a Clear search button |
 
 The zero-state hero is the only place `--text-hero` is used. On every other
 launch the page opens on the Continue strip, so the list stays near the top.
 
+Starters appear nowhere else: an empty project and an empty folder keep their
+existing empty states, and a search with no matches gets the one-line message.
+The Continue/Sessions split is the only dedupe: while Continue is visible its
+three threads are removed from the list below; when Continue is hidden (a
+project is selected, a query is typed, a folder filter is on) nothing is removed
+and the full list renders.
+
 ### 3. Continue strip
+
+`created_at` is when a thread was *started*, not when it was last touched, so it
+cannot answer "where was I". Continue therefore reads a small local history of
+opened threads. New `src/lib/recentThreads.ts`, modelled on `lib/drafts.ts`:
+
+```ts
+export const RECENT_STORAGE_KEY = 'chatbot.recent-threads'
+export const RECENT_LIMIT = 12
+export function readRecent(): number[]
+export function writeRecent(ids: number[]): void
+export function pushRecent(ids: number[], threadId: number): number[]
+```
+
+`pushRecent` moves the id to the front, de-duplicates and truncates to
+`RECENT_LIMIT`. `readRecent` sanitises the way `readDrafts` does (integers only,
+ignore anything else) and returns `[]` on storage failure, so the section
+disappears instead of breaking Home.
+
+App records in one place, not three: an effect on `view` writes `view.threadId`
+whenever `view.kind === 'session'`. That covers rail clicks, `handleNewChat`,
+starter buttons and OpenCode creation without any call site remembering to.
+
+`HomeView` takes `recentThreadIds: number[]` as a prop and never reads
+localStorage itself, which keeps it testable. Continue cards are the first three
+ids that still exist in `threads` and survive the current scope filter; ids for
+deleted threads are skipped on read, so the history self-heals.
 
 Data comes from `Thread` as it exists: `title`, `project_name`, `engine`,
 `created_at`. There is no last-message field, so **no snippet** — that is a
@@ -129,8 +163,7 @@ backend change and out of scope.
 
 Each card is a button: title clamped to two lines, then a meta row with the
 project name (when present), an `OpenCode` chip when `engine === 'opencode'`,
-and `formatRelativeTime(created_at)`. Sorting reuses the existing `newestFirst`
-helper. Click calls `onSelectThread(thread.id)`.
+and `formatRelativeTime(created_at)`. Click calls `onSelectThread(thread.id)`.
 
 Cards wrap on narrow widths; no horizontal scroller.
 
@@ -147,34 +180,40 @@ wires to the existing add-project modal (`setAddProjectOpen(true)`).
 Project cards are an information change only; the rail keeps its current tree
 until Phase B.
 
-### 5. Starter grid
+### 5. Starter buttons
 
-New `src/lib/starters.ts`:
+Three plain text buttons inside the zero-state hero. No card grid, no icon
+tiles, no separate component — they are three `<button>`s in `HomeView`.
+
+New `src/lib/starters.ts` holds the data:
 
 ```ts
 export interface Starter {
   id: string
-  title: string
-  description: string
+  /** Button label. */
+  label: string
+  /** Full prompt dropped into the composer. */
   prompt: string
-  /** Inline SVG path data, 24×24 viewBox, stroke-based. */
-  icon: string
 }
-export const STARTERS: Starter[] = [ /* six entries */ ]
+export const STARTERS: Starter[] = [ /* three entries */ ]
 ```
 
-Six recipes, each a local-chat prompt: *Explain this codebase*, *Review my
-diff*, *Draft a commit message*, *Summarize this folder*, *Plan a refactor*,
-*Find where something is defined*.
+Local chats have no workspace, no file access and no tools, so the recipes have
+to be things a plain chat can answer from what you paste:
 
-New `src/components/StarterGrid.tsx`: props `{ onStart(prompt): void }`; two-up
-grid of whole-card `<button>`s, each with an icon tile, title and one-line
-description.
+- **Explain a snippet** — paste code, get it walked through.
+- **Review a diff** — paste a diff, get problems and open questions.
+- **Draft a commit message** — describe the change, get a subject and body.
+
+Nothing renders outside the true zero-state. An empty project or folder keeps its
+existing empty state and its "+ New session" path, which is the project-scoped
+action that actually has a workspace.
 
 Wiring in `App.tsx`: extract the body of `handleNewChat` into
 `createChat(agent?, initialDraft?)` and keep `handleNewChat` as a thin wrapper so
-`onAgentClick` and the shortcut keep working. When `initialDraft` is given,
-after `createThread` succeeds:
+`onAgentClick` and the shortcut keep working. `HomeView` gets an
+`onStartStarter(prompt)` prop that App wires to `createChat(undefined, prompt)`.
+When `initialDraft` is given, after `createThread` succeeds:
 
 ```ts
 setDrafts((prev) => {
@@ -188,24 +227,23 @@ Drafts are already keyed by thread id and `draft` is derived from
 `drafts[String(activeThreadId)]`, so the composer shows the prompt with no
 backend involvement and no new state.
 
-If no agent exists, the existing path opens the agent modal; starters behave the
-same and get no special case.
-
 Starters create **local chats**. OpenCode sessions need a workspace/folder and
-stay behind "+ New session". This is deliberate and stated in the UI copy only
-implicitly (the starters live under Home, not under a project).
+stay behind "+ New session". If no agent exists at all, the existing path opens
+the agent modal and the prompt is dropped; accepted rather than adding
+pending-prompt state for a case that does not occur on this machine.
 
 ### 6. Empty states
 
-- True zero-state (`0 threads, 0 projects`): hero + two CTAs + starter grid.
+- True zero-state (`0 threads, 0 projects`): hero, two CTAs, three starter
+  buttons. The search input is hidden here — there is nothing to search.
 - Project with no sessions: project name, path and folder chips as today, then
-  the starter grid.
-- Folder with no sessions: the existing section header and an empty list; no
-  grid, because starters are not folder-scoped.
-- Search with no matches: one line plus Clear search. No grid.
+  the existing "No sessions yet. Start a new session or make a folder." copy.
+- Folder with no sessions: the existing section header and an empty list.
+- Search with no matches: one line plus Clear search.
+- Home with threads but an empty scope: unchanged from today.
 
-Copy is plain and lowercase-free of marketing voice: "Nothing here yet",
-"Start a chat", "Add a project".
+Copy is plain and free of marketing voice: "Nothing here yet", "Start a chat",
+"Add a project".
 
 ### 7. Visual pass
 
@@ -214,8 +252,8 @@ Copy is plain and lowercase-free of marketing voice: "Nothing here yet",
   `.section-label`.
 - **Cards.** `.card` as above. Session rows are **not** cards; they stay flat
   rows inside their group, because 20 bordered cards in a list reads as noise.
-- **Icon tiles.** `.card-tile` on starters and project cards. Project cards use
-  a folder glyph; starters use their own glyph.
+- **Icon tiles.** `.card-tile` on project cards only, with a folder glyph.
+  Starters are text buttons; a glyph row there would add chrome for no gain.
 - **Accent discipline.** `--accent` only for the primary CTA, the active nav
   item, focus rings, and icon glyphs. `--accent-soft` only for icon tiles and
   the zero-state backdrop.
@@ -227,21 +265,52 @@ Copy is plain and lowercase-free of marketing voice: "Nothing here yet",
 
 ### 8. Tests
 
-- `HomeView.test.tsx`: Continue strip appears only when eligible; project cards
-  render and select; starters render on empty scope and call `onStart` with the
-  recipe prompt; search-empty state has a working Clear search.
-- New `StarterGrid.test.tsx`: six cards render; clicking passes that card's
-  prompt.
-- New `starters.test.ts`: unique ids, non-empty title/description/prompt.
+- `HomeView.test.tsx`: Continue appears only when eligible and only shows
+  last-opened ids that still exist; continued threads are absent from the list
+  below while it is visible and present again once it hides; project cards render
+  and select; starter buttons render only on the true zero-state and call
+  `onStartStarter` with the right prompt; search-empty has a working Clear search.
+- New `starters.test.ts`: three entries, unique ids, non-empty label and prompt.
+- New `recentThreads.test.ts`: `pushRecent` moves to front, de-dupes and
+  truncates; `readRecent` tolerates garbage and storage failure.
 - `App.test.tsx`: clicking a starter creates a thread and prefills the draft
-  (mock `createThread`).
+  (mock `createThread`); opening a session writes it to the recent history.
+- Existing `findByText('First thread')` style assertions become ambiguous once a
+  title can appear as both a Continue card and a row — scope those queries with
+  `within(...)` rather than loosening them.
 - Both guard tests stay green because no colour tokens and no literals are added.
+
+## Resolved after builder check
+
+A fresh reader of this document raised four things. Two needed the owner and are
+settled in the sections above: Continue reads a last-opened history, and starters
+are three plain buttons on the true zero-state only. The rest are decided here so
+the plan does not have to guess:
+
+- **Projects grid is uncapped.** Every project renders. Capping needs local state,
+  a "show all" control and a test to solve a problem a personal install has not
+  produced; revisit if the grid ever exceeds two rows.
+- **Search sits directly under the header** and is hidden only on the true
+  zero-state. It filters `scoped`, which feeds Continue and Sessions, so it has to
+  be above them; on the true zero-state there is nothing to search and the hero
+  owns the page. `focusSearchSignal` (Mod+K) still lands on it.
+- **Starters render condition** is the true zero-state alone:
+  `threads.length === 0 && projects.length === 0`. The earlier table row
+  (`scoped.length === 0`) was wrong — it was also true for an empty search and an
+  empty folder, which §6 explicitly rules out.
+- **Dedupe applies only while Continue is visible.** With a query, a project or a
+  folder filter active, Continue hides and every row renders.
+- **Card hover motion** uses the existing `@media (prefers-reduced-motion:
+  reduce)` block at `index.css:443`, not the TS helper — the helper is for
+  JS-driven motion.
+- **No-agent fallback** is accepted as-is: the starter prompt is dropped if the
+  agent modal opens.
 
 ## Left to the builder
 
-- Exact starter copy and SVG paths.
-- Whether `.card` lives in `@layer components` or a `Card.tsx` wrapper. Classes
-  are chosen here; switch if the tests read better with a component.
+- Exact starter labels and prompts.
+- Whether `.card` stays a CSS class or becomes a `Card.tsx` wrapper. Classes are
+  chosen here; switch if the tests read better with a component.
 - Continue strip as three cards that wrap (chosen) versus a scroller on narrow
   widths.
 - Motion timing beyond the 150ms default.
