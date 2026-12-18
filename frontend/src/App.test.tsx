@@ -3,6 +3,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen, waitFor, fireEvent, act, cleanup, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach } from 'vitest'
+import { StrictMode } from 'react'
 import App from './App'
 import { ApiError } from './api/client'
 import { readDrafts } from './lib/drafts'
@@ -1067,6 +1068,115 @@ describe('App', () => {
     expect(JSON.parse(localStorage.getItem('chatbot.drafts')!)).toEqual({
       '11': 'second',
     })
+  })
+
+  it('test_typing_in_the_composer_persists_the_draft', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+
+    await userEvent.type(box, 'typed note')
+
+    expect((box as HTMLTextAreaElement).value).toBe('typed note')
+    expect(readDrafts()).toEqual({ '10': 'typed note' })
+  })
+
+  it('test_starter_prompt_reaches_storage_and_the_composer', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, createThread, getMessages } =
+      await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(createThread).mockResolvedValue({ ...thread, id: 44 })
+
+    render(<App />)
+
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Explain a snippet' }),
+    )
+
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+    expect((box as HTMLTextAreaElement).value).toBe(STARTERS[0].prompt)
+    expect(readDrafts()).toEqual({ '44': STARTERS[0].prompt })
+  })
+
+  it('test_one_committed_draft_change_is_one_storage_write', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    localStorage.setItem(
+      'chatbot.drafts',
+      JSON.stringify({ '10': 'restored' }),
+    )
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    const draftWrites = () =>
+      setItem.mock.calls.filter(([key]) => key === 'chatbot.drafts').length
+
+    // StrictMode is how the app mounts in development: it calls updater
+    // functions twice, so a storage write inside one shows up as a duplicate.
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+    await screen.findByText('First thread')
+
+    // The drafts were just read into state; nothing is written back until
+    // one of them changes.
+    expect(draftWrites()).toBe(0)
+    await userEvent.click(screen.getByText('First thread'))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+    expect((box as HTMLTextAreaElement).value).toBe('restored')
+    expect(draftWrites()).toBe(0)
+
+    await userEvent.type(box, '!')
+    expect((box as HTMLTextAreaElement).value).toBe('restored!')
+    expect(draftWrites()).toBe(1)
+    expect(readDrafts()).toEqual({ '10': 'restored!' })
+    setItem.mockRestore()
+  })
+
+  it('test_one_committed_starter_prompt_is_one_storage_write', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, createThread, getMessages } =
+      await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(createThread).mockResolvedValue({ ...thread, id: 45 })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    const draftWrites = () =>
+      setItem.mock.calls.filter(([key]) => key === 'chatbot.drafts').length
+
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Review a diff' }),
+    )
+
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+    expect((box as HTMLTextAreaElement).value).toBe(STARTERS[1].prompt)
+    expect(draftWrites()).toBe(1)
+    expect(readDrafts()).toEqual({ '45': STARTERS[1].prompt })
+    setItem.mockRestore()
   })
 })
 

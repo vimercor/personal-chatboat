@@ -105,14 +105,20 @@ export default function App() {
   const activeThreadId = view.kind === 'session' ? view.threadId : null
   const draft =
     activeThreadId === null ? '' : (drafts[String(activeThreadId)] ?? '')
+  // Drafts are persisted from the state React committed, never from inside an
+  // updater: updaters must stay pure, and in development StrictMode calls them
+  // twice. The ref is the last state written; it starts as what was just read,
+  // so nothing is written back until a draft changes.
+  const persistedDrafts = useRef(drafts)
+  useEffect(() => {
+    if (drafts === persistedDrafts.current) return
+    writeDrafts(drafts)
+    persistedDrafts.current = drafts
+  }, [drafts])
   const handleDraftChange = useCallback(
     (text: string) => {
       if (activeThreadId === null) return
-      setDrafts((prev) => {
-        const next = setDraft(prev, activeThreadId, text)
-        writeDrafts(next)
-        return next
-      })
+      setDrafts((prev) => setDraft(prev, activeThreadId, text))
     },
     [activeThreadId],
   )
@@ -295,11 +301,7 @@ export default function App() {
         const thread = await createThread(chosen.id)
         await refreshThreads()
         if (initialDraft) {
-          setDrafts((prev) => {
-            const next = setDraft(prev, thread.id, initialDraft)
-            writeDrafts(next)
-            return next
-          })
+          setDrafts((prev) => setDraft(prev, thread.id, initialDraft))
         }
         setView({ kind: 'session', threadId: thread.id })
         setSidebarOpen(false)
