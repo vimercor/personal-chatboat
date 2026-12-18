@@ -223,14 +223,18 @@ export default function App() {
 
   // Record every opened session in one place, so the rail, new chats and
   // OpenCode creation all feed the Continue strip without each remembering to.
+  // Each run either stops without touching the state or puts `view.threadId`
+  // at the front of it, so the re-render it causes stops at the first check.
   useEffect(() => {
     if (view.kind !== 'session') return
-    setRecentThreadIds((prev) => {
-      const next = pushRecent(prev, view.threadId)
-      writeRecent(next)
-      return next
-    })
-  }, [view])
+    if (recentThreadIds[0] === view.threadId) return
+    const next = pushRecent(recentThreadIds, view.threadId)
+    // An id the history cannot hold is dropped by pushRecent. Recording it
+    // would change nothing but the array's identity, and re-run this for ever.
+    if (next[0] !== view.threadId) return
+    writeRecent(next)
+    setRecentThreadIds(next)
+  }, [view, recentThreadIds])
 
   const handleFontSizeChange = useCallback((next: FontSize) => {
     applyFontSize(next)

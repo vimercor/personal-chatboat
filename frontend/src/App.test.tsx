@@ -1,6 +1,6 @@
 /** Smoke test: the composed app renders sidebar, chat view, and composer together. */
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, waitFor, fireEvent, act, cleanup } from '@testing-library/react'
+import { render, screen, waitFor, fireEvent, act, cleanup, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach } from 'vitest'
 import App from './App'
@@ -157,6 +157,11 @@ const message: Message = {
   created_at: '2026-01-01T00:00:01Z',
 }
 
+/** The opened-thread history as the app persisted it; null when nothing was. */
+function readRecentIds(): number[] | null {
+  return JSON.parse(localStorage.getItem('chatbot.recent-threads') ?? 'null')
+}
+
 describe('App', () => {
   beforeEach(() => {
     cleanup()
@@ -198,15 +203,87 @@ describe('App', () => {
     await userEvent.click(await screen.findByText('First thread'))
 
     await waitFor(() => {
-      expect(
-        JSON.parse(localStorage.getItem('chatbot.recent-threads')!),
-      ).toEqual([10])
+      expect(readRecentIds()).toEqual([10])
     })
 
-    // Back home, the opened thread is offered once more, as a Continue card.
+    // Back home, the opened thread is offered again as a Continue card, and
+    // only there: its session row, with the actions menu, is gone.
     await userEvent.click(screen.getByRole('button', { name: 'Home' }))
-    expect(await screen.findByRole('heading', { name: 'Continue' })).toBeTruthy()
-    expect(screen.getAllByText('First thread')).toHaveLength(1)
+    const main = within(screen.getByRole('main'))
+    const heading = main.getByRole('heading', { name: 'Continue' })
+    const strip = heading.closest('section')
+    if (!strip) throw new Error('The Continue heading is not inside a section')
+    expect(
+      within(strip).getByRole('button', { name: /First thread/ }),
+    ).toBeTruthy()
+    expect(main.getAllByText('First thread')).toHaveLength(1)
+    expect(
+      main.queryByRole('button', { name: 'Session actions for First thread' }),
+    ).toBeNull()
+  })
+
+  it('test_reopening_a_session_moves_it_to_the_front_without_duplicating', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([
+      thread,
+      { ...thread, id: 11, title: 'Second thread' },
+    ])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    const recentWrites = () =>
+      setItem.mock.calls.filter(
+        ([key]) => key === 'chatbot.recent-threads',
+      ).length
+
+    render(<App />)
+
+    await userEvent.click(await screen.findByText('First thread'))
+    await waitFor(() => expect(readRecentIds()).toEqual([10]))
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(await screen.findByText('Second thread'))
+    await waitFor(() => expect(readRecentIds()).toEqual([11, 10]))
+
+    // Back home both are Continue cards. Reopening the older one moves its id
+    // to the front instead of adding a second copy.
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(
+      await within(screen.getByRole('main')).findByRole('button', {
+        name: /First thread/,
+      }),
+    )
+    await waitFor(() => expect(readRecentIds()).toEqual([10, 11]))
+    expect(recentWrites()).toBe(3)
+
+    // Reopening the session already at the front records nothing more: the
+    // effect settles instead of feeding itself another render.
+    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(
+      within(screen.getByRole('main')).getByRole('button', {
+        name: /First thread/,
+      }),
+    )
+    expect(readRecentIds()).toEqual([10, 11])
+    expect(recentWrites()).toBe(3)
+    setItem.mockRestore()
+  })
+
+  it('test_an_id_the_history_cannot_hold_does_not_loop', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    // The history keeps positive integers only, so this id is dropped on record.
+    vi.mocked(listThreads).mockResolvedValue([{ ...thread, id: 0 }])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+
+    await userEvent.click(await screen.findByText('First thread'))
+
+    // The session opens and the app settles, with nothing written.
+    expect(await screen.findByText('Hello from the chat view')).toBeTruthy()
+    expect(readRecentIds()).toBeNull()
   })
 
   it('shows a Stop button while streaming that aborts to an interrupted partial', async () => {
