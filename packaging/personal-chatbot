@@ -17,11 +17,33 @@ VENV="$DATA_DIR/venv"
 ENV_FILE="$CONFIG_DIR/env"
 OC_ENV_FILE="$CONFIG_DIR/opencode.env"
 TOKEN_FILE="$CONFIG_DIR/setup-token"
-URL="http://chatbot.localhost:8000"
+DEFAULT_PORT=8080
+PORT="$DEFAULT_PORT"
+URL="http://chatbot.localhost:$DEFAULT_PORT"
+LOCAL_URL="http://127.0.0.1:$DEFAULT_PORT"
 
 info() { printf '==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+env_value() {
+  local key=$1
+  [ -f "$ENV_FILE" ] || return 1
+  sed -n "s/^${key}=//p" "$ENV_FILE" | tail -n 1
+}
+
+# APP_PORT changes the bind port; PUBLIC_URL overrides what setup prints and
+# opens (for example when a reverse proxy fronts the app on another port).
+load_endpoint() {
+  local port public
+  port="$(env_value APP_PORT || true)"
+  public="$(env_value PUBLIC_URL || true)"
+  PORT="${port:-$DEFAULT_PORT}"
+  LOCAL_URL="http://127.0.0.1:$PORT"
+  URL="${public:-http://chatbot.localhost:$PORT}"
+}
+
+load_endpoint
 
 usage() {
   cat <<'EOF'
@@ -35,7 +57,8 @@ Commands:
 
 Environment:
   XDG_DATA_HOME / XDG_CONFIG_HOME are honoured. The app is served at
-  http://chatbot.localhost:8000.
+  http://chatbot.localhost:8080. Override APP_PORT / PUBLIC_URL in
+  ~/.config/personal-chatbot/env.
 EOF
 }
 
@@ -165,18 +188,18 @@ start_services() {
 wait_health() {
   local i
   for i in $(seq 1 40); do
-    if curl -fsS "http://127.0.0.1:8000/api/health" >/dev/null 2>&1; then
+    if curl -fsS "$LOCAL_URL/api/health" >/dev/null 2>&1; then
       return 0
     fi
     sleep 0.5
   done
-  warn "backend did not become healthy; check: journalctl --user -u personal-chatbot"
+  warn "backend did not become healthy on port $PORT; check: journalctl --user -u personal-chatbot"
   return 1
 }
 
 setup_key_required() {
   local body
-  body="$(curl -fsS "http://127.0.0.1:8000/api/setup/status" 2>/dev/null)" || return 0
+  body="$(curl -fsS "$LOCAL_URL/api/setup/status" 2>/dev/null)" || return 0
   case "$body" in
     *'"required":false'*|*'"required": false'*) return 1 ;;
     *) return 0 ;;
@@ -215,6 +238,8 @@ cmd_setup() {
   ensure_env OPENCODE_ENV_FILE "$OC_ENV_FILE"
   ensure_env SETUP_TOKEN_FILE "$TOKEN_FILE"
   ensure_env SETUP_RESTART_OPENCODE "1"
+  ensure_env APP_PORT "$DEFAULT_PORT"
+  ensure_env PUBLIC_URL "$URL"
   ensure_env OPENROUTER_API_KEY ""
   touch "$OC_ENV_FILE" && chmod 600 "$OC_ENV_FILE"
 
@@ -246,8 +271,8 @@ cmd_setup() {
 
 cmd_status() {
   systemctl --user --no-pager status opencode.service personal-chatbot.service || true
-  printf 'health: '
-  curl -fsS "http://127.0.0.1:8000/api/health" || printf 'unreachable\n'
+  printf 'health (%s): ' "$LOCAL_URL"
+  curl -fsS "$LOCAL_URL/api/health" || printf 'unreachable\n'
 }
 
 cmd_doctor() {

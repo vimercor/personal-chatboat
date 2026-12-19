@@ -2,7 +2,7 @@
 
 This guide installs the packaged `.deb` on a fresh Ubuntu machine. The result is
 a per-user app: the backend, the built UI, OpenCode, the four chat agents, and
-local memory (deja), served at `http://chatbot.localhost:8000`.
+local memory (deja), served at `http://chatbot.localhost:8080`.
 
 ## Requirements
 
@@ -68,7 +68,7 @@ It creates:
 At the end it prints a URL like:
 
 ```
-http://chatbot.localhost:8000/?setup=<token>
+http://chatbot.localhost:8080/?setup=<token>
 ```
 
 Open it, paste your OpenRouter key
@@ -77,12 +77,28 @@ SQLite for runtime use, mirrored to both env files with mode `0600`, and
 OpenCode is restarted so it can use the key.
 
 Once a key is configured, later `personal-chatbot setup` runs print the plain
-URL `http://chatbot.localhost:8000` and remove the now-unused setup token. If
+URL `http://chatbot.localhost:8080` and remove the now-unused setup token. If
 you still need the token for the first-run wizard, rerun
 `personal-chatbot setup` or read `~/.config/personal-chatbot/setup-token`.
 
-Use `http://localhost:8000` instead if your browser does not resolve
+Use `http://localhost:8080` instead if your browser does not resolve
 `*.localhost`; both hosts are accepted by the wizard.
+
+### Custom port or reverse proxy
+
+The packaged service binds `127.0.0.1:8080` by default. To move it (for example
+behind an existing Caddy that already owns :8080), set both values in
+`~/.config/personal-chatbot/env` **before** `personal-chatbot setup`:
+
+```ini
+APP_PORT=8002
+PUBLIC_URL=http://chatbot.localhost:8080
+```
+
+`APP_PORT` is the uvicorn bind port; `PUBLIC_URL` is what setup prints and opens.
+Point the reverse proxy at `127.0.0.1:${APP_PORT}`. The values are preserved on
+upgrade and can be changed at any time, followed by
+`systemctl --user restart personal-chatbot`.
 
 ## Verify
 
@@ -95,7 +111,7 @@ personal-chatbot doctor
 Expected:
 
 - both units `active (running)`;
-- `http://127.0.0.1:8000/api/health` returns `{"status":"ok"}`;
+- `http://127.0.0.1:8080/api/health` returns `{"status":"ok"}`;
 - `~/.local/state/opencode/service.json` exists with `url`, `password`, `pid`;
 - Settings lists `ask-chat`, `plan-chat`, `build-chat`, `review-chat`.
 
@@ -193,8 +209,9 @@ submit a valid key; `personal-chatbot status` confirms the backend is up.
 fetch `oc-todo` and `superpowers`. Check `journalctl --user -u opencode` and
 `personal-chatbot doctor`.
 
-**Port 8000 is already in use** — another dev server is running. Stop it before
-starting the packaged service.
+**Port 8080 is already in use** — another service (often a dev server or a
+reverse proxy) is running. Set `APP_PORT` in `~/.config/personal-chatbot/env` to
+a free port, or stop the other service before starting the packaged one.
 
 **Services stop when I log out** — enable linger as above.
 
@@ -225,7 +242,7 @@ On an upgrade, `postinst` best-effort restarts any running per-user
 - The `librarian` subagent references `context7_*` / `codesearch` tools that are
   not provisioned here; it runs with the same capabilities as the current
   machine (parity), not more.
-- No TLS or auth; keep the app on `127.0.0.1` and do not expose port 8000.
+- No TLS or auth; keep the app on `127.0.0.1` and do not expose port 8080.
 
 ## Testing in VirtualBox
 

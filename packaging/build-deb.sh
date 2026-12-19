@@ -141,7 +141,9 @@ prompt_setup() {
   setup_home="$(getent passwd "$setup_user" | cut -d: -f6)"
   if [ -f "$setup_home/.config/personal-chatbot/env" ] && \
      [ -x "$setup_home/.local/share/personal-chatbot/venv/bin/python" ]; then
-    echo "Personal Chatbot is upgraded. Open http://chatbot.localhost:8000"
+    public_url=$(sed -n 's/^PUBLIC_URL=//p' "$setup_home/.config/personal-chatbot/env" 2>/dev/null | tail -n 1)
+    app_port=$(sed -n 's/^APP_PORT=//p' "$setup_home/.config/personal-chatbot/env" 2>/dev/null | tail -n 1)
+    echo "Personal Chatbot is upgraded. Open ${public_url:-http://chatbot.localhost:${app_port:-8080}}"
     return 0
   fi
   answer=""

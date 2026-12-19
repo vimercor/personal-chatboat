@@ -6,11 +6,13 @@ Wants=network-online.target opencode.service
 [Service]
 Type=simple
 Environment=HOME=%h
+# Bind port for uvicorn; override in ~/.config/personal-chatbot/env.
+Environment=APP_PORT=8080
 EnvironmentFile=-%h/.config/personal-chatbot/env
 WorkingDirectory=/usr/lib/personal-chatbot/app/backend
 # Wait for opencode --service to register its URL/password before starting.
 ExecStartPre=/bin/sh -c 'for i in $(seq 1 40); do [ -s "%h/.local/state/opencode/service.json" ] && exit 0; sleep 0.5; done; exit 0'
-ExecStart=%h/.local/share/personal-chatbot/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000
+ExecStart=%h/.local/share/personal-chatbot/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port ${APP_PORT}
 Restart=on-failure
 RestartSec=2
 

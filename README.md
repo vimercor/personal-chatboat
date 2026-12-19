@@ -31,7 +31,8 @@ agents, backed by FastAPI + SQLite and a React 19 + Vite frontend.
 ## Install (Ubuntu)
 
 The packaged app has its own guide: **[docs/installation.md](docs/installation.md)**.
-It installs as a per-user service and runs at `http://chatbot.localhost:8000`.
+It installs as a per-user service and runs at `http://chatbot.localhost:8080`
+(change `APP_PORT` / `PUBLIC_URL` in `~/.config/personal-chatbot/env` to move it).
 The rest of this README describes running from a source checkout.
 
 ## Prerequisites
