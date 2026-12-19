@@ -50,6 +50,8 @@ _SKIP_DIRS = frozenset(
 )
 _MAX_WORKSPACE_FILES = 5000
 _MAX_FILE_RESULTS = 20
+MAX_PREVIEW_BYTES = 512 * 1024
+BINARY_SNIFF_BYTES = 8192
 _WORKSPACE_CACHE_TTL = 30.0
 # workspace path -> (monotonic timestamp, relative paths, truncated)
 _workspace_cache: dict[str, tuple[float, list[str], bool]] = {}
@@ -186,6 +188,16 @@ class AgentUpdateRequest(pydantic.BaseModel):
     variant: str | None = None
     permissions: list[PermissionRuleRequest] | None = None
     steps: int | None = None
+
+
+class WorkspaceFileResponse(pydantic.BaseModel):
+    """One guarded workspace file preview."""
+
+    path: str
+    content: str
+    size: int
+    binary: bool
+    too_large: bool
 
 
 def _split_model(model: str) -> tuple[str, str, str | None]:
@@ -412,6 +424,87 @@ def workspace_listing(thread_id: int, conn: Conn) -> dict[str, Any]:
     root = Path(str(row["workspace"])).expanduser().resolve()
     files, truncated = _workspace_listing(root)
     return {"workspace": str(root), "files": files, "truncated": truncated}
+
+
+def _is_env_file(name: str) -> bool:
+    return name == ".env" or name.startswith(".env.")
+
+
+@router.get("/workspace/file", response_model=WorkspaceFileResponse)
+def workspace_file(thread_id: int, path: str, conn: Conn) -> WorkspaceFileResponse:
+    """Read one text file from a thread's workspace, with path guards."""
+    row = opencode_threads_service.get_opencode_thread(conn, thread_id)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Thread {thread_id} is not backed by an OpenCode session.",
+        )
+    workspace = Path(str(row["workspace"])).expanduser().resolve()
+    relative = path.strip()
+    if not relative or Path(relative).is_absolute():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="path must be relative"
+        )
+    parts = Path(relative).parts
+    if ".." in parts or any(part in _SKIP_DIRS for part in parts):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="path is not allowed"
+        )
+    if _is_env_file(Path(relative).name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=".env files are not previewable",
+        )
+    candidate = (workspace / relative).resolve()
+    # Re-check after resolving so a symlink with an innocuous name cannot
+    # expose a .env target.
+    if _is_env_file(candidate.name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=".env files are not previewable",
+        )
+    if not workspaces.is_allowed(candidate, extra=(workspace,)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="path escapes the workspace",
+        )
+    if candidate.is_dir():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="path is a directory"
+        )
+    try:
+        if not candidate.is_file():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="file not found"
+            )
+        size = candidate.stat().st_size
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="file not found"
+        ) from exc
+    if size > MAX_PREVIEW_BYTES:
+        return WorkspaceFileResponse(
+            path=relative, content="", size=size, binary=False, too_large=True
+        )
+    try:
+        data = candidate.read_bytes()
+    except OSError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="file not found"
+        ) from exc
+    if b"\x00" in data[:BINARY_SNIFF_BYTES]:
+        return WorkspaceFileResponse(
+            path=relative, content="", size=size, binary=True, too_large=False
+        )
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return WorkspaceFileResponse(
+            path=relative, content="", size=size, binary=True, too_large=False
+        )
+    return WorkspaceFileResponse(
+        path=relative, content=content, size=size, binary=False, too_large=False
+    )
 
 
 @router.get("/info")

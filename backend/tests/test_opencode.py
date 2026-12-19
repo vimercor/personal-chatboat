@@ -1836,6 +1836,175 @@ def test_workspace_listing_reports_truncation(
     assert len(body["files"]) == 2
 
 
+def test_workspace_file_reads_text_and_unicode(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "ws"
+    (workspace / "dir with space").mkdir(parents=True)
+    (workspace / "dir with space" / "café.ts").write_text("export const x = 1\n")
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    response = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "dir with space/café.ts"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["content"] == "export const x = 1\n"
+    assert body["binary"] is False
+    assert body["too_large"] is False
+    assert body["size"] == len(b"export const x = 1\n")
+
+
+@pytest.mark.parametrize(
+    "path", ["../secret.txt", "/etc/passwd", ".env", ".env.local", "node_modules/x.js"]
+)
+def test_workspace_file_rejects_unsafe_paths(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    response = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": path},
+    )
+    assert response.status_code == 400, response.text
+
+
+def test_workspace_file_rejects_directory_and_missing(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "ws"
+    (workspace / "src").mkdir(parents=True)
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    directory = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "src"},
+    )
+    assert directory.status_code == 400
+    missing = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "nope.txt"},
+    )
+    assert missing.status_code == 404
+    unknown = client.get(
+        "/api/opencode/workspace/file", params={"thread_id": 9999, "path": "a.txt"}
+    )
+    assert unknown.status_code == 404
+
+
+def test_workspace_file_rejects_symlink_escape(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret")
+    (workspace / "link.txt").symlink_to(outside)
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    response = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "link.txt"},
+    )
+    assert response.status_code == 400, response.text
+
+
+def test_workspace_file_rejects_symlink_to_env(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A symlink with an innocuous name must not expose a .env target."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / ".env").write_text("SECRET=1")
+    (workspace / "alias.txt").symlink_to(workspace / ".env")
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    response = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "alias.txt"},
+    )
+    assert response.status_code == 400, response.text
+
+
+def test_workspace_file_binary_and_too_large(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "bin.dat").write_bytes(b"\x00\x01")
+    (workspace / "big.txt").write_bytes(b"x" * (512 * 1024 + 1))
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    binary = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "bin.dat"},
+    )
+    assert binary.status_code == 200
+    assert binary.json()["binary"] is True
+    assert binary.json()["content"] == ""
+
+    large = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "big.txt"},
+    )
+    assert large.status_code == 200
+    assert large.json()["too_large"] is True
+    assert large.json()["content"] == ""
+
+
 def _compact_events(text: str = "## Summary") -> list[dict]:
     return [
         {"type": "server.connected", "data": {}},
