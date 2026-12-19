@@ -1,0 +1,49 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import { FileViewer } from './FileViewer'
+
+const file = {
+  path: 'dir with space/café.py',
+  content: 'print(1)\nprint(2)\n',
+  size: 18,
+  binary: false,
+  too_large: false,
+}
+
+beforeEach(cleanup)
+
+describe('FileViewer', () => {
+  it('renders line numbers and highlighted code', () => {
+    render(<FileViewer file={file} />)
+    expect(screen.getAllByTestId('line-number')).toHaveLength(2)
+    expect(document.querySelector('.hljs')).not.toBeNull()
+    expect(screen.getByText('dir with space/café.py')).toBeTruthy()
+  })
+
+  it('marks the requested line', () => {
+    render(<FileViewer file={file} line={2} />)
+    expect(screen.getByTestId('line-highlight').getAttribute('data-line')).toBe('2')
+  })
+
+  it('omits the band when the line is out of range', () => {
+    render(<FileViewer file={file} line={9} />)
+    expect(screen.queryByTestId('line-highlight')).toBeNull()
+  })
+
+  it('shows binary and too-large states', () => {
+    const { rerender } = render(<FileViewer file={{ ...file, binary: true }} />)
+    expect(screen.getByText('Preview not available')).toBeTruthy()
+    rerender(<FileViewer file={{ ...file, too_large: true, size: 2 * 1024 * 1024 }} />)
+    expect(screen.getByText(/too large/i)).toBeTruthy()
+  })
+
+  it('shows loading, error, and empty states', () => {
+    const { rerender } = render(<FileViewer file={null} loading />)
+    expect(screen.getByText('Loading…')).toBeTruthy()
+    rerender(<FileViewer file={null} error="nope" onRetry={() => {}} />)
+    expect(screen.getByText('nope')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+    rerender(<FileViewer file={null} />)
+    expect(screen.getByText('Select a file')).toBeTruthy()
+  })
+})
