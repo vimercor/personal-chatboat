@@ -116,9 +116,9 @@ describe('ChatView', () => {
 
     const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
     expect(within(trail).getByRole('heading', { name: 'Fix the header' })).toBeTruthy()
-    expect(within(trail).getByRole('button', { name: 'personal-chatbot' }).getAttribute('title')).toBe(
-      '/home/vito/code/personal-chatbot',
-    )
+    expect(
+      within(header).getByRole('button', { name: /personal-chatbot/ }).getAttribute('title'),
+    ).toBe('/home/vito/code/personal-chatbot')
   })
 
   it('navigates from the conversation breadcrumb to Home and its project', async () => {
@@ -139,7 +139,11 @@ describe('ChatView', () => {
     const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
     await user.click(within(trail).getByRole('button', { name: 'Home' }))
     expect(onHome).toHaveBeenCalledTimes(1)
-    await user.click(within(trail).getByRole('button', { name: 'personal-chatbot' }))
+    await user.click(
+      within(screen.getByTestId('chat-header')).getByRole('button', {
+        name: /personal-chatbot/,
+      }),
+    )
     expect(onSelectProject).toHaveBeenCalledTimes(1)
   })
 
@@ -152,6 +156,7 @@ describe('ChatView', () => {
     expect(within(trail).getByRole('button', { name: 'Home' })).toBeTruthy()
     expect(within(trail).queryByRole('button', { name: 'personal-chatbot' })).toBeNull()
     expect(within(trail).getByRole('heading', { name: 'Local chat' })).toBeTruthy()
+    expect(screen.queryByTestId('project-context')).toBeNull()
   })
 
   it('test_turn_divider_before_each_question_after_the_first', () => {
@@ -644,5 +649,149 @@ describe('ChatView', () => {
         chat={makeChat([u('q1'), a('r1')], { compactionDraft: { running: true, text: 'partial' } })} />,
     )
     expect(screen.getByTestId('compaction-live').textContent).toContain('Compacting conversation')
+  })
+})
+
+describe('Chat header renames', () => {
+  it('test_header_shows_the_project_path_beside_the_title', () => {
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="ux fix"
+        projectName="personal-chatbot"
+        projectPath="/home/vito/code/personal-chatbot"
+        chat={makeChat([])}
+      />,
+    )
+
+    const context = screen.getByTestId('project-context')
+    expect(
+      within(context).getByText(/\/home\/vito\/code\/personal-chatbot/),
+    ).toBeTruthy()
+    expect(
+      within(context)
+        .getByRole('button', { name: /personal-chatbot/ })
+        .getAttribute('title'),
+    ).toBe('/home/vito/code/personal-chatbot')
+  })
+
+  it('test_renames_the_chat_title_from_the_header', async () => {
+    const onRenameTitle = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Fix the header"
+        chat={makeChat([])}
+        onRenameTitle={onRenameTitle}
+      />,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Rename chat' }))
+    const input = screen.getByLabelText('Rename chat') as HTMLInputElement
+    await userEvent.clear(input)
+    await userEvent.type(input, '  New name  {Enter}')
+
+    expect(onRenameTitle).toHaveBeenCalledTimes(1)
+    expect(onRenameTitle).toHaveBeenCalledWith('New name')
+    expect(screen.getByRole('heading', { name: 'Fix the header' })).toBeTruthy()
+  })
+
+  it('test_escape_cancels_the_title_edit_and_prevents_the_stop_key', async () => {
+    const onRenameTitle = vi.fn()
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Fix the header"
+        chat={makeChat([])}
+        onRenameTitle={onRenameTitle}
+      />,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Rename chat' }))
+    const input = screen.getByLabelText('Rename chat')
+    expect(fireEvent.keyDown(input, { key: 'Escape' })).toBe(false)
+
+    expect(onRenameTitle).not.toHaveBeenCalled()
+    expect(screen.getByRole('heading', { name: 'Fix the header' })).toBeTruthy()
+  })
+
+  it('test_a_blank_title_keeps_the_editor_open', async () => {
+    const onRenameTitle = vi.fn()
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Fix the header"
+        chat={makeChat([])}
+        onRenameTitle={onRenameTitle}
+      />,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Rename chat' }))
+    const input = screen.getByLabelText('Rename chat')
+    await userEvent.clear(input)
+    await userEvent.type(input, '   {Enter}')
+
+    expect(onRenameTitle).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Rename chat')).toBeTruthy()
+  })
+
+  it('test_renames_the_project_label_from_the_header', async () => {
+    const onRenameProject = vi.fn().mockResolvedValue(undefined)
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Fix the header"
+        projectName="personal-chatbot"
+        projectPath="/home/vito/code/personal-chatbot"
+        chat={makeChat([])}
+        onRenameProject={onRenameProject}
+      />,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Rename project' }))
+    const input = screen.getByLabelText('Rename project')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'renamed{Enter}')
+
+    expect(onRenameProject).toHaveBeenCalledWith('renamed')
+  })
+
+  it('test_a_failed_title_rename_keeps_the_editor_and_shows_the_error', async () => {
+    const onRenameTitle = vi.fn().mockRejectedValue(new Error('Nope'))
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Fix the header"
+        chat={makeChat([])}
+        onRenameTitle={onRenameTitle}
+      />,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Rename chat' }))
+    const input = screen.getByLabelText('Rename chat')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'X{Enter}')
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Nope')
+    expect(screen.getByLabelText('Rename chat')).toBeTruthy()
+  })
+
+  it('test_long_titles_and_paths_keep_the_full_path_and_the_actions', () => {
+    const path = '/home/vito/' + 'deep/'.repeat(30) + 'project'
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle={'T'.repeat(200)}
+        projectName={'p'.repeat(80)}
+        projectPath={path}
+        chat={makeChat([])}
+      />,
+    )
+
+    const context = screen.getByTestId('project-context')
+    expect(
+      within(context).getByRole('button', { name: /p{80}/ }).getAttribute('title'),
+    ).toBe(path)
+    expect(screen.getByRole('button', { name: /Copy chat/ })).toBeTruthy()
   })
 })

@@ -21,6 +21,7 @@ import type { Compaction, Usage } from '../types'
 import { MessageRow } from './MessageRow'
 import { ThinkingBlock } from './ThinkingBlock'
 import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb'
+import { useInlineEdit } from '../hooks/useInlineEdit'
 import { prefersReducedMotion } from '../lib/reducedMotion'
 import { formatRelativeTime } from '../lib/dates'
 import ReactMarkdown from 'react-markdown'
@@ -56,6 +57,10 @@ export interface ChatViewProps {
   onHome?: () => void
   /** Navigates to the owning project's Home view. */
   onSelectProject?: () => void
+  /** Renames the current thread title; enables the header pencil. */
+  onRenameTitle?: (title: string) => void | Promise<void>
+  /** Renames the project's display label; enables the project pencil. */
+  onRenameProject?: (name: string) => void | Promise<void>
   /** Which backend answers this thread; OpenCode hides local edit actions. */
   engine?: 'openrouter' | 'opencode'
   /** Whether the code pane is open; reflected by the Editor toggle. */
@@ -77,6 +82,8 @@ export function ChatView({
   projectPath,
   onHome,
   onSelectProject,
+  onRenameTitle,
+  onRenameProject,
   engine,
   editorOpen,
   onToggleEditor,
@@ -219,6 +226,8 @@ export function ChatView({
               projectPath={projectPath}
               onHome={onHome}
               onSelectProject={onSelectProject}
+              onRenameTitle={onRenameTitle}
+              onRenameProject={onRenameProject}
               messages={messages}
               editorOpen={editorOpen}
               onToggleEditor={onToggleEditor}
@@ -570,6 +579,8 @@ function ChatHeader({
   projectPath,
   onHome,
   onSelectProject,
+  onRenameTitle,
+  onRenameProject,
   messages,
   editorOpen,
   onToggleEditor,
@@ -580,6 +591,8 @@ function ChatHeader({
   projectPath?: string
   onHome?: () => void
   onSelectProject?: () => void
+  onRenameTitle?: (title: string) => void | Promise<void>
+  onRenameProject?: (name: string) => void | Promise<void>
   messages: UseChatResult['messages']
   editorOpen?: boolean
   onToggleEditor?: () => void
@@ -595,18 +608,24 @@ function ChatHeader({
   }
 
   const items: BreadcrumbItem[] = [{ label: 'Home', onClick: onHome }]
-  if (projectName) {
-    items.push({
-      label: projectName,
-      title: projectPath,
-      onClick: onSelectProject,
-    })
-  }
-  items.push({ label: title })
+  items.push({ label: title, onRename: onRenameTitle })
 
   return (
     <div className="chat-header" data-testid="chat-header">
-      <Breadcrumb items={items} />
+      <div className="flex min-w-0 flex-wrap items-center gap-[var(--space-2)]">
+        <Breadcrumb items={items} />
+        {projectName && (
+          <>
+            <span aria-hidden="true" style={{ color: 'var(--ink-faint)' }}>·</span>
+            <ProjectContext
+              name={projectName}
+              path={projectPath}
+              onSelect={onSelectProject}
+              onRename={onRenameProject}
+            />
+          </>
+        )}
+      </div>
       <div className="flex flex-none items-center gap-[var(--space-2)]">
         {onToggleEditor && (
           <button
@@ -629,6 +648,90 @@ function ChatHeader({
           {copied ? 'Copied!' : '📋 Copy chat'}
         </button>
       </div>
+    </div>
+  )
+}
+
+/** Project label and real path beside the title; the pencil renames the label. */
+function ProjectContext({
+  name,
+  path,
+  onSelect,
+  onRename,
+}: {
+  name: string
+  path?: string
+  onSelect?: () => void
+  onRename?: (next: string) => void | Promise<void>
+}) {
+  const edit = useInlineEdit(name, onRename)
+
+  if (edit.editing) {
+    return (
+      <div className="flex min-w-0 flex-col" data-testid="project-context">
+        <input
+          aria-label="Rename project"
+          className="w-full min-w-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
+          style={{
+            borderColor: 'var(--edge)',
+            backgroundColor: 'var(--bg)',
+            color: 'var(--ink)',
+          }}
+          value={edit.draft}
+          autoFocus
+          onChange={(event) => edit.change(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              void edit.commit()
+            } else if (event.key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              edit.cancel()
+            }
+          }}
+          onBlur={() => void edit.commit()}
+        />
+        {edit.error && (
+          <span role="alert" className="text-xs" style={{ color: 'var(--danger)' }}>
+            {edit.error}
+          </span>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div
+      data-testid="project-context"
+      className="flex min-w-0 items-center gap-[var(--space-1)]"
+    >
+      <button
+        type="button"
+        className="min-w-0 truncate text-sm"
+        style={{ color: 'var(--ink-muted)' }}
+        title={path}
+        onClick={onSelect}
+      >
+        {name}
+        {path && (
+          <span className="text-xs" style={{ color: 'var(--ink-faint)' }}>
+            {' '}({path})
+          </span>
+        )}
+      </button>
+      {onRename && (
+        <button
+          type="button"
+          aria-label="Rename project"
+          title="Rename project"
+          className="shrink-0 rounded-[var(--radius-sm)] px-[var(--space-1)] leading-none text-sm"
+          style={{ color: 'var(--ink-faint)' }}
+          onClick={edit.start}
+        >
+          ✎
+        </button>
+      )}
     </div>
   )
 }
