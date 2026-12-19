@@ -30,6 +30,25 @@ describe('FileViewer', () => {
     expect(screen.queryByTestId('line-highlight')).toBeNull()
   })
 
+  it('scrolls the marked line to the centre', () => {
+    render(<FileViewer file={file} line={2} />)
+    const scroller = screen.getByTestId('file-viewer-scroll')
+    const lineHeight = Number.parseFloat(getComputedStyle(scroller).lineHeight)
+    expect(scroller.scrollTop).toBe(lineHeight + lineHeight / 2)
+  })
+
+  it('clamps the scroll target at the top', () => {
+    const { rerender } = render(<FileViewer file={file} line={2} />)
+    const scroller = screen.getByTestId('file-viewer-scroll')
+    Object.defineProperty(scroller, 'clientHeight', {
+      configurable: true,
+      value: 400,
+    })
+    scroller.scrollTop = 500
+    rerender(<FileViewer file={file} line={1} />)
+    expect(scroller.scrollTop).toBe(0)
+  })
+
   it('shows binary and too-large states', () => {
     const { rerender } = render(<FileViewer file={{ ...file, binary: true }} />)
     expect(screen.getByText('Preview not available')).toBeTruthy()

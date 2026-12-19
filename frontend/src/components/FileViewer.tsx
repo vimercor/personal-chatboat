@@ -1,5 +1,5 @@
 /** Read-only file viewer with a sticky line-number gutter and line anchor. */
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { highlightCode, languageForPath } from '../lib/highlight'
 
 export interface FileViewerFile {
@@ -36,6 +36,15 @@ function splitLines(content: string): string[] {
   return lines
 }
 
+/** Resolve the rendered line height in px, falling back to the rem constant. */
+function lineHeightPx(container: HTMLElement): number {
+  const computed = getComputedStyle(container).lineHeight
+  const parsed = Number.parseFloat(computed)
+  if (Number.isFinite(parsed) && computed.trim().endsWith('px')) return parsed
+  const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+  return LINE_HEIGHT_REM * (Number.isFinite(root) ? root : 16)
+}
+
 function Message({ children }: { children: ReactNode }) {
   return (
     <div
@@ -53,9 +62,22 @@ function CodeBody({ file, line }: { file: FileViewerFile; line?: number }) {
   const highlighted = highlightCode(file.content, language)
   const marked =
     line !== undefined && line >= 1 && line <= lines.length ? line : null
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (marked === null) return
+    const container = scrollRef.current
+    if (container === null) return
+    const lineHeight = lineHeightPx(container)
+    const top =
+      (marked - 1) * lineHeight + lineHeight / 2 - container.clientHeight / 2
+    container.scrollTop = Math.max(0, top)
+  }, [file.path, marked])
 
   return (
     <div
+      ref={scrollRef}
+      data-testid="file-viewer-scroll"
       className="flex min-h-0 flex-1 overflow-auto font-mono text-xs"
       style={{ lineHeight: `${LINE_HEIGHT_REM}rem` }}
     >
