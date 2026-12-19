@@ -1,0 +1,234 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { CodePane } from './CodePane'
+import { listWorkspaceFiles, readWorkspaceFile } from '../api/opencode'
+
+vi.mock('../api/opencode', () => ({
+  listWorkspaceFiles: vi.fn(),
+  readWorkspaceFile: vi.fn(),
+}))
+
+const listing = { workspace: '/ws', files: ['a.py', 'b.py'], truncated: false }
+const fileA = {
+  path: 'a.py',
+  content: 'print(1)\n',
+  size: 9,
+  binary: false,
+  too_large: false,
+}
+
+const noop = () => {}
+
+beforeEach(() => {
+  cleanup()
+  localStorage.clear()
+  vi.resetAllMocks()
+  vi.mocked(listWorkspaceFiles).mockResolvedValue(listing)
+  vi.mocked(readWorkspaceFile).mockResolvedValue(fileA)
+})
+
+describe('CodePane', () => {
+  it('loads the listing and opens a file', async () => {
+    const user = userEvent.setup()
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    await screen.findByRole('button', { name: 'a.py' })
+    await user.click(screen.getByRole('button', { name: 'a.py' }))
+    await waitFor(() => expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'a.py'))
+    expect(await screen.findByRole('tab', { name: 'a.py' })).toBeTruthy()
+    expect(document.querySelector('.hljs')).not.toBeNull()
+  })
+
+  it('opens an openRequest in a tab', async () => {
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={{ path: 'b.py', line: 1, seq: 1 }}
+      />,
+    )
+    await screen.findByRole('tab', { name: 'b.py' })
+    expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'b.py')
+  })
+
+  it('shows the truncated notice and refreshes', async () => {
+    vi.mocked(listWorkspaceFiles).mockResolvedValue({
+      ...listing,
+      truncated: true,
+    })
+    const user = userEvent.setup()
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    expect(await screen.findByText(/5,000/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+    expect(listWorkspaceFiles).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops a tab when the file disappears on refresh', async () => {
+    const user = userEvent.setup()
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={{ path: 'a.py', seq: 1 }}
+      />,
+    )
+    await screen.findByRole('tab', { name: 'a.py' })
+    vi.mocked(listWorkspaceFiles).mockResolvedValue({
+      ...listing,
+      files: ['b.py'],
+    })
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('tab', { name: 'a.py' })).toBeNull(),
+    )
+    expect(screen.getByText('Select a file')).toBeTruthy()
+  })
+
+  it('expands the tree on Mod+P', async () => {
+    const onExpandTree = vi.fn()
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={true}
+        onToggleTree={noop}
+        onExpandTree={onExpandTree}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    fireEvent.keyDown(window, { key: 'p', metaKey: true })
+    expect(onExpandTree).toHaveBeenCalled()
+  })
+
+  it('focuses the filter on Mod+P when the tree is expanded', async () => {
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    fireEvent.keyDown(window, { key: 'p', metaKey: true })
+    expect(document.activeElement).toBe(screen.getByLabelText('Filter files'))
+  })
+
+  it('shows a flat result list while filtering', async () => {
+    const user = userEvent.setup()
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    await screen.findByRole('button', { name: 'a.py' })
+    await user.type(screen.getByLabelText('Filter files'), 'b')
+    expect(screen.queryByRole('button', { name: 'a.py' })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'b.py' }))
+    expect(await screen.findByRole('tab', { name: 'b.py' })).toBeTruthy()
+  })
+
+  it('shows a listing error and recovers on refresh', async () => {
+    vi.mocked(listWorkspaceFiles).mockRejectedValueOnce(
+      new Error('listing failed'),
+    )
+    const user = userEvent.setup()
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    expect(await screen.findByText(/listing failed/)).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+    expect(await screen.findByRole('button', { name: 'a.py' })).toBeTruthy()
+  })
+
+  it('shows a read error and retries', async () => {
+    vi.mocked(readWorkspaceFile).mockRejectedValueOnce(
+      new Error('path escapes the workspace'),
+    )
+    const user = userEvent.setup()
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    expect(await screen.findByText('path escapes the workspace')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(document.querySelector('.hljs')).not.toBeNull())
+  })
+
+  it('restores persisted tabs and persists changes', async () => {
+    localStorage.setItem(
+      'chatbot.codeTabs.1',
+      JSON.stringify({ open: ['a.py'], active: 'a.py' }),
+    )
+    const user = userEvent.setup()
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    expect(await screen.findByRole('tab', { name: 'a.py' })).toBeTruthy()
+    expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'a.py')
+
+    await user.click(screen.getByRole('button', { name: 'Close a.py' }))
+    expect(screen.queryByRole('tab', { name: 'a.py' })).toBeNull()
+    expect(screen.getByText('Select a file')).toBeTruthy()
+    expect(
+      JSON.parse(localStorage.getItem('chatbot.codeTabs.1') ?? 'null'),
+    ).toEqual({ open: [], active: null })
+  })
+})

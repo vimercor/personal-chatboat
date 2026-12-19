@@ -166,6 +166,36 @@ export function searchWorkspaceFiles(
   return getJSON<WorkspaceFileSearch>(`/api/opencode/workspace/files?${params}`)
 }
 
+export interface WorkspaceListing {
+  workspace: string
+  files: string[]
+  truncated: boolean
+}
+
+export interface WorkspaceFile {
+  path: string
+  content: string
+  size: number
+  binary: boolean
+  too_large: boolean
+}
+
+/** Full flat listing of a thread workspace for the code pane. */
+export function listWorkspaceFiles(threadId: number): Promise<WorkspaceListing> {
+  return getJSON<WorkspaceListing>(
+    `/api/opencode/workspace/listing?thread_id=${threadId}`,
+  )
+}
+
+/** Read one guarded text file from a thread workspace. */
+export function readWorkspaceFile(
+  threadId: number,
+  path: string,
+): Promise<WorkspaceFile> {
+  const params = new URLSearchParams({ thread_id: String(threadId), path })
+  return getJSON<WorkspaceFile>(`/api/opencode/workspace/file?${params}`)
+}
+
 export function getOpenCodeModels(): Promise<{ models: OpenCodeModel[] }> {
   return getJSON<{ models: OpenCodeModel[] }>('/api/opencode/models')
 }

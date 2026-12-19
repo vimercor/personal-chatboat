@@ -1,0 +1,446 @@
+/** Read-only code pane: workspace tree, quick-open, tabs, and file viewer. */
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import {
+  listWorkspaceFiles,
+  readWorkspaceFile,
+  type WorkspaceFile,
+  type WorkspaceListing,
+} from '../api/opencode'
+import {
+  readCodeTabs,
+  writeCodeTabs,
+  type CodeTabsState,
+} from '../lib/codeTabs'
+import { filterFiles } from '../lib/codeTree'
+import { CodeTabs } from './CodeTabs'
+import { FileTree } from './FileTree'
+import { FileViewer } from './FileViewer'
+
+export interface OpenFileRequest {
+  path: string
+  line?: number
+  seq: number
+}
+
+interface CodePaneProps {
+  threadId: number
+  treeCollapsed: boolean
+  onToggleTree: () => void
+  onExpandTree: () => void
+  paneMenu: ReactNode
+  openRequest: OpenFileRequest | null
+}
+
+interface ThreadTabs extends CodeTabsState {
+  threadId: number
+}
+
+interface LoadedListing {
+  threadId: number
+  listing: WorkspaceListing
+}
+
+interface LoadedFile {
+  threadId: number
+  path: string
+  file: WorkspaceFile
+}
+
+function readThreadTabs(threadId: number): ThreadTabs {
+  return { threadId, ...readCodeTabs(threadId) }
+}
+
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback
+}
+
+/** Last path segment of the workspace, shown beside the title. */
+function workspaceName(workspace: string): string {
+  const trimmed = workspace.replace(/[\\/]+$/, '')
+  return trimmed.split(/[\\/]/).pop() || workspace
+}
+
+/** Keep persisted tabs that still exist; fall back to the first open tab. */
+function reconcileTabs(tabs: CodeTabsState, files: string[]): CodeTabsState {
+  const available = new Set(files)
+  const open = tabs.open.filter((path) => available.has(path))
+  const active =
+    tabs.active !== null && open.includes(tabs.active)
+      ? tabs.active
+      : (open[0] ?? null)
+  return { open, active }
+}
+
+export function CodePane({
+  threadId,
+  treeCollapsed,
+  onToggleTree,
+  onExpandTree,
+  paneMenu,
+  openRequest,
+}: CodePaneProps) {
+  const [loadedListing, setLoadedListing] = useState<LoadedListing | null>(null)
+  const [listingStatus, setListingStatus] = useState<
+    'loading' | 'ready' | 'error'
+  >('loading')
+  const [listingError, setListingError] = useState<string | null>(null)
+  const [tabs, setTabs] = useState<ThreadTabs>(() => readThreadTabs(threadId))
+  const [loadedFile, setLoadedFile] = useState<LoadedFile | null>(null)
+  const [fileLoading, setFileLoading] = useState(false)
+  const [fileError, setFileError] = useState<string | null>(null)
+  const [anchor, setAnchor] = useState<{ path: string; line: number } | null>(
+    null,
+  )
+  const [filter, setFilter] = useState('')
+  const [focusFilter, setFocusFilter] = useState(0)
+  const [listingKey, setListingKey] = useState(0)
+  const [fileKey, setFileKey] = useState(0)
+  const filterRef = useRef<HTMLInputElement>(null)
+  const lastOpenSeq = useRef<number | null>(null)
+  const previousThread = useRef(threadId)
+
+  const listing =
+    loadedListing !== null && loadedListing.threadId === threadId
+      ? loadedListing.listing
+      : null
+  const tabsCurrent = tabs.threadId === threadId
+  const active = tabsCurrent ? tabs.active : null
+  const file =
+    loadedFile !== null &&
+    loadedFile.threadId === threadId &&
+    loadedFile.path === active
+      ? loadedFile.file
+      : null
+  const line =
+    anchor !== null && anchor.path === active ? anchor.line : undefined
+  const filterActive = filter.trim() !== ''
+  const results = useMemo(
+    () =>
+      listing !== null && filterActive
+        ? filterFiles(listing.files, filter)
+        : [],
+    [listing, filter, filterActive],
+  )
+
+  // A new thread starts from its own stored tabs and an empty viewer.
+  useEffect(() => {
+    if (previousThread.current === threadId) return
+    previousThread.current = threadId
+    setTabs(readThreadTabs(threadId))
+    setLoadedListing(null)
+    setListingStatus('loading')
+    setListingError(null)
+    setLoadedFile(null)
+    setFileLoading(false)
+    setFileError(null)
+    setAnchor(null)
+    setFilter('')
+  }, [threadId])
+
+  // Load the flat listing; refresh re-runs this and reconciles the tabs.
+  useEffect(() => {
+    let cancelled = false
+    setListingStatus('loading')
+    setListingError(null)
+    listWorkspaceFiles(threadId)
+      .then((result) => {
+        if (cancelled) return
+        setLoadedListing({ threadId, listing: result })
+        setListingStatus('ready')
+        setTabs((current) =>
+          current.threadId === threadId
+            ? { threadId, ...reconcileTabs(current, result.files) }
+            : current,
+        )
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setListingStatus('error')
+        setListingError(errorText(error, 'Could not load files'))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [threadId, listingKey])
+
+  // Read the active tab; a cancelled read never overwrites a newer one.
+  useEffect(() => {
+    if (active === null) {
+      setLoadedFile(null)
+      setFileLoading(false)
+      setFileError(null)
+      return
+    }
+    let cancelled = false
+    setFileLoading(true)
+    setFileError(null)
+    readWorkspaceFile(threadId, active)
+      .then((result) => {
+        if (cancelled) return
+        setLoadedFile({ threadId, path: active, file: result })
+        setFileLoading(false)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setLoadedFile(null)
+        setFileError(errorText(error, 'Could not open file'))
+        setFileLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [threadId, active, fileKey])
+
+  // Persist tabs per thread; never write the previous thread's state.
+  useEffect(() => {
+    if (tabs.threadId !== threadId) return
+    writeCodeTabs(tabs.threadId, { open: tabs.open, active: tabs.active })
+  }, [tabs, threadId])
+
+  // A new open request (from a tool call) adds and activates the tab.
+  useEffect(() => {
+    if (openRequest === null) return
+    if (lastOpenSeq.current === openRequest.seq) return
+    lastOpenSeq.current = openRequest.seq
+    setTabs((current) => {
+      const base =
+        current.threadId === threadId ? current : readThreadTabs(threadId)
+      const open = base.open.includes(openRequest.path)
+        ? base.open
+        : [...base.open, openRequest.path]
+      return { threadId, open, active: openRequest.path }
+    })
+    setAnchor(
+      openRequest.line !== undefined
+        ? { path: openRequest.path, line: openRequest.line }
+        : null,
+    )
+  }, [openRequest, threadId])
+
+  // Mod+P reveals the tree (the parent owns that) and focuses the filter.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const mod = event.metaKey || event.ctrlKey
+      if (!mod || event.shiftKey || event.altKey) return
+      if (event.key.toLowerCase() !== 'p') return
+      event.preventDefault()
+      onExpandTree()
+      setFocusFilter((count) => count + 1)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onExpandTree])
+
+  useEffect(() => {
+    if (focusFilter === 0 || treeCollapsed) return
+    filterRef.current?.focus()
+  }, [focusFilter, treeCollapsed])
+
+  const openPath = useCallback((path: string) => {
+    setTabs((current) => {
+      const open = current.open.includes(path)
+        ? current.open
+        : [...current.open, path]
+      return { ...current, open, active: path }
+    })
+    setAnchor(null)
+  }, [])
+
+  function selectTab(path: string) {
+    setTabs((current) => ({ ...current, active: path }))
+    setAnchor(null)
+  }
+
+  function closeTab(path: string) {
+    setTabs((current) => {
+      const index = current.open.indexOf(path)
+      if (index === -1) return current
+      const open = current.open.filter((item) => item !== path)
+      const nextActive =
+        current.active === path
+          ? (open[Math.min(index, open.length - 1)] ?? null)
+          : current.active
+      return { ...current, open, active: nextActive }
+    })
+    if (path === active) setAnchor(null)
+  }
+
+  function refresh() {
+    setListingKey((key) => key + 1)
+    setFileKey((key) => key + 1)
+  }
+
+  function retryFile() {
+    setFileKey((key) => key + 1)
+  }
+
+  return (
+    <section
+      data-testid="code-pane"
+      aria-label="Code pane"
+      className="flex h-full min-h-0 min-w-0 flex-col"
+      style={{ backgroundColor: 'var(--bg)', color: 'var(--ink)' }}
+    >
+      <header
+        className="flex flex-none items-center gap-[var(--space-2)] border-b px-[var(--space-3)] py-[var(--space-2)]"
+        style={{ borderColor: 'var(--edge)' }}
+      >
+        <span className="flex-none text-sm font-medium">Editor</span>
+        {listing !== null && (
+          <span
+            className="min-w-0 truncate text-xs"
+            title={listing.workspace}
+            style={{ color: 'var(--ink-faint)' }}
+          >
+            {workspaceName(listing.workspace)}
+          </span>
+        )}
+        <div className="ml-auto flex flex-none items-center gap-[var(--space-1)]">
+          <button
+            type="button"
+            aria-label="Files"
+            aria-expanded={!treeCollapsed}
+            title={treeCollapsed ? 'Show file tree' : 'Hide file tree'}
+            className="flex items-center gap-[var(--space-1)] rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-xs"
+            style={{ color: 'var(--ink-muted)' }}
+            onClick={onToggleTree}
+          >
+            <span aria-hidden="true">{treeCollapsed ? '▸' : '▾'}</span>
+            <span>Files</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Refresh files"
+            title="Refresh files"
+            className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-sm leading-none"
+            style={{ color: 'var(--ink-muted)' }}
+            onClick={refresh}
+          >
+            <span aria-hidden="true">↻</span>
+          </button>
+          {paneMenu}
+        </div>
+      </header>
+      <div className="flex min-h-0 flex-1">
+        {!treeCollapsed && (
+          <aside
+            className="flex w-[200px] flex-none flex-col border-r"
+            style={{ borderColor: 'var(--edge)' }}
+          >
+            <div className="flex flex-none flex-col gap-[var(--space-1)] p-[var(--space-1)]">
+              <input
+                ref={filterRef}
+                aria-label="Filter files"
+                placeholder="Filter files…"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                className="w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[1px] text-xs"
+                style={{
+                  borderColor: 'var(--edge)',
+                  backgroundColor: 'var(--surface)',
+                  color: 'var(--ink)',
+                }}
+              />
+              {listing?.truncated === true && (
+                <p
+                  className="px-[var(--space-1)] text-[0.7rem]"
+                  style={{ color: 'var(--ink-faint)' }}
+                >
+                  File list truncated at 5,000 files; quick-open may miss some.
+                </p>
+              )}
+              {listingError !== null && (
+                <p
+                  role="alert"
+                  className="px-[var(--space-1)] text-[0.7rem]"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  Could not load files: {listingError}
+                </p>
+              )}
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto">
+              {listing === null ? (
+                listingStatus === 'loading' ? (
+                  <p
+                    className="px-[var(--space-2)] py-[var(--space-1)] text-xs"
+                    style={{ color: 'var(--ink-faint)' }}
+                  >
+                    Loading files…
+                  </p>
+                ) : null
+              ) : filterActive ? (
+                results.length === 0 ? (
+                  <p
+                    className="px-[var(--space-2)] py-[var(--space-1)] text-xs"
+                    style={{ color: 'var(--ink-faint)' }}
+                  >
+                    No files match
+                  </p>
+                ) : (
+                  <ul className="flex flex-col p-[var(--space-1)] text-sm">
+                    {results.map((path) => {
+                      const selected = path === active
+                      return (
+                        <li key={path}>
+                          <button
+                            type="button"
+                            aria-current={selected ? 'true' : undefined}
+                            title={path}
+                            className="flex w-full min-w-0 items-center rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-left"
+                            style={{
+                              backgroundColor: selected
+                                ? 'var(--surface)'
+                                : 'transparent',
+                              color: selected
+                                ? 'var(--ink)'
+                                : 'var(--ink-muted)',
+                            }}
+                            onClick={() => openPath(path)}
+                          >
+                            <span className="truncate">{path}</span>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )
+              ) : (
+                <FileTree
+                  files={listing.files}
+                  activePath={active}
+                  onOpenFile={openPath}
+                />
+              )}
+            </div>
+          </aside>
+        )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <CodeTabs
+            open={tabsCurrent ? tabs.open : []}
+            active={active}
+            onSelect={selectTab}
+            onClose={closeTab}
+          />
+          <FileViewer
+            file={file}
+            loading={
+              fileLoading ||
+              (active !== null && file === null && fileError === null)
+            }
+            error={fileError}
+            line={line}
+            onRetry={retryFile}
+          />
+        </div>
+      </div>
+    </section>
+  )
+}
