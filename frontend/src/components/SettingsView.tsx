@@ -9,6 +9,7 @@ import { EnhanceSettings } from './EnhanceSettings'
 import { OpenCodeAgentPanel } from './OpenCodeAgentPanel'
 import { ProviderSettings } from './ProviderSettings'
 import { WorkspaceRootsSettings } from './WorkspaceRootsSettings'
+import { Breadcrumb } from './Breadcrumb'
 
 export interface SettingsViewProps {
   agents: Agent[]
@@ -21,6 +22,8 @@ export interface SettingsViewProps {
   themeError?: string | null
   fontSize?: FontSize
   onFontSizeChange?: (id: FontSize) => void
+  /** Navigates back to Home from the Settings breadcrumb. */
+  onHome?: () => void
 }
 
 function Section({
@@ -59,13 +62,14 @@ export function SettingsView({
   themeError,
   fontSize,
   onFontSizeChange,
+  onHome,
 }: SettingsViewProps) {
   return (
-    <main className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[760px] flex-col gap-[var(--space-4)] px-[var(--space-4)] py-[var(--space-6)]">
-        <h1 className="text-base font-medium" style={{ color: 'var(--ink)' }}>
-          Settings
-        </h1>
+        <Breadcrumb
+          items={[{ label: 'Home', onClick: onHome }, { label: 'Settings' }]}
+        />
 
         <Section title="Appearance">
           <AppearanceSettings

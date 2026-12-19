@@ -49,6 +49,7 @@ import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { ActivityDrawer } from './components/ActivityDrawer'
 import { AgentModal } from './components/AgentModal'
 import { AppRail } from './components/AppRail'
+import { Breadcrumb } from './components/Breadcrumb'
 import { CommandPalette, type PaletteAction, type PaletteActionId } from './components/CommandPalette'
 import { ChatView, OpenCodeControls } from './components/ChatView'
 import { Composer } from './components/Composer'
@@ -374,6 +375,13 @@ export default function App() {
     if (projectId !== null) void touchProject(projectId)
   }, [])
 
+  const handleHome = useCallback(() => {
+    setSelectedProjectId(null)
+    setFolderFilter(null)
+    setView({ kind: 'home' })
+    setSidebarOpen(false)
+  }, [])
+
   const handleSelectFolder = useCallback(
     (projectId: number, folderId: number) => {
       setSelectedProjectId(projectId)
@@ -598,7 +606,7 @@ export default function App() {
   ]
 
   return (
-    <div className="flex h-screen">
+    <div className="flex h-dvh w-full overflow-hidden">
       {/* Mobile rail toggle — hidden from md up. */}
       <button
         type="button"
@@ -645,12 +653,7 @@ export default function App() {
                 ? 'help'
                 : 'home'
           }
-          onHome={() => {
-            setSelectedProjectId(null)
-            setFolderFilter(null)
-            setView({ kind: 'home' })
-            setSidebarOpen(false)
-          }}
+          onHome={handleHome}
           onSelectProject={handleSelectProject}
           onNewChat={() => void handleNewChat()}
           onNewSession={() => setOpenCodeModal(true)}
@@ -672,7 +675,7 @@ export default function App() {
       </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {sidebarCollapsed && (
           <div className="hidden px-[var(--space-2)] pt-[var(--space-2)] md:flex">
             <button
@@ -731,11 +734,15 @@ export default function App() {
             themeError={themeError}
             fontSize={fontSize}
             onFontSizeChange={handleFontSizeChange}
+            onHome={handleHome}
           />
         )}
 
         {view.kind === 'help' && (
-          <HelpView onShortcuts={() => setShortcutsOpen(true)} />
+          <HelpView
+            onHome={handleHome}
+            onShortcuts={() => setShortcutsOpen(true)}
+          />
         )}
 
         {view.kind === 'session' && activeThreadId !== null && (
@@ -749,10 +756,20 @@ export default function App() {
               agentName={agentName}
               threadTitle={activeThread?.title}
               projectName={activeThread?.project_name ?? undefined}
+              projectPath={
+                projects.find((project) => project.id === activeThread?.project_id)
+                  ?.path
+              }
+              onHome={handleHome}
+              onSelectProject={
+                activeThread?.project_id != null
+                  ? () => handleSelectProject(activeThread.project_id ?? null)
+                  : undefined
+              }
               engine={engine}
             />
             {chat.isStreaming && (
-              <div className="mx-auto flex w-full max-w-[945px] justify-end px-[var(--space-3)] pt-[var(--space-2)]">
+              <div className="mx-auto flex w-full max-w-[945px] shrink-0 justify-end px-[var(--space-3)] pt-[var(--space-2)]">
                 <button
                   type="button"
                   className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
@@ -763,7 +780,7 @@ export default function App() {
                 </button>
               </div>
             )}
-            <div className="mx-auto w-full max-w-[945px]">
+            <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
               <ActivityDrawer calls={currentRunCalls(chat.toolCalls, chat.messages)} />
               <FormBar
                 forms={chat.forms}
@@ -881,14 +898,20 @@ export default function App() {
 }
 
 /** Help: how projects, sessions, and settings fit together. */
-function HelpView({ onShortcuts }: { onShortcuts: () => void }) {
+function HelpView({
+  onHome,
+  onShortcuts,
+}: {
+  onHome?: () => void
+  onShortcuts: () => void
+}) {
   return (
-    <main className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[760px] flex-col gap-[var(--space-3)] px-[var(--space-4)] py-[var(--space-6)]">
-        <div className="flex items-center justify-between gap-[var(--space-2)]">
-          <h1 className="text-base font-medium" style={{ color: 'var(--ink)' }}>
-            Help
-          </h1>
+        <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)]">
+          <Breadcrumb
+            items={[{ label: 'Home', onClick: onHome }, { label: 'Help' }]}
+          />
           <button
             type="button"
             className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"

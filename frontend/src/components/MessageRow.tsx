@@ -290,7 +290,7 @@ export function MessageRow({
       onPointerLeave={cancelLongPress}
       onContextMenu={handleContextMenu}
     >
-      <div className={'flex max-w-[85%] items-start gap-[var(--space-2)] ' + (isUser ? 'flex-row-reverse' : '')}>
+      <div className={'flex min-w-0 max-w-[85%] items-start gap-[var(--space-2)] ' + (isUser ? 'flex-row-reverse' : '')}>
         {/* Role badge: scannable sign while scrolling (survives grayscale). */}
         <span
           className="msg-role-badge"
@@ -299,7 +299,7 @@ export function MessageRow({
         >
           {badgeText}
         </span>
-        <div className="relative">
+        <div className="relative min-w-0 max-w-full">
           <div
             className={
               'msg-bubble rounded-[var(--radius-lg)] px-[var(--space-4)] py-[var(--space-2)] ' +
@@ -316,6 +316,14 @@ export function MessageRow({
                   remarkPlugins={[remarkGfm]}
                   components={{
                     pre: (props) => <CodeBlock>{props.children}</CodeBlock>,
+                    table: ({ node, ...rest }) => {
+                      void node
+                      return (
+                        <div className="markdown-table-scroll">
+                          <table {...rest} />
+                        </div>
+                      )
+                    },
                     a: ({ node, href, children, ...rest }) => {
                       void node
                       if (href?.startsWith('#')) {

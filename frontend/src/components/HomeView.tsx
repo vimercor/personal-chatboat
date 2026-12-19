@@ -4,6 +4,7 @@ import { formatRelativeTime, groupThreads } from '../lib/dates'
 import { STARTERS } from '../lib/starters'
 import type { Folder, Project, Thread } from '../types'
 import { SessionRow } from './SessionRow'
+import { Breadcrumb } from './Breadcrumb'
 
 export interface HomeViewProps {
   status?: 'loading' | 'ready' | 'error'
@@ -191,64 +192,27 @@ export function HomeView({
   }
 
   return (
-    <main className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
       <div className="mx-auto flex w-full max-w-[880px] flex-col gap-[var(--space-4)] px-[var(--space-4)] py-[var(--space-6)]">
         <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)]">
           <div className="min-w-0">
             {selectedProject ? (
-              <nav aria-label="Breadcrumb" className="min-w-0">
-                <ol className="flex min-w-0 flex-wrap items-center gap-[var(--space-1)]">
-                  <li>
-                    <button
-                      type="button"
-                      className="text-sm"
-                      style={{ color: 'var(--ink-muted)' }}
-                      onClick={onClearProject}
-                    >
-                      Home
-                    </button>
-                  </li>
-                  <li aria-hidden="true" style={{ color: 'var(--ink-faint)' }}>
-                    /
-                  </li>
-                  <li className="min-w-0">
-                    {folderLabel ? (
-                      <button
-                        type="button"
-                        className="max-w-full truncate text-sm"
-                        style={{ color: 'var(--ink-muted)' }}
-                        title={selectedProject.path}
-                        onClick={() => onSelectFolder(null)}
-                      >
-                        {selectedProject.name}
-                      </button>
-                    ) : (
-                      <h1
-                        className="truncate text-base font-medium"
-                        style={{ color: 'var(--ink)' }}
-                        title={selectedProject.path}
-                      >
-                        {selectedProject.name}
-                      </h1>
-                    )}
-                  </li>
-                  {folderLabel && (
-                    <>
-                      <li aria-hidden="true" style={{ color: 'var(--ink-faint)' }}>
-                        /
-                      </li>
-                      <li className="min-w-0">
-                        <h1
-                          className="truncate text-base font-medium"
-                          style={{ color: 'var(--ink)' }}
-                        >
-                          {folderLabel}
-                        </h1>
-                      </li>
-                    </>
-                  )}
-                </ol>
-              </nav>
+              <Breadcrumb
+                items={[
+                  { label: 'Home', onClick: onClearProject },
+                  folderLabel
+                    ? {
+                        label: selectedProject.name,
+                        title: selectedProject.path,
+                        onClick: () => onSelectFolder(null),
+                      }
+                    : {
+                        label: selectedProject.name,
+                        title: selectedProject.path,
+                      },
+                  ...(folderLabel ? [{ label: folderLabel }] : []),
+                ]}
+              />
             ) : (
               <h1
                 className="truncate text-base font-medium"

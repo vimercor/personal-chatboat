@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react'
+import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ChatView } from './ChatView'
 import type { UseChatResult } from '../hooks/useChat'
@@ -99,6 +99,61 @@ function setScrollMetrics(
 }
 
 describe('ChatView', () => {
+  it('keeps the conversation header outside the scrolling transcript', () => {
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Fix the header"
+        projectName="personal-chatbot"
+        projectPath="/home/vito/code/personal-chatbot"
+        chat={makeChat([u('q1'), a('r1')])}
+      />,
+    )
+
+    const header = screen.getByTestId('chat-header')
+    const scroll = screen.getByTestId('chat-scroll')
+    expect(scroll.contains(header)).toBe(false)
+
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(trail).getByRole('heading', { name: 'Fix the header' })).toBeTruthy()
+    expect(within(trail).getByRole('button', { name: 'personal-chatbot' }).getAttribute('title')).toBe(
+      '/home/vito/code/personal-chatbot',
+    )
+  })
+
+  it('navigates from the conversation breadcrumb to Home and its project', async () => {
+    const user = userEvent.setup()
+    const onHome = vi.fn()
+    const onSelectProject = vi.fn()
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Fix the header"
+        projectName="personal-chatbot"
+        chat={makeChat([u('q1')])}
+        onHome={onHome}
+        onSelectProject={onSelectProject}
+      />,
+    )
+
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    await user.click(within(trail).getByRole('button', { name: 'Home' }))
+    expect(onHome).toHaveBeenCalledTimes(1)
+    await user.click(within(trail).getByRole('button', { name: 'personal-chatbot' }))
+    expect(onSelectProject).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a two-part breadcrumb for a local chat without a project', () => {
+    render(
+      <ChatView threadId={9} threadTitle="Local chat" chat={makeChat([u('q1')])} />,
+    )
+
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(trail).getByRole('button', { name: 'Home' })).toBeTruthy()
+    expect(within(trail).queryByRole('button', { name: 'personal-chatbot' })).toBeNull()
+    expect(within(trail).getByRole('heading', { name: 'Local chat' })).toBeTruthy()
+  })
+
   it('test_turn_divider_before_each_question_after_the_first', () => {
     const { rerender } = render(
       <ChatView threadId={9} chat={makeChat([u('q1'), a('r1')])} />,
@@ -400,6 +455,33 @@ describe('ChatView', () => {
     expect(
       screen.getByRole('button', { name: 'Jump to latest message' }),
     ).toBeTruthy()
+  })
+
+  it('re-pins to the bottom when the viewport resizes near the bottom', () => {
+    const callbacks: ResizeObserverCallback[] = []
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        callbacks.push(cb)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+    try {
+      render(<ChatView threadId={9} chat={makeChat([u('q1'), a('r1')])} />)
+      const scroller = screen.getByTestId('chat-scroll')
+      setScrollMetrics(scroller, { scrollTop: 600 })
+      fireEvent.scroll(scroller)
+      const scrollTo = HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>
+      scrollTo.mockClear()
+
+      for (const cb of callbacks) cb([], {} as ResizeObserver)
+
+      expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'auto' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('announces stream transitions, not every delta', () => {

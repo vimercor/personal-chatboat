@@ -20,6 +20,7 @@ import type {
 import type { Compaction, Usage } from '../types'
 import { MessageRow } from './MessageRow'
 import { ThinkingBlock } from './ThinkingBlock'
+import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb'
 import { prefersReducedMotion } from '../lib/reducedMotion'
 import { formatRelativeTime } from '../lib/dates'
 import ReactMarkdown from 'react-markdown'
@@ -49,6 +50,12 @@ export interface ChatViewProps {
   threadTitle?: string
   /** Project name shown before the title, OpenCode-style. */
   projectName?: string
+  /** Project path exposed on the breadcrumb crumb when available. */
+  projectPath?: string
+  /** Navigates back to Home from the conversation breadcrumb. */
+  onHome?: () => void
+  /** Navigates to the owning project's Home view. */
+  onSelectProject?: () => void
   /** Which backend answers this thread; OpenCode hides local edit actions. */
   engine?: 'openrouter' | 'opencode'
 }
@@ -61,6 +68,9 @@ export function ChatView({
   agentName,
   threadTitle,
   projectName,
+  projectPath,
+  onHome,
+  onSelectProject,
   engine,
 }: ChatViewProps) {
   const owned = useChat(threadId, engine)
@@ -81,8 +91,13 @@ export function ChatView({
   const isOpenCode = engine === 'opencode'
   const scrollRef = useRef<HTMLDivElement>(null)
   const [isNearBottom, setIsNearBottom] = useState(true)
+  const isNearBottomRef = useRef(true)
   const [announcement, setAnnouncement] = useState('')
   const wasStreaming = useRef(false)
+
+  useEffect(() => {
+    isNearBottomRef.current = isNearBottom
+  }, [isNearBottom])
 
   useEffect(() => {
     if (isStreaming) {
@@ -123,6 +138,21 @@ export function ChatView({
     }
   }, [messages, isNearBottom])
 
+  // A window resize changes how many lines fit; stay pinned to the latest
+  // message only when the reader was already at the bottom.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (!isNearBottomRef.current) return
+      if (typeof el.scrollTo === 'function') {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'auto' })
+      }
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
   function jumpToLatest() {
     const el = scrollRef.current
     if (!el) return
@@ -162,23 +192,33 @@ export function ChatView({
   const compactionAtEnd = compaction != null && compactionIndex === -1
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>
+      {threadTitle && (
+        <header
+          className="shrink-0 bg-[var(--bg)]"
+          data-testid="chat-persistent-header"
+        >
+          <div className="mx-auto w-full max-w-[945px] px-[var(--space-6)] pt-[var(--space-4)] pb-[var(--space-3)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-12)]">
+            <ChatHeader
+              title={threadTitle}
+              projectName={projectName}
+              projectPath={projectPath}
+              onHome={onHome}
+              onSelectProject={onSelectProject}
+              messages={messages}
+            />
+          </div>
+        </header>
+      )}
       <div
         ref={scrollRef}
         data-testid="chat-scroll"
-        className="flex flex-1 flex-col overflow-y-auto bg-[var(--bg)]"
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto bg-[var(--bg)]"
       >
-        <div className="mx-auto flex w-full max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-10)]">
-        {threadTitle && (
-          <ChatHeader
-            title={threadTitle}
-            projectName={projectName}
-            messages={messages}
-          />
-        )}
+        <div className="mx-auto flex w-full min-w-0 max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)]">
         {messages.map((message, index) => {
           const isLast = index === messages.length - 1
           // Turn divider before each new question (except the first message),
@@ -509,14 +549,20 @@ export function OpenCodeControls({
   )
 }
 
-/** Slim header: project / thread title left, copy-whole-chat right. */
+/** Persistent header: breadcrumb trail left, copy-whole-chat right. */
 function ChatHeader({
   title,
   projectName,
+  projectPath,
+  onHome,
+  onSelectProject,
   messages,
 }: {
   title: string
   projectName?: string
+  projectPath?: string
+  onHome?: () => void
+  onSelectProject?: () => void
   messages: UseChatResult['messages']
 }) {
   const { copy, copied } = useCopy()
@@ -528,26 +574,19 @@ function ChatHeader({
     await copy(transcript)
   }
 
+  const items: BreadcrumbItem[] = [{ label: 'Home', onClick: onHome }]
+  if (projectName) {
+    items.push({
+      label: projectName,
+      title: projectPath,
+      onClick: onSelectProject,
+    })
+  }
+  items.push({ label: title })
+
   return (
     <div className="chat-header" data-testid="chat-header">
-      <div className="flex min-w-0 items-center gap-[var(--space-1)]">
-        {projectName && (
-          <>
-            <span
-              className="truncate text-xs"
-              style={{ color: 'var(--ink-muted)' }}
-            >
-              {projectName}
-            </span>
-            <span aria-hidden="true" style={{ color: 'var(--ink-faint)' }}>
-              /
-            </span>
-          </>
-        )}
-        <h1 className="truncate text-sm font-medium" style={{ color: 'var(--ink)' }}>
-          {title}
-        </h1>
-      </div>
+      <Breadcrumb items={items} />
       <button
         type="button"
         className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"

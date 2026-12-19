@@ -232,6 +232,35 @@ describe('App', () => {
     })
   })
 
+  it('breadcrumb navigates from a project conversation back to Home and the project', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValueOnce([project])
+    vi.mocked(listThreads).mockResolvedValue([
+      { ...thread, project_id: 1, project_name: project.name },
+    ])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+
+    await userEvent.click(await screen.findByText('First thread'))
+    await screen.findByText('Hello from the chat view')
+
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(trail).getByRole('heading', { name: 'First thread' })).toBeTruthy()
+    const projectCrumb = within(trail).getByRole('button', { name: project.name })
+    expect(projectCrumb.getAttribute('title')).toBe(project.path)
+
+    await userEvent.click(projectCrumb)
+    expect(await screen.findByRole('heading', { name: project.name })).toBeTruthy()
+    expect(screen.queryByTestId('chat-scroll')).toBeNull()
+    const homeTrail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    await userEvent.click(within(homeTrail).getByRole('button', { name: 'Home' }))
+    expect(await screen.findByRole('heading', { name: 'Sessions' })).toBeTruthy()
+  })
+
   it('test_opening_a_session_records_it_in_the_recent_history', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads, getMessages } = await import('./api/threads')
@@ -249,7 +278,7 @@ describe('App', () => {
 
     // Back home, the opened thread is offered again as a Continue card, and
     // only there: its session row, with the actions menu, is gone.
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(within(screen.getByLabelText('Projects')).getByRole('button', { name: 'Home' }))
     const main = within(screen.getByRole('main'))
     const heading = main.getByRole('heading', { name: 'Continue' })
     const strip = heading.closest('section')
@@ -282,13 +311,13 @@ describe('App', () => {
 
     await userEvent.click(await screen.findByText('First thread'))
     await waitFor(() => expect(readRecentIds()).toEqual([10]))
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(within(screen.getByLabelText('Projects')).getByRole('button', { name: 'Home' }))
     await userEvent.click(await screen.findByText('Second thread'))
     await waitFor(() => expect(readRecentIds()).toEqual([11, 10]))
 
     // Back home both are Continue cards. Reopening the older one moves its id
     // to the front instead of adding a second copy.
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(within(screen.getByLabelText('Projects')).getByRole('button', { name: 'Home' }))
     await userEvent.click(
       await within(screen.getByRole('main')).findByRole('button', {
         name: /First thread/,
@@ -299,7 +328,7 @@ describe('App', () => {
 
     // Reopening the session already at the front records nothing more: the
     // effect settles instead of feeding itself another render.
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(within(screen.getByLabelText('Projects')).getByRole('button', { name: 'Home' }))
     await userEvent.click(
       within(screen.getByRole('main')).getByRole('button', {
         name: /First thread/,
@@ -823,7 +852,7 @@ describe('App', () => {
     await userEvent.click(screen.getByRole('button', { name: '+ New chat' }))
 
     await waitFor(() => expect(vi.mocked(createThread)).toHaveBeenCalled())
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(within(screen.getByLabelText('Projects')).getByRole('button', { name: 'Home' }))
     expect(screen.getByRole('heading', { name: 'Sessions' })).toBeTruthy()
   })
 
@@ -958,12 +987,12 @@ describe('App', () => {
     const box = await screen.findByRole('textbox', { name: 'Message draft' })
     fireEvent.change(box, { target: { value: 'first draft' } })
 
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(within(screen.getByLabelText('Projects')).getByRole('button', { name: 'Home' }))
     await userEvent.click(await screen.findByText('Second thread'))
     const second = await screen.findByRole('textbox', { name: 'Message draft' })
     expect((second as HTMLTextAreaElement).value).toBe('')
 
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }))
+    await userEvent.click(within(screen.getByLabelText('Projects')).getByRole('button', { name: 'Home' }))
     await userEvent.click(await screen.findByText('First thread'))
     const back = await screen.findByRole('textbox', { name: 'Message draft' })
     expect((back as HTMLTextAreaElement).value).toBe('first draft')
@@ -1124,6 +1153,27 @@ describe('App', () => {
     expect(
       await screen.findByRole('dialog', { name: 'Keyboard shortcuts' }),
     ).toBeTruthy()
+  })
+
+  it('Settings and Help breadcrumbs navigate back to Home', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+
+    render(<App />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    let trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(trail).getByRole('heading', { name: 'Settings' })).toBeTruthy()
+    await userEvent.click(within(trail).getByRole('button', { name: 'Home' }))
+    expect(await screen.findByRole('heading', { name: 'Sessions' })).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Help' }))
+    trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(trail).getByRole('heading', { name: 'Help' })).toBeTruthy()
+    await userEvent.click(within(trail).getByRole('button', { name: 'Home' }))
+    expect(await screen.findByRole('heading', { name: 'Sessions' })).toBeTruthy()
   })
 
   it('collapses the sidebar and persists the choice', async () => {

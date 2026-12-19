@@ -31,6 +31,20 @@ describe('MessageRow', () => {
     expect(screen.getByText((_, el) => el?.tagName === 'STRONG')).toBeTruthy()
   })
 
+  it('wraps wide markdown tables in a horizontal scroll container', () => {
+    render(
+      <MessageRow
+        message={msg({
+          content: '| a | b |\n|---|---|\n| longtokenwithoutbreaks | x |',
+        })}
+        canRedo={false}
+      />,
+    )
+
+    const table = screen.getByRole('table')
+    expect(table.parentElement?.classList.contains('markdown-table-scroll')).toBe(true)
+  })
+
   it('shows the redo button only for redoable assistant messages and calls onRedo', async () => {
     const onRedo = vi.fn()
     const { rerender } = render(<MessageRow message={msg()} onRedo={onRedo} canRedo />)

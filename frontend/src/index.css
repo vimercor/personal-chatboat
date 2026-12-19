@@ -133,6 +133,13 @@
   --syntax-meta: #9ea3a8;
 }
 
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
 body {
   background-color: var(--bg);
   color: var(--ink);
@@ -148,7 +155,10 @@ body {
 .markdown {
   font-size: 1rem;
   line-height: 1.7;
-  overflow-wrap: break-word;
+  /* `anywhere` (unlike `break-word`) shrinks table/inline min-content too. */
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .markdown > * + * {
@@ -185,6 +195,7 @@ body {
   background-color: var(--sidebar);
   border-radius: var(--radius-sm);
   padding: 0.1em 0.35em;
+  overflow-wrap: anywhere;
 }
 
 .markdown pre {
@@ -192,6 +203,7 @@ body {
   border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   padding: var(--space-3);
+  max-width: 100%;
   overflow-x: auto;
 }
 
@@ -212,10 +224,24 @@ body {
   text-decoration: underline;
 }
 
+/* Wide tables scroll inside the bubble instead of stretching the chat column. */
+.markdown-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .markdown table {
   border-collapse: collapse;
   width: 100%;
+  min-width: 0;
   font-size: 0.95em;
+}
+
+.markdown img,
+.markdown video,
+.markdown svg {
+  max-width: 100%;
+  height: auto;
 }
 
 .markdown th,
@@ -280,6 +306,7 @@ body {
 
 /* Fenced code block with toolbar. */
 .codeblock {
+  max-width: 100%;
   border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background-color: var(--sidebar);
@@ -385,8 +412,15 @@ body {
   border: 1px solid var(--edge);
 }
 
+.msg-row {
+  min-width: 0;
+}
+
 .msg-bubble {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* Vertical rail hugging the bubble's outer edge. */

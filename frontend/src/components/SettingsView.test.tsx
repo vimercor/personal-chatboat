@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SettingsView } from './SettingsView'
 import type { Agent } from '../types'
@@ -61,6 +61,16 @@ describe('SettingsView', () => {
     expect(screen.getByText('/home/vito')).toBeTruthy()
     expect(screen.getByTestId('opencode-agent-panel')).toBeTruthy()
     expect(screen.getByTestId('provider-settings')).toBeTruthy()
+  })
+
+  it('shows a Home / Settings breadcrumb that navigates back to Home', async () => {
+    const props = setup({ onHome: vi.fn() })
+
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    expect(within(trail).getByRole('heading', { name: 'Settings' })).toBeTruthy()
+
+    await userEvent.click(within(trail).getByRole('button', { name: 'Home' }))
+    expect(props.onHome).toHaveBeenCalledTimes(1)
   })
 
   it('test_local_chats_section_is_gone', () => {
