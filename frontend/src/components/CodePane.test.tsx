@@ -164,6 +164,94 @@ describe('CodePane', () => {
     expect(await screen.findByRole('tab', { name: 'b.py' })).toBeTruthy()
   })
 
+  it('moves the quick-open selection with arrows and opens it with Enter', async () => {
+    const user = userEvent.setup()
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    await screen.findByRole('button', { name: 'a.py' })
+    const input = screen.getByLabelText('Filter files')
+    await user.type(input, 'py')
+    await user.keyboard('{ArrowDown}{Enter}')
+    await waitFor(() =>
+      expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'b.py'),
+    )
+    expect(await screen.findByRole('tab', { name: 'b.py' })).toBeTruthy()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('opens the first quick-open result on Enter', async () => {
+    const user = userEvent.setup()
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    await screen.findByRole('button', { name: 'a.py' })
+    await user.type(screen.getByLabelText('Filter files'), 'py')
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'a.py'),
+    )
+    expect(await screen.findByRole('tab', { name: 'a.py' })).toBeTruthy()
+  })
+
+  it('keeps tree expansion when the tree column is collapsed', async () => {
+    vi.mocked(listWorkspaceFiles).mockResolvedValue({
+      ...listing,
+      files: ['src/deep/a.py'],
+    })
+    const user = userEvent.setup()
+    const view = render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    await user.click(
+      await screen.findByRole('button', { name: 'Expand deep' }),
+    )
+    expect(screen.getByRole('button', { name: 'a.py' })).toBeTruthy()
+
+    view.rerender(
+      <CodePane
+        threadId={1}
+        treeCollapsed={true}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    view.rerender(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'a.py' })).toBeTruthy()
+  })
+
   it('shows a listing error and recovers on refresh', async () => {
     vi.mocked(listWorkspaceFiles).mockRejectedValueOnce(
       new Error('listing failed'),

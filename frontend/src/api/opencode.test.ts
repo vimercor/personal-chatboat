@@ -1,7 +1,13 @@
-import { describe, it, expect } from 'vitest'
-import { parseCommandDraft } from './opencode'
+import { afterEach, describe, it, expect, vi } from 'vitest'
+import {
+  listWorkspaceFiles,
+  parseCommandDraft,
+  readWorkspaceFile,
+} from './opencode'
 
 const commands = [{ name: 'deja' }, { name: 'deja:deja' }, { name: 'goal' }]
+
+afterEach(() => vi.unstubAllGlobals())
 
 describe('parseCommandDraft', () => {
   it('parses a known command with arguments', () => {
@@ -39,5 +45,41 @@ describe('parseCommandDraft', () => {
 
   it('returns null for an empty string', () => {
     expect(parseCommandDraft('', commands)).toBeNull()
+  })
+})
+
+describe('workspace file API', () => {
+  it('lists and reads files with spaces and non-ASCII names', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ workspace: '/ws', files: [], truncated: false }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            path: 'dir with space/café.py',
+            content: 'print(1)\n',
+            size: 9,
+            binary: false,
+            too_large: false,
+          }),
+          { status: 200 },
+        ),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await listWorkspaceFiles(7)
+    await readWorkspaceFile(7, 'dir with space/café.py')
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/api/opencode/workspace/listing?thread_id=7',
+    )
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      '/api/opencode/workspace/file?thread_id=7&path=dir+with+space%2Fcaf%C3%A9.py',
+    )
   })
 })

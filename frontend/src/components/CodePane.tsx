@@ -99,6 +99,7 @@ export function CodePane({
     null,
   )
   const [filter, setFilter] = useState('')
+  const [resultIndex, setResultIndex] = useState(0)
   const [focusFilter, setFocusFilter] = useState(0)
   const [listingKey, setListingKey] = useState(0)
   const [fileKey, setFileKey] = useState(0)
@@ -128,6 +129,9 @@ export function CodePane({
         : [],
     [listing, filter, filterActive],
   )
+  const selectedIndex =
+    results.length === 0 ? -1 : Math.min(resultIndex, results.length - 1)
+  const selectedResult = selectedIndex >= 0 ? results[selectedIndex] : null
 
   // A new thread starts from its own stored tabs and an empty viewer.
   useEffect(() => {
@@ -329,99 +333,127 @@ export function CodePane({
         </div>
       </header>
       <div className="flex min-h-0 flex-1">
-        {!treeCollapsed && (
-          <aside
-            className="flex w-[200px] flex-none flex-col border-r"
-            style={{ borderColor: 'var(--edge)' }}
-          >
-            <div className="flex flex-none flex-col gap-[var(--space-1)] p-[var(--space-1)]">
-              <input
-                ref={filterRef}
-                aria-label="Filter files"
-                placeholder="Filter files…"
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-                className="w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[1px] text-xs"
-                style={{
-                  borderColor: 'var(--edge)',
-                  backgroundColor: 'var(--surface)',
-                  color: 'var(--ink)',
-                }}
-              />
-              {listing?.truncated === true && (
+        <aside
+          hidden={treeCollapsed}
+          className="flex w-[200px] flex-none flex-col border-r"
+          style={{ borderColor: 'var(--edge)' }}
+        >
+          <div className="flex flex-none flex-col gap-[var(--space-1)] p-[var(--space-1)]">
+            <input
+              ref={filterRef}
+              aria-label="Filter files"
+              placeholder="Filter files…"
+              value={filter}
+              aria-activedescendant={
+                selectedResult !== null
+                  ? `code-pane-result-${selectedIndex}`
+                  : undefined
+              }
+              onChange={(event) => {
+                setFilter(event.target.value)
+                setResultIndex(0)
+              }}
+              onKeyDown={(event) => {
+                if (results.length === 0) return
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault()
+                  setResultIndex((index) =>
+                    Math.min(index + 1, results.length - 1),
+                  )
+                } else if (event.key === 'ArrowUp') {
+                  event.preventDefault()
+                  setResultIndex((index) => Math.max(index - 1, 0))
+                } else if (event.key === 'Enter' && selectedResult !== null) {
+                  event.preventDefault()
+                  openPath(selectedResult)
+                }
+              }}
+              className="w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[1px] text-xs"
+              style={{
+                borderColor: 'var(--edge)',
+                backgroundColor: 'var(--surface)',
+                color: 'var(--ink)',
+              }}
+            />
+            {listing?.truncated === true && (
+              <p
+                className="px-[var(--space-1)] text-[0.7rem]"
+                style={{ color: 'var(--ink-faint)' }}
+              >
+                File list truncated at 5,000 files; quick-open may miss some.
+              </p>
+            )}
+            {listingError !== null && (
+              <p
+                role="alert"
+                className="px-[var(--space-1)] text-[0.7rem]"
+                style={{ color: 'var(--accent)' }}
+              >
+                Could not load files: {listingError}
+              </p>
+            )}
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
+            {listing === null ? (
+              listingStatus === 'loading' ? (
                 <p
-                  className="px-[var(--space-1)] text-[0.7rem]"
+                  className="px-[var(--space-2)] py-[var(--space-1)] text-xs"
                   style={{ color: 'var(--ink-faint)' }}
                 >
-                  File list truncated at 5,000 files; quick-open may miss some.
+                  Loading files…
                 </p>
-              )}
-              {listingError !== null && (
+              ) : null
+            ) : filterActive ? (
+              results.length === 0 ? (
                 <p
-                  role="alert"
-                  className="px-[var(--space-1)] text-[0.7rem]"
-                  style={{ color: 'var(--accent)' }}
+                  className="px-[var(--space-2)] py-[var(--space-1)] text-xs"
+                  style={{ color: 'var(--ink-faint)' }}
                 >
-                  Could not load files: {listingError}
+                  No files match
                 </p>
-              )}
-            </div>
-            <div className="min-h-0 flex-1 overflow-auto">
-              {listing === null ? (
-                listingStatus === 'loading' ? (
-                  <p
-                    className="px-[var(--space-2)] py-[var(--space-1)] text-xs"
-                    style={{ color: 'var(--ink-faint)' }}
-                  >
-                    Loading files…
-                  </p>
-                ) : null
-              ) : filterActive ? (
-                results.length === 0 ? (
-                  <p
-                    className="px-[var(--space-2)] py-[var(--space-1)] text-xs"
-                    style={{ color: 'var(--ink-faint)' }}
-                  >
-                    No files match
-                  </p>
-                ) : (
-                  <ul className="flex flex-col p-[var(--space-1)] text-sm">
-                    {results.map((path) => {
-                      const selected = path === active
-                      return (
-                        <li key={path}>
-                          <button
-                            type="button"
-                            aria-current={selected ? 'true' : undefined}
-                            title={path}
-                            className="flex w-full min-w-0 items-center rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-left"
-                            style={{
-                              backgroundColor: selected
+              ) : (
+                <ul className="flex flex-col p-[var(--space-1)] text-sm">
+                  {results.map((path, index) => {
+                    const isActive = path === active
+                    const isSelected = index === selectedIndex
+                    return (
+                      <li key={path}>
+                        <button
+                          type="button"
+                          id={`code-pane-result-${index}`}
+                          aria-current={isActive ? 'true' : undefined}
+                          data-selected={isSelected ? 'true' : undefined}
+                          title={path}
+                          className="flex w-full min-w-0 items-center rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-left"
+                          style={{
+                            backgroundColor: isSelected
+                              ? 'var(--accent-soft)'
+                              : isActive
                                 ? 'var(--surface)'
                                 : 'transparent',
-                              color: selected
+                            color:
+                              isSelected || isActive
                                 ? 'var(--ink)'
                                 : 'var(--ink-muted)',
-                            }}
-                            onClick={() => openPath(path)}
-                          >
-                            <span className="truncate">{path}</span>
-                          </button>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )
-              ) : (
-                <FileTree
-                  files={listing.files}
-                  activePath={active}
-                  onOpenFile={openPath}
-                />
-              )}
-            </div>
-          </aside>
-        )}
+                          }}
+                          onClick={() => openPath(path)}
+                        >
+                          <span className="truncate">{path}</span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )
+            ) : (
+              <FileTree
+                files={listing.files}
+                activePath={active}
+                onOpenFile={openPath}
+              />
+            )}
+          </div>
+        </aside>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <CodeTabs
             open={tabsCurrent ? tabs.open : []}
