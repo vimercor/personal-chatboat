@@ -1971,6 +1971,40 @@ def test_workspace_file_rejects_symlink_to_env(
     assert response.status_code == 400, response.text
 
 
+def test_workspace_file_rejects_symlink_into_skipped_dir(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A symlink whose target sits inside a skipped directory stays refused."""
+    workspace = tmp_path / "ws"
+    (workspace / ".git").mkdir(parents=True)
+    (workspace / ".git" / "config").write_text("[core]\n")
+    (workspace / "notes.txt").symlink_to(workspace / ".git" / "config")
+    (workspace / "ok.txt").write_text("fine")
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    response = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "notes.txt"},
+    )
+    assert response.status_code == 400, response.text
+
+    # The new resolved-path guard must not affect ordinary reads.
+    ok = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "ok.txt"},
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["content"] == "fine"
+
+
 def test_workspace_file_binary_and_too_large(
     client: TestClient,
     calls: dict,

@@ -45,6 +45,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     await screen.findByRole('button', { name: 'a.py' })
@@ -54,7 +55,8 @@ describe('CodePane', () => {
     expect(document.querySelector('.hljs')).not.toBeNull()
   })
 
-  it('opens an openRequest in a tab', async () => {
+  it('opens an openRequest in a tab and reports it handled', async () => {
+    const onOpenRequestHandled = vi.fn()
     render(
       <CodePane
         threadId={1}
@@ -63,13 +65,19 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={{ threadId: 1, path: 'b.py', line: 1, seq: 1 }}
+        onOpenRequestHandled={onOpenRequestHandled}
       />,
     )
     await screen.findByRole('tab', { name: 'b.py' })
+    await waitFor(() =>
+      expect(onOpenRequestHandled).toHaveBeenCalledWith(1),
+    )
+    expect(onOpenRequestHandled).toHaveBeenCalledTimes(1)
     expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'b.py')
   })
 
   it('ignores an openRequest made in another thread', async () => {
+    const onOpenRequestHandled = vi.fn()
     render(
       <CodePane
         threadId={1}
@@ -78,11 +86,78 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={{ threadId: 2, path: 'b.py', line: 1, seq: 1 }}
+        onOpenRequestHandled={onOpenRequestHandled}
       />,
     )
     await screen.findByRole('button', { name: 'a.py' })
     expect(screen.queryByRole('tab', { name: 'b.py' })).toBeNull()
     expect(readWorkspaceFile).not.toHaveBeenCalled()
+    expect(onOpenRequestHandled).not.toHaveBeenCalled()
+  })
+
+  it('keeps a requested file that the listing does not include', async () => {
+    vi.mocked(listWorkspaceFiles).mockResolvedValue({
+      ...listing,
+      files: ['a.py'],
+    })
+    vi.mocked(readWorkspaceFile).mockResolvedValue({
+      ...fileA,
+      path: 'new.py',
+      content: 'print(2)\n',
+    })
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={{ threadId: 1, path: 'new.py', seq: 1 }}
+        onOpenRequestHandled={noop}
+      />,
+    )
+    expect(await screen.findByRole('tab', { name: 'new.py' })).toBeTruthy()
+    // Wait for the async listing reconcile, then prove it kept the tab.
+    await screen.findByRole('button', { name: 'a.py' })
+    await waitFor(() =>
+      expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'new.py'),
+    )
+    expect(screen.getByRole('tab', { name: 'new.py' })).toBeTruthy()
+    expect(screen.queryByText('Select a file')).toBeNull()
+    expect(document.querySelector('.hljs')).not.toBeNull()
+  })
+
+  it('keeps tabs when the listing is truncated', async () => {
+    localStorage.setItem(
+      'chatbot.codeTabs.1',
+      JSON.stringify({ open: ['gone.py', 'a.py'], active: 'gone.py' }),
+    )
+    vi.mocked(listWorkspaceFiles).mockResolvedValue({
+      ...listing,
+      files: ['a.py'],
+      truncated: true,
+    })
+    vi.mocked(readWorkspaceFile).mockResolvedValue({
+      ...fileA,
+      path: 'gone.py',
+      content: 'print(3)\n',
+    })
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+        onOpenRequestHandled={noop}
+      />,
+    )
+    expect(await screen.findByText(/5,000/)).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'gone.py' })).toBeTruthy()
+    await waitFor(() =>
+      expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'gone.py'),
+    )
   })
 
   it('shows the truncated notice and refreshes', async () => {
@@ -99,6 +174,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     expect(await screen.findByText(/5,000/)).toBeTruthy()
@@ -115,10 +191,11 @@ describe('CodePane', () => {
         onToggleTree={noop}
         onExpandTree={noop}
         paneMenu={null}
-        openRequest={{ threadId: 1, path: 'a.py', seq: 1 }}
+        openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
-    await screen.findByRole('tab', { name: 'a.py' })
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
     vi.mocked(listWorkspaceFiles).mockResolvedValue({
       ...listing,
       files: ['b.py'],
@@ -140,6 +217,7 @@ describe('CodePane', () => {
         onExpandTree={onExpandTree}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     fireEvent.keyDown(window, { key: 'p', metaKey: true })
@@ -155,6 +233,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     fireEvent.keyDown(window, { key: 'p', metaKey: true })
@@ -171,6 +250,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     await screen.findByRole('button', { name: 'a.py' })
@@ -190,6 +270,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     await screen.findByRole('button', { name: 'a.py' })
@@ -213,6 +294,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     await screen.findByRole('button', { name: 'a.py' })
@@ -238,6 +320,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     await user.click(
@@ -253,6 +336,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     view.rerender(
@@ -263,6 +347,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     expect(screen.getByRole('button', { name: 'a.py' })).toBeTruthy()
@@ -281,6 +366,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     expect(await screen.findByText(/listing failed/)).toBeTruthy()
@@ -301,6 +387,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     await user.click(await screen.findByRole('button', { name: 'a.py' }))
@@ -323,6 +410,7 @@ describe('CodePane', () => {
         onExpandTree={noop}
         paneMenu={null}
         openRequest={null}
+        onOpenRequestHandled={noop}
       />,
     )
     expect(await screen.findByRole('tab', { name: 'a.py' })).toBeTruthy()

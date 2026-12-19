@@ -38,6 +38,7 @@ interface CodePaneProps {
   onExpandTree: () => void
   paneMenu: ReactNode
   openRequest: OpenFileRequest | null
+  onOpenRequestHandled: (seq: number) => void
 }
 
 interface ThreadTabs extends CodeTabsState {
@@ -70,9 +71,15 @@ function workspaceName(workspace: string): string {
 }
 
 /** Keep persisted tabs that still exist; fall back to the first open tab. */
-function reconcileTabs(tabs: CodeTabsState, files: string[]): CodeTabsState {
+function reconcileTabs(
+  tabs: CodeTabsState,
+  files: string[],
+  keep: ReadonlySet<string>,
+): CodeTabsState {
   const available = new Set(files)
-  const open = tabs.open.filter((path) => available.has(path))
+  const open = tabs.open.filter(
+    (path) => available.has(path) || keep.has(path),
+  )
   const active =
     tabs.active !== null && open.includes(tabs.active)
       ? tabs.active
@@ -87,6 +94,7 @@ export function CodePane({
   onExpandTree,
   paneMenu,
   openRequest,
+  onOpenRequestHandled,
 }: CodePaneProps) {
   const [loadedListing, setLoadedListing] = useState<LoadedListing | null>(null)
   const [listingStatus, setListingStatus] = useState<
@@ -107,6 +115,7 @@ export function CodePane({
   const [fileKey, setFileKey] = useState(0)
   const filterRef = useRef<HTMLInputElement>(null)
   const lastOpenSeq = useRef<number | null>(null)
+  const requestedPaths = useRef<Set<string>>(new Set())
   const previousThread = useRef(threadId)
 
   const listing =
@@ -160,9 +169,19 @@ export function CodePane({
         if (cancelled) return
         setLoadedListing({ threadId, listing: result })
         setListingStatus('ready')
+        // A truncated listing cannot prove an open tab is gone, and a file
+        // just delivered by an open request may predate the cached listing.
+        if (result.truncated) return
         setTabs((current) =>
           current.threadId === threadId
-            ? { threadId, ...reconcileTabs(current, result.files) }
+            ? {
+                threadId,
+                ...reconcileTabs(
+                  current,
+                  result.files,
+                  requestedPaths.current,
+                ),
+              }
             : current,
         )
       })
@@ -218,6 +237,7 @@ export function CodePane({
     if (openRequest.threadId !== threadId) return
     if (lastOpenSeq.current === openRequest.seq) return
     lastOpenSeq.current = openRequest.seq
+    requestedPaths.current.add(openRequest.path)
     setTabs((current) => {
       const base =
         current.threadId === threadId ? current : readThreadTabs(threadId)
@@ -231,7 +251,9 @@ export function CodePane({
         ? { path: openRequest.path, line: openRequest.line }
         : null,
     )
-  }, [openRequest, threadId])
+    // Let the parent clear the delivered request so a remount cannot replay it.
+    onOpenRequestHandled(openRequest.seq)
+  }, [openRequest, threadId, onOpenRequestHandled])
 
   // Mod+P reveals the tree (the parent owns that) and focuses the filter.
   useEffect(() => {

@@ -468,6 +468,19 @@ def workspace_file(thread_id: int, path: str, conn: Conn) -> WorkspaceFileRespon
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="path escapes the workspace",
         )
+    # Re-check the resolved target so a symlink with an innocuous name cannot
+    # enter a skipped directory (for example notes.txt -> .git/config).
+    try:
+        resolved_parts = candidate.relative_to(workspace).parts
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="path escapes the workspace",
+        ) from exc
+    if any(part in _SKIP_DIRS for part in resolved_parts):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="path is not allowed"
+        )
     if candidate.is_dir():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="path is a directory"

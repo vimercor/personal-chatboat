@@ -1515,6 +1515,86 @@ describe('App', () => {
     })
   })
 
+  it('does not replay a closed tool-call tab when the editor remounts', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { getOpenCodeState, listWorkspaceFiles } = await import('./api/opencode')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listWorkspaceFiles).mockResolvedValue({
+      workspace: '/sandbox',
+      files: ['src/a.ts', 'src/b.ts'],
+      truncated: false,
+    })
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    vi.mocked(getMessages).mockResolvedValue([
+      {
+        id: 1,
+        thread_id: 20,
+        role: 'user',
+        content: 'Edit src/a.ts',
+        status: 'complete',
+        created_at: '2026-01-01T00:00:00Z',
+      },
+    ])
+    vi.mocked(getOpenCodeState).mockResolvedValue({
+      tool_calls: [
+        {
+          id: 'call_1',
+          name: 'edit',
+          status: 'success',
+          input: { path: '/sandbox/src/a.ts', oldString: 'a', newString: 'b' },
+          created_at: '2026-01-01T00:00:01Z',
+        },
+      ],
+      permissions: [],
+      forms: [],
+      usage: null,
+    })
+    // A previously persisted tab is the active tab after the tool-call tab closes.
+    localStorage.setItem(
+      'chatbot.codeTabs.20',
+      JSON.stringify({ open: ['src/b.ts'], active: 'src/b.ts' }),
+    )
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByText('Code session'))
+    await user.click(await screen.findByRole('button', { name: /activity/i }))
+    await user.click(await screen.findByRole('button', { name: 'Open src/a.ts' }))
+    expect(await screen.findByRole('tab', { name: 'a.ts' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'b.ts' })).toBeTruthy()
+    expect(
+      screen.getByRole('tab', { name: 'a.ts' }).getAttribute('aria-selected'),
+    ).toBe('true')
+
+    await user.click(screen.getByRole('button', { name: 'Close src/a.ts' }))
+    expect(screen.queryByRole('tab', { name: 'a.ts' })).toBeNull()
+    expect(
+      screen.getByRole('tab', { name: 'b.ts' }).getAttribute('aria-selected'),
+    ).toBe('true')
+
+    // Close and reopen the editor so the pane remounts.
+    await user.click(screen.getByRole('button', { name: 'Editor' }))
+    expect(screen.queryByTestId('code-pane')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Editor' }))
+    expect(await screen.findByTestId('code-pane')).toBeTruthy()
+    // Wait for the remounted pane's listing so every mount effect has run.
+    await screen.findByRole('button', { name: 'a.ts' })
+
+    expect(screen.queryByRole('tab', { name: 'a.ts' })).toBeNull()
+    await waitFor(() =>
+      expect(
+        screen.getByRole('tab', { name: 'b.ts' }).getAttribute('aria-selected'),
+      ).toBe('true'),
+    )
+  })
+
   it('hides the code pane on a local chat and reopens it on return', async () => {
     const { listThreads } = await import('./api/threads')
     const opencodeThread: Thread = {

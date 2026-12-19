@@ -120,6 +120,7 @@ export default function App() {
   const activeThreadId = view.kind === 'session' ? view.threadId : null
   const [paneLayout, setPaneLayout] = useState<PaneLayout>(() => readPaneLayout())
   const [openRequest, setOpenRequest] = useState<OpenFileRequest | null>(null)
+  const openRequestSeqRef = useRef(0)
   const [codeWorkspace, setCodeWorkspace] = useState<{
     threadId: number
     path: string
@@ -140,17 +141,23 @@ export default function App() {
     (path: string, line?: number) => {
       if (activeThreadId === null) return
       setPaneLayout((layout) => ({ ...layout, codeOpen: true }))
-      setOpenRequest((request) => ({
+      // Monotonic across requests; the thread id keeps a remount from
+      // replaying an old thread's file in the current workspace.
+      openRequestSeqRef.current += 1
+      setOpenRequest({
         threadId: activeThreadId,
         path,
         line,
-        // Monotonic across requests; the thread id keeps a remount from
-        // replaying an old thread's file in the current workspace.
-        seq: (request?.seq ?? 0) + 1,
-      }))
+        seq: openRequestSeqRef.current,
+      })
     },
     [activeThreadId],
   )
+  // Requests are one-shot: clear the delivered one so a remount cannot replay
+  // it. Keep any request another thread delivered in the meantime.
+  const handleOpenRequestHandled = useCallback((seq: number) => {
+    setOpenRequest((current) => (current?.seq === seq ? null : current))
+  }, [])
   const movePaneById = useCallback((id: PaneId, direction: -1 | 1) => {
     setPaneLayout((layout) => ({
       ...layout,
@@ -760,6 +767,7 @@ export default function App() {
       onExpandTree={expandTree}
       paneMenu={isNarrow ? overlayCloseButton : codeMenu}
       openRequest={openRequest}
+      onOpenRequestHandled={handleOpenRequestHandled}
     />
   )
   const railWrapperClass =
