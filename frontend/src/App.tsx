@@ -117,6 +117,7 @@ export default function App() {
   const [recentThreadIds, setRecentThreadIds] = useState<number[]>(() =>
     readRecent(),
   )
+  const activeThreadId = view.kind === 'session' ? view.threadId : null
   const [paneLayout, setPaneLayout] = useState<PaneLayout>(() => readPaneLayout())
   const [openRequest, setOpenRequest] = useState<OpenFileRequest | null>(null)
   const viewportWidth = useViewportWidth()
@@ -128,15 +129,21 @@ export default function App() {
   const toggleEditor = useCallback(() => {
     setPaneLayout((layout) => ({ ...layout, codeOpen: !layout.codeOpen }))
   }, [])
-  const openFile = useCallback((path: string, line?: number) => {
-    setPaneLayout((layout) => ({ ...layout, codeOpen: true }))
-    setOpenRequest((request) => ({
-      path,
-      line,
-      // Monotonic across thread switches: CodePane never resets its last seq.
-      seq: (request?.seq ?? 0) + 1,
-    }))
-  }, [])
+  const openFile = useCallback(
+    (path: string, line?: number) => {
+      if (activeThreadId === null) return
+      setPaneLayout((layout) => ({ ...layout, codeOpen: true }))
+      setOpenRequest((request) => ({
+        threadId: activeThreadId,
+        path,
+        line,
+        // Monotonic across requests; the thread id keeps a remount from
+        // replaying an old thread's file in the current workspace.
+        seq: (request?.seq ?? 0) + 1,
+      }))
+    },
+    [activeThreadId],
+  )
   // Task 10 wires openFile to tool-call paths; keep the callback defined here
   // so the code pane has one owner for its open requests.
   void openFile
@@ -162,7 +169,6 @@ export default function App() {
     setPaneLayout((layout) => ({ ...layout, treeCollapsed: false }))
   }, [])
 
-  const activeThreadId = view.kind === 'session' ? view.threadId : null
   const draft =
     activeThreadId === null ? '' : (drafts[String(activeThreadId)] ?? '')
   // Drafts are persisted from the state React committed, never from inside an

@@ -62,11 +62,27 @@ describe('CodePane', () => {
         onToggleTree={noop}
         onExpandTree={noop}
         paneMenu={null}
-        openRequest={{ path: 'b.py', line: 1, seq: 1 }}
+        openRequest={{ threadId: 1, path: 'b.py', line: 1, seq: 1 }}
       />,
     )
     await screen.findByRole('tab', { name: 'b.py' })
     expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'b.py')
+  })
+
+  it('ignores an openRequest made in another thread', async () => {
+    render(
+      <CodePane
+        threadId={1}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={{ threadId: 2, path: 'b.py', line: 1, seq: 1 }}
+      />,
+    )
+    await screen.findByRole('button', { name: 'a.py' })
+    expect(screen.queryByRole('tab', { name: 'b.py' })).toBeNull()
+    expect(readWorkspaceFile).not.toHaveBeenCalled()
   })
 
   it('shows the truncated notice and refreshes', async () => {
@@ -99,7 +115,7 @@ describe('CodePane', () => {
         onToggleTree={noop}
         onExpandTree={noop}
         paneMenu={null}
-        openRequest={{ path: 'a.py', seq: 1 }}
+        openRequest={{ threadId: 1, path: 'a.py', seq: 1 }}
       />,
     )
     await screen.findByRole('tab', { name: 'a.py' })

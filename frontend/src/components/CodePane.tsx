@@ -24,6 +24,8 @@ import { FileTree } from './FileTree'
 import { FileViewer } from './FileViewer'
 
 export interface OpenFileRequest {
+  /** Thread that asked for the file; a remount must not replay another thread's request. */
+  threadId: number
   path: string
   line?: number
   seq: number
@@ -208,9 +210,12 @@ export function CodePane({
     writeCodeTabs(tabs.threadId, { open: tabs.open, active: tabs.active })
   }, [tabs, threadId])
 
-  // A new open request (from a tool call) adds and activates the tab.
+  // A new open request (from a tool call) adds and activates the tab. Requests
+  // are scoped to the thread that made them: remounting the pane must not
+  // replay an old thread's file in the current workspace.
   useEffect(() => {
     if (openRequest === null) return
+    if (openRequest.threadId !== threadId) return
     if (lastOpenSeq.current === openRequest.seq) return
     lastOpenSeq.current = openRequest.seq
     setTabs((current) => {
