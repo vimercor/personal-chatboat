@@ -79,6 +79,17 @@ def touch_project(conn: sqlite3.Connection, project_id: int) -> None:
     conn.commit()
 
 
+def rename_project(conn: sqlite3.Connection, project_id: int, name: str) -> Project:
+    """Set a project's display label; the folder on disk is untouched."""
+    get_project(conn, project_id)
+    cleaned = name.strip()
+    if not cleaned:
+        raise ValueError("Name must not be empty.")
+    conn.execute("UPDATE projects SET name = ? WHERE id = ?", (cleaned, project_id))
+    conn.commit()
+    return get_project(conn, project_id)
+
+
 def delete_project(conn: sqlite3.Connection, project_id: int) -> None:
     """Delete a project; its threads survive with ``project_id`` cleared."""
     get_project(conn, project_id)

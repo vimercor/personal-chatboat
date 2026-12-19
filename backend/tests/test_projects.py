@@ -258,3 +258,31 @@ def test_backfill_is_idempotent(db_path: Path, root: Path) -> None:
         assert conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 1
     finally:
         conn.close()
+
+
+def test_rename_project_persists_and_trims(
+    client: TestClient, root: Path
+) -> None:
+    project = client.post("/api/projects", json={"path": str(root / "project-a")}).json()
+
+    patched = client.patch(
+        f"/api/projects/{project['id']}", json={"name": "  Renamed  "}
+    )
+
+    assert patched.status_code == 200
+    body = patched.json()
+    assert body["name"] == "Renamed"
+    assert body["path"] == project["path"]
+    assert client.get("/api/projects").json()[0]["name"] == "Renamed"
+
+
+def test_rename_blank_project_rejected(client: TestClient, root: Path) -> None:
+    project = client.post("/api/projects", json={"path": str(root / "project-a")}).json()
+
+    response = client.patch(f"/api/projects/{project['id']}", json={"name": "   "})
+
+    assert response.status_code == 422
+
+
+def test_rename_unknown_project_is_404(client: TestClient) -> None:
+    assert client.patch("/api/projects/999", json={"name": "x"}).status_code == 404

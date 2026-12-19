@@ -24,6 +24,12 @@ class ProjectCreate(pydantic.BaseModel):
     path: str
 
 
+class ProjectRename(pydantic.BaseModel):
+    """Body for renaming a project's display label."""
+
+    name: str
+
+
 @router.get("", response_model=list[Project])
 def list_projects(conn: Conn) -> list[Project]:
     return projects_service.list_projects(conn)
@@ -38,6 +44,20 @@ def add_project(body: ProjectCreate, conn: Conn) -> Project:
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         ) from exc
     except workspaces.WorkspaceNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+
+
+@router.patch("/{project_id}", response_model=Project)
+def rename_project(project_id: int, body: ProjectRename, conn: Conn) -> Project:
+    try:
+        return projects_service.rename_project(conn, project_id, body.name)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except projects_service.ProjectNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
