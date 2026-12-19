@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ActivityDrawer } from './ActivityDrawer'
@@ -60,6 +60,37 @@ describe('ActivityDrawer', () => {
     await user.click(button)
     expect(button.getAttribute('aria-expanded')).toBe('false')
     expect(document.getElementById('activity-panel')).toBeNull()
+  })
+
+  it('offers to open a file from a tool call', async () => {
+    const onOpenFile = vi.fn()
+    const user = userEvent.setup()
+    render(<ActivityDrawer calls={calls} onOpenFile={onOpenFile} />)
+    await user.click(screen.getByRole('button', { name: /activity/i }))
+    await user.click(screen.getByRole('button', { name: 'Open src/a.ts' }))
+    expect(onOpenFile).toHaveBeenCalledWith('src/a.ts')
+  })
+
+  it('maps absolute tool paths into the workspace before opening', async () => {
+    const onOpenFile = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <ActivityDrawer
+        calls={[
+          {
+            id: 't3',
+            name: 'edit',
+            status: 'success',
+            input: { path: '/repo/src/b.ts', oldString: 'a', newString: 'b' },
+          },
+        ]}
+        workspace="/repo"
+        onOpenFile={onOpenFile}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: /activity/i }))
+    await user.click(screen.getByRole('button', { name: 'Open src/b.ts' }))
+    expect(onOpenFile).toHaveBeenCalledWith('src/b.ts')
   })
 
   it('test_clearing_calls_resets_to_collapsed', async () => {

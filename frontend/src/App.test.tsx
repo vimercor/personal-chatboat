@@ -1401,6 +1401,70 @@ describe('App', () => {
     expect(pane.style.order).toBe('1')
   })
 
+  it('opens a file from a tool call in an OpenCode session', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { getOpenCodeState, listWorkspaceFiles } = await import('./api/opencode')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listWorkspaceFiles).mockResolvedValue({
+      workspace: '/sandbox',
+      files: ['src/a.ts'],
+      truncated: false,
+    })
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    vi.mocked(getMessages).mockResolvedValue([
+      {
+        id: 1,
+        thread_id: 20,
+        role: 'user',
+        content: 'Edit src/a.ts',
+        status: 'complete',
+        created_at: '2026-01-01T00:00:00Z',
+      },
+    ])
+    vi.mocked(getOpenCodeState).mockResolvedValue({
+      tool_calls: [
+        {
+          id: 'call_1',
+          name: 'edit',
+          status: 'success',
+          input: { path: '/sandbox/src/a.ts', oldString: 'a', newString: 'b' },
+          created_at: '2026-01-01T00:00:01Z',
+        },
+      ],
+      permissions: [],
+      forms: [],
+      usage: null,
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByText('Code session'))
+    await user.click(await screen.findByRole('button', { name: /activity/i }))
+    // The live edit shape is absolute; the workspace makes it openable.
+    await user.click(await screen.findByRole('button', { name: 'Open src/a.ts' }))
+    expect(await screen.findByRole('tab', { name: 'a.ts' })).toBeTruthy()
+    expect(screen.getByTestId('code-pane')).toBeTruthy()
+
+    vi.mocked(getOpenCodeState).mockResolvedValue({
+      tool_calls: [],
+      permissions: [],
+      forms: [],
+      usage: null,
+    })
+    vi.mocked(listWorkspaceFiles).mockResolvedValue({
+      workspace: '/sandbox',
+      files: [],
+      truncated: false,
+    })
+  })
+
   it('hides the code pane on a local chat and reopens it on return', async () => {
     const { listThreads } = await import('./api/threads')
     const opencodeThread: Thread = {

@@ -20,7 +20,7 @@ import {
   listFolders,
   updateFolder,
 } from './api/folders'
-import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, parseCommandDraft, searchWorkspaceFiles } from './api/opencode'
+import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, getOpenCodeSession, parseCommandDraft, searchWorkspaceFiles } from './api/opencode'
 import type { OpenCodeCommand, OpenCodeConfig, OpenCodeThreadInput } from './api/opencode'
 import { addProject, deleteProject, listProjects, touchProject } from './api/projects'
 import { getTheme, updateTheme } from './api/settings'
@@ -120,6 +120,10 @@ export default function App() {
   const activeThreadId = view.kind === 'session' ? view.threadId : null
   const [paneLayout, setPaneLayout] = useState<PaneLayout>(() => readPaneLayout())
   const [openRequest, setOpenRequest] = useState<OpenFileRequest | null>(null)
+  const [codeWorkspace, setCodeWorkspace] = useState<{
+    threadId: number
+    path: string
+  } | null>(null)
   const viewportWidth = useViewportWidth()
 
   useEffect(() => {
@@ -144,9 +148,6 @@ export default function App() {
     },
     [activeThreadId],
   )
-  // Task 10 wires openFile to tool-call paths; keep the callback defined here
-  // so the code pane has one owner for its open requests.
-  void openFile
   const movePaneById = useCallback((id: PaneId, direction: -1 | 1) => {
     setPaneLayout((layout) => ({
       ...layout,
@@ -198,6 +199,27 @@ export default function App() {
   )
   const engine = activeThread?.engine ?? 'openrouter'
   const codeSession = view.kind === 'session' && engine === 'opencode'
+  // Tool calls report absolute paths; the code pane wants them relative to
+  // this thread's workspace, which only the OpenCode mapping knows.
+  useEffect(() => {
+    if (activeThreadId === null || engine !== 'opencode') {
+      setCodeWorkspace(null)
+      return
+    }
+    let cancelled = false
+    void getOpenCodeSession(activeThreadId)
+      .then((session) => {
+        if (!cancelled) {
+          setCodeWorkspace({ threadId: activeThreadId, path: session.workspace })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCodeWorkspace(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeThreadId, engine])
   const chat = useChat(activeThreadId ?? 0, engine)
   useEscapeStop(
     chat.isStreaming,
@@ -812,7 +834,15 @@ export default function App() {
           </div>
         )}
         <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
-          <ActivityDrawer calls={currentRunCalls(chat.toolCalls, chat.messages)} />
+          <ActivityDrawer
+            calls={currentRunCalls(chat.toolCalls, chat.messages)}
+            onOpenFile={engine === 'opencode' ? openFile : undefined}
+            workspace={
+              codeWorkspace?.threadId === activeThreadId
+                ? codeWorkspace.path
+                : undefined
+            }
+          />
           <FormBar
             forms={chat.forms}
             onSubmit={(id, answer) => void chat.replyForm(id, answer)}
