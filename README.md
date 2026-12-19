@@ -22,6 +22,11 @@ agents, backed by FastAPI + SQLite and a React 19 + Vite frontend.
   home view is a searchable, date-grouped session list; **Add project** and the
   folder picker can browse allowed roots and create folders. Local chats and
   agents live under **Settings**.
+- **Code pane** — OpenCode threads get a read-only IDE-style pane beside the
+  chat: workspace file tree, filename quick-open, tabs, and a line-numbered
+  viewer. The pane resizes, can move left or right of the chat, and remembers
+  its width, order, open tabs, and open/closed state across reloads. Local
+  chats have no workspace, so they show no Editor button.
 
 ## Install (Ubuntu)
 
@@ -120,6 +125,8 @@ dependency and OpenCode health without starting any servers.
 | `GET/POST /api/opencode/folders`             | Browse / create folders in allowed roots |
 | `GET /api/opencode/agents`                   | List editable OpenCode agents    |
 | `GET/PUT /api/opencode/agents/{name}`        | Read / update one editable agent |
+| `GET /api/opencode/workspace/listing`        | Full flat file listing for a thread's workspace |
+| `GET /api/opencode/workspace/file`           | Read one text file (guarded, 512 KiB preview cap) |
 | `GET /api/threads/{id}/messages`             | Messages in a thread             |
 | `POST /api/enhance`                          | Prompt enhancement rewrite       |
 | `GET/PUT /api/settings/enhance`              | Read / save Enhance model + instruction |
