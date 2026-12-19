@@ -1408,6 +1408,49 @@ describe('App', () => {
     expect(pane.style.order).toBe('1')
   })
 
+  it('drags the code pane past the old 720px cap', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([
+      {
+        id: 20,
+        agent_id: 2,
+        title: 'Code session',
+        engine: 'opencode',
+        created_at: '2026-01-01T00:00:00Z',
+      },
+    ])
+    vi.mocked(getMessages).mockResolvedValue([])
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByText('Code session'))
+    await user.click(await screen.findByRole('button', { name: 'Editor' }))
+    // Between the rail and the chat, the right divider grows the pane when
+    // dragged right.
+    await user.click(screen.getByRole('button', { name: 'Code pane menu' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Move left' }))
+
+    const paneWidth = () => {
+      const element = screen
+        .getByTestId('code-pane')
+        .closest('[data-pane="code"]') as HTMLElement
+      return element.style.width
+    }
+    expect(paneWidth()).toBe('420px')
+    const dividers = screen.getAllByRole('separator', {
+      name: 'Resize code pane',
+    })
+    expect(dividers).toHaveLength(2)
+    // 1440px viewport: rail 240 + chat floor 320 leaves the pane 880px.
+    expect(dividers[1].getAttribute('aria-valuemax')).toBe('880')
+    fireEvent.pointerDown(dividers[1], { clientX: 960, pointerId: 1 })
+    // +540px would be 960px unclamped; the chat floor stops it at 880.
+    fireEvent.pointerMove(dividers[1], { clientX: 1500, pointerId: 1 })
+    fireEvent.pointerUp(dividers[1], { pointerId: 1 })
+    expect(paneWidth()).toBe('880px')
+  })
+
   it('switches the code pane to an overlay on narrow screens', async () => {
     Object.defineProperty(window, 'innerWidth', {
       value: 1000,
@@ -1432,23 +1475,29 @@ describe('App', () => {
     await user.click(await screen.findByText('Code session'))
     await user.click(await screen.findByRole('button', { name: 'Editor' }))
 
-    expect(
-      screen.getByTestId('code-pane').closest('[data-mode="overlay"]'),
-    ).not.toBeNull()
+    const overlay = screen
+      .getByTestId('code-pane')
+      .closest('[data-mode="overlay"]') as HTMLElement
+    expect(overlay).not.toBeNull()
+    // Full-bleed drawer: it covers the whole viewport, not a mid-screen strip.
+    expect(overlay.className).toContain('inset-0')
+    expect(overlay.style.width).toBe('')
+    // No click-away strip and no rail toggle rendered above the full-screen pane.
+    expect(screen.queryByRole('button', { name: 'Close editor' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Toggle sidebar' })).toBeNull()
     expect(screen.queryByRole('separator')).toBeNull()
     // Overlay mode offers no pane reorder menu.
     expect(screen.queryByRole('button', { name: 'Code pane menu' })).toBeNull()
 
-    // The pane's own close button and the backdrop both close the overlay,
-    // and the Editor button brings it back.
+    // The pane's own close button closes the overlay, and the Editor button
+    // brings it back; the rail toggle returns once the pane is closed.
     await user.click(screen.getByRole('button', { name: 'Close code pane' }))
     expect(screen.queryByTestId('code-pane')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Toggle sidebar' })).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Editor' }))
     expect(
       screen.getByTestId('code-pane').closest('[data-mode="overlay"]'),
     ).not.toBeNull()
-    await user.click(screen.getByRole('button', { name: 'Close editor' }))
-    expect(screen.queryByTestId('code-pane')).toBeNull()
   })
 
   it('opens a file from a tool call in an OpenCode session', async () => {

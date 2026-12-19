@@ -125,7 +125,7 @@ type PaneId = 'rail' | 'chat' | 'code'
 interface PaneLayout {
   order: PaneId[]        // permutation; default ['rail', 'chat', 'code']
   codeOpen: boolean      // default false
-  codeWidth: number      // px; default 420, clamp 320..720
+  codeWidth: number      // px; default 420, floor 320; max viewport - rail - 320
   treeCollapsed: boolean // default false
 }
 ```
@@ -135,11 +135,11 @@ interface PaneLayout {
   Follow the try/catch pattern in `layoutPrefs.ts`.
 - The rail keeps `chatbot.sidebarCollapsed` and its 240px width. It is not
   resized in v1; reorder moves it.
-- The chat pane is `flex-1` with a 480px minimum. Its inner content keeps the
+- The chat pane is `flex-1` with a 320px minimum. Its inner content keeps the
   945px max-width, so it stays centred as the pane grows.
 - The rail stays 240px; the chat flexes; the code pane is the only pane whose
   width is adjustable. Its width is stored in px and clamped at render time so
-  the chat keeps at least 480px.
+  the chat keeps at least 320px.
 - Render the visible panes in `order`. Hidden panes keep their slot: `code`
   when `codeOpen` is false, `rail` when collapsed.
 - Only the session view renders the code pane. Home, Settings and Help keep the
@@ -250,15 +250,18 @@ Viewer:
 - Pointer events with `setPointerCapture`; update state on move; persist on up.
 - Keyboard: the divider is `role="separator"`, `aria-orientation="vertical"`,
   `aria-valuenow/min/max`; arrow keys move 16px; double-click resets to 420.
-- Clamp: `min(720, viewport - rail - 480)` with a floor of 320. If the floor is
-  not met, the pane switches to overlay mode.
+- Clamp: `max(320, viewport - rail - 320)` with no absolute cap, where the rail
+  contributes 240px only while visible (0px when collapsed). The chat therefore
+  keeps a 320px floor and the divider can cross the window's midpoint. If the
+  floor is not met, the pane switches to overlay mode.
 
 ### Narrow screens
 
-- At viewport widths below 1100px, the code pane is an overlay drawer from the
-  right: fixed, `min(560px, 100vw - 48px)`, full height, with the same tree,
-  tabs and viewer. No resize or reorder in overlay mode; the Editor button
-  toggles it. The rail's existing mobile overlay is unchanged.
+- At viewport widths below 1100px, the code pane is a full-screen overlay:
+  fixed, `inset-0`, full height, with the same tree, tabs and viewer. No resize
+  or reorder in overlay mode; the Editor button toggles it, and the rail's
+  mobile toggle is hidden while it is open. The rail's existing mobile overlay
+  is unchanged.
 - The 1100px breakpoint is a starting point; tune it with the real min-widths
   during implementation.
 

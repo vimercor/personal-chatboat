@@ -66,9 +66,12 @@ import { SettingsView } from './components/SettingsView'
 import { Toaster } from './components/Toaster'
 import {
   clampCodeWidth,
+  maxCodeWidthFor,
   movePane as movePaneOrder,
   readPaneLayout,
   writePaneLayout,
+  MIN_CHAT_WIDTH,
+  RAIL_WIDTH,
   type PaneId,
   type PaneLayout,
 } from './lib/paneLayout'
@@ -705,13 +708,16 @@ export default function App() {
   const railIndex = paneOrder.indexOf('rail')
   const chatIndex = paneOrder.indexOf('chat')
   const codeIndex = paneOrder.indexOf('code')
-  // Mirrors clampCodeWidth's bounds for the drag handle.
+  // A collapsed rail is not rendered on desktop, so its 240px belong to the
+  // panes. Mirrors clampCodeWidth's bounds for the drag handle.
+  const railWidth = !sidebarCollapsed || sidebarOpen ? RAIL_WIDTH : 0
   const minCodeWidth = 320
-  const maxCodeWidth = Math.max(
-    minCodeWidth,
-    Math.min(720, viewportWidth - 240 - 480),
+  const maxCodeWidth = maxCodeWidthFor(viewportWidth, railWidth)
+  const renderedCodeWidth = clampCodeWidth(
+    paneLayout.codeWidth,
+    viewportWidth,
+    railWidth,
   )
-  const renderedCodeWidth = clampCodeWidth(paneLayout.codeWidth, viewportWidth)
   const railMenu = (
     <PaneMenu
       label="Rail"
@@ -935,16 +941,19 @@ export default function App() {
 
   return (
     <div className="flex h-dvh w-full overflow-hidden">
-      {/* Mobile rail toggle — hidden from md up. */}
-      <button
-        type="button"
-        aria-label="Toggle sidebar"
-        className="fixed top-[var(--space-2)] left-[var(--space-2)] z-50 rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-sm md:hidden"
-        style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-        onClick={() => setSidebarOpen((open) => !open)}
-      >
-        ☰
-      </button>
+      {/* Mobile rail toggle — hidden from md up, and while the full-screen
+          code overlay covers the app. */}
+      {(!paneLayout.codeOpen || !isNarrow) && (
+        <button
+          type="button"
+          aria-label="Toggle sidebar"
+          className="fixed top-[var(--space-2)] left-[var(--space-2)] z-50 rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-sm md:hidden"
+          style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+          onClick={() => setSidebarOpen((open) => !open)}
+        >
+          ☰
+        </button>
+      )}
       {sidebarOpen && (
         <div
           className="fixed inset-0 z-30 md:hidden"
@@ -969,7 +978,9 @@ export default function App() {
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             style={{
               order: chatIndex,
-              minWidth: paneLayout.codeOpen && !isNarrow ? 480 : undefined,
+              minWidth: paneLayout.codeOpen && !isNarrow
+                ? MIN_CHAT_WIDTH
+                : undefined,
             }}
           >
             {showSidebarButton}
@@ -977,25 +988,15 @@ export default function App() {
           </div>
           {paneLayout.codeOpen &&
             (isNarrow ? (
-              <>
-                <button
-                  type="button"
-                  aria-label="Close editor"
-                  className="fixed inset-0 z-30"
-                  style={{ backgroundColor: 'var(--overlay)' }}
-                  onClick={toggleEditor}
-                />
-                <div
-                  data-pane="code"
-                  data-mode="overlay"
-                  className="fixed inset-y-0 right-0 z-40 flex min-h-0 min-w-0 flex-col overflow-hidden shadow-lg"
-                  style={{ width: 'min(560px, 100vw - 48px)' }}
-                >
-                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                    {codePaneElement}
-                  </div>
+              <div
+                data-pane="code"
+                data-mode="overlay"
+                className="fixed inset-0 z-40 flex min-h-0 min-w-0 flex-col overflow-hidden"
+              >
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  {codePaneElement}
                 </div>
-              </>
+              </div>
             ) : (
               <div
                 data-pane="code"

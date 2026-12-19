@@ -76,8 +76,18 @@ describe('paneLayout', () => {
 
   it('clamps the code width', () => {
     expect(clampCodeWidth(420, 1440)).toBe(420)
-    expect(clampCodeWidth(900, 1440)).toBe(720)
+    // No absolute cap: the pane can take everything but the rail and a
+    // 320px chat floor.
+    expect(clampCodeWidth(900, 1440)).toBe(880)
+    expect(clampCodeWidth(2000, 1920)).toBe(1360)
     expect(clampCodeWidth(100, 1440)).toBe(320)
-    expect(clampCodeWidth(420, 1000)).toBe(320)
+    expect(clampCodeWidth(420, 1000)).toBe(420)
+    // A hidden rail frees its 240px for the pane.
+    expect(clampCodeWidth(2000, 1440, 0)).toBe(1120)
+  })
+
+  it('keeps a stored width beyond the old 720px cap', () => {
+    localStorage.setItem(PANE_LAYOUT_KEY, JSON.stringify({ codeWidth: 900 }))
+    expect(readPaneLayout().codeWidth).toBe(900)
   })
 })

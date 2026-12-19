@@ -17,9 +17,8 @@ export const DEFAULT_PANE_LAYOUT: PaneLayout = {
 
 const PANE_IDS: PaneId[] = ['rail', 'chat', 'code']
 const MIN_CODE_WIDTH = 320
-const MAX_CODE_WIDTH = 720
-const MIN_CHAT_WIDTH = 480
-const RAIL_WIDTH = 240
+export const MIN_CHAT_WIDTH = 320
+export const RAIL_WIDTH = 240
 
 function isPaneId(value: unknown): value is PaneId {
   return typeof value === 'string' && PANE_IDS.includes(value as PaneId)
@@ -39,8 +38,8 @@ export function readPaneLayout(): PaneLayout {
         : [...DEFAULT_PANE_LAYOUT.order]
     const codeWidth =
       typeof parsed.codeWidth === 'number' &&
-      parsed.codeWidth >= MIN_CODE_WIDTH &&
-      parsed.codeWidth <= MAX_CODE_WIDTH
+      Number.isFinite(parsed.codeWidth) &&
+      parsed.codeWidth >= MIN_CODE_WIDTH
         ? parsed.codeWidth
         : DEFAULT_PANE_LAYOUT.codeWidth
     return {
@@ -81,11 +80,22 @@ export function movePane(
   return next
 }
 
+export function maxCodeWidthFor(
+  viewport: number,
+  railWidth = RAIL_WIDTH,
+): number {
+  // No absolute cap: the pane may take everything but the rail and the
+  // chat's 320px floor, so the divider can cross the window's midpoint.
+  return Math.max(MIN_CODE_WIDTH, viewport - railWidth - MIN_CHAT_WIDTH)
+}
+
 export function clampCodeWidth(
   width: number,
   viewport: number,
   railWidth = RAIL_WIDTH,
 ): number {
-  const max = Math.min(MAX_CODE_WIDTH, viewport - railWidth - MIN_CHAT_WIDTH)
-  return Math.max(MIN_CODE_WIDTH, Math.min(width, max))
+  return Math.max(
+    MIN_CODE_WIDTH,
+    Math.min(width, maxCodeWidthFor(viewport, railWidth)),
+  )
 }
