@@ -133,6 +133,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Personal Chatbot", lifespan=lifespan)
     app.state.settings = settings
 
+    @app.middleware("http")
+    async def html_cache_headers(request, call_next):
+        """Never let a browser reuse a stale index.html across upgrades."""
+        response = await call_next(request)
+        if response.headers.get("content-type", "").startswith("text/html"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}

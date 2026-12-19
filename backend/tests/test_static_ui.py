@@ -42,6 +42,24 @@ def test_root_serves_built_index_with_key(tmp_path: Path) -> None:
     assert "SPA" in response.text
 
 
+def test_root_index_is_not_cached(tmp_path: Path) -> None:
+    dist = _dist(tmp_path)
+    app = create_app(_settings(tmp_path, dist, openrouter_api_key="sk-or-test"))
+    with TestClient(app) as client:
+        response = client.get("/")
+    assert response.status_code == 200
+    assert "no-store" in response.headers["cache-control"]
+
+
+def test_static_index_is_not_cached(tmp_path: Path) -> None:
+    dist = _dist(tmp_path)
+    app = create_app(_settings(tmp_path, dist, openrouter_api_key="sk-or-test"))
+    with TestClient(app) as client:
+        response = client.get("/index.html")
+    assert response.status_code == 200
+    assert "no-store" in response.headers["cache-control"]
+
+
 def test_static_assets_are_mounted(tmp_path: Path) -> None:
     dist = _dist(tmp_path)
     app = create_app(_settings(tmp_path, dist))

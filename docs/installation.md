@@ -46,12 +46,10 @@ If you already used `dpkg -i` and hit dependency errors:
 sudo apt-get -f install
 ```
 
-The package only installs root-owned files. It deliberately does not create
-users, write to `/home`, or enable services; that is the setup step below.
-
-## First-run setup
-
-Run this as your **normal user**, not with `sudo`:
+The package only installs root-owned files. On a first install the installer
+offers to run `personal-chatbot setup` for the invoking user right away
+(`[y/N]` prompt). If you decline or install non-interactively, run this as your
+**normal user**, not with `sudo`:
 
 ```sh
 personal-chatbot setup
@@ -78,11 +76,10 @@ Open it, paste your OpenRouter key
 SQLite for runtime use, mirrored to both env files with mode `0600`, and
 OpenCode is restarted so it can use the key.
 
-If you lose the URL, print it again:
-
-```sh
-printf 'http://chatbot.localhost:8000/?setup=%s\n' "$(cat ~/.config/personal-chatbot/setup-token)"
-```
+Once a key is configured, later `personal-chatbot setup` runs print the plain
+URL `http://chatbot.localhost:8000` and remove the now-unused setup token. If
+you still need the token for the first-run wizard, rerun
+`personal-chatbot setup` or read `~/.config/personal-chatbot/setup-token`.
 
 Use `http://localhost:8000` instead if your browser does not resolve
 `*.localhost`; both hosts are accepted by the wizard.
@@ -204,13 +201,17 @@ starting the packaged service.
 ## Building from source
 
 ```sh
-cd frontend && npm ci && npm run build && cd ..
-VERSION=0.1.2 ./packaging/build-deb.sh
+VERSION=0.1.6 ./packaging/build-deb.sh
 ```
 
-The build needs `dpkg-deb`, Node 20.19+, and the OpenCode/deja binaries at
+The script always rebuilds the frontend from source before packaging (pass
+`SKIP_FRONTEND_BUILD=1` to reuse an existing `frontend/dist`). It needs
+`dpkg-deb`, Node 20.19+, and the OpenCode/deja binaries at
 `~/.opencode/bin/opencode` and `~/.local/bin/deja` (override with
 `OPENCODE_BIN` / `DEJA_BIN`). Output: `dist/personal-chatbot_<version>_amd64.deb`.
+
+On an upgrade, `postinst` best-effort restarts any running per-user
+`opencode` / `personal-chatbot` services so the new backend starts right away.
 
 ## Known limitations
 

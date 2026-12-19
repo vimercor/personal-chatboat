@@ -20,10 +20,14 @@ command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb is required (build on Debia
 [ -x "$OPENCODE_BIN" ] || die "opencode binary not found at $OPENCODE_BIN"
 [ -x "$DEJA_BIN" ] || die "deja binary not found at $DEJA_BIN"
 
-if [ ! -f "$ROOT/frontend/dist/index.html" ] || [ "${REBUILD_FRONTEND:-0}" = "1" ]; then
+if [ "${SKIP_FRONTEND_BUILD:-0}" = "1" ]; then
+  info "skipping frontend build (SKIP_FRONTEND_BUILD=1)"
+else
   info "building frontend"
+  rm -rf "$ROOT/frontend/dist"
   (cd "$ROOT/frontend" && npm ci --no-audit --no-fund && npm run build)
 fi
+[ -f "$ROOT/frontend/dist/index.html" ] || die "frontend build missing: $ROOT/frontend/dist/index.html"
 
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/personal-chatbot-deb.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
@@ -68,19 +72,105 @@ EOF
 cat >"$STAGE/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
-cat <<'MSG'
 
-Personal Chatbot is installed. Finish setup as your normal user (not root):
+for_each_session_user() {
+  [ -d /run/user ] || return 0
+  for runtime in /run/user/[0-9]*; do
+    [ -d "$runtime" ] || continue
+    [ -S "$runtime/bus" ] || continue
+    uid="${runtime##*/}"
+    [ "$uid" = "0" ] && continue
+    user="$(getent passwd "$uid" | cut -d: -f1)"
+    [ -n "$user" ] || continue
+    "$1" "$user" "$runtime"
+  done
+}
 
-    personal-chatbot setup
+restart_session_user() {
+  user="$1"; runtime="$2"
+  runuser -u "$user" -- env \
+    XDG_RUNTIME_DIR="$runtime" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  runuser -u "$user" -- env \
+    XDG_RUNTIME_DIR="$runtime" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
+    systemctl --user try-restart opencode.service personal-chatbot.service \
+    >/dev/null 2>&1 || true
+}
 
-That creates the venv and env files, installs the agents, wires deja and the
-OpenCode plugins, and starts the per-user services.
+pick_setup_user() {
+  if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && \
+     getent passwd "$SUDO_USER" >/dev/null 2>&1; then
+    printf '%s\n' "$SUDO_USER"
+    return 0
+  fi
+  for runtime in /run/user/[0-9]*; do
+    [ -S "$runtime/bus" ] || continue
+    uid="${runtime##*/}"
+    [ "$uid" = "0" ] && continue
+    user="$(getent passwd "$uid" | cut -d: -f1)"
+    [ -n "$user" ] || continue
+    printf '%s\n' "$user"
+    return 0
+  done
+  return 1
+}
 
-If you installed with `dpkg -i`, resolve dependencies first:
+run_setup_for_user() {
+  user="$1"
+  home="$(getent passwd "$user" | cut -d: -f6)"
+  uid="$(id -u "$user" 2>/dev/null)" || return 0
+  runtime="/run/user/$uid"
+  if [ ! -S "$runtime/bus" ]; then
+    echo "warning: no active systemd session for $user; run 'personal-chatbot setup' as $user."
+    return 0
+  fi
+  loginctl enable-linger "$user" >/dev/null 2>&1 || true
+  runuser -u "$user" -- env \
+    HOME="$home" USER="$user" LOGNAME="$user" \
+    XDG_RUNTIME_DIR="$runtime" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
+    /usr/bin/personal-chatbot setup || \
+    echo "warning: personal-chatbot setup failed; run it as $user."
+}
 
-    sudo apt-get -f install
-MSG
+prompt_setup() {
+  setup_user="$(pick_setup_user || true)"
+  [ -n "$setup_user" ] || return 0
+  setup_home="$(getent passwd "$setup_user" | cut -d: -f6)"
+  if [ -f "$setup_home/.config/personal-chatbot/env" ] && \
+     [ -x "$setup_home/.local/share/personal-chatbot/venv/bin/python" ]; then
+    echo "Personal Chatbot is upgraded. Open http://chatbot.localhost:8000"
+    return 0
+  fi
+  answer=""
+  if ( : </dev/tty ) 2>/dev/null; then
+    printf '\nRun "personal-chatbot setup" for %s now? [y/N] ' "$setup_user" >/dev/tty
+    read -r answer </dev/tty || answer=""
+  elif [ -t 0 ]; then
+    printf '\nRun "personal-chatbot setup" for %s now? [y/N] ' "$setup_user"
+    read -r answer || answer=""
+  fi
+  case "$answer" in
+    [yY]|[yY][eE][sS]) run_setup_for_user "$setup_user" ;;
+    *)
+      if [ -n "$answer" ]; then
+        echo "Skipped. Run 'personal-chatbot setup' as $setup_user when ready."
+      else
+        echo "First run: run 'personal-chatbot setup' as $setup_user when ready."
+      fi
+      ;;
+  esac
+}
+
+if [ "$1" = "configure" ]; then
+  command -v runuser >/dev/null 2>&1 && for_each_session_user restart_session_user || true
+  prompt_setup || true
+fi
+
+echo
+echo "If you installed with dpkg -i, resolve dependencies with: sudo apt-get -f install"
 exit 0
 EOF
 
