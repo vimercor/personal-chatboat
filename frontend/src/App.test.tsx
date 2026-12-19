@@ -181,6 +181,13 @@ describe('App', () => {
   beforeEach(() => {
     cleanup()
     localStorage.clear()
+    // jsdom defaults to 1024px, which is below the code pane's overlay
+    // breakpoint. Keep the suite on the wide layout unless a test opts in.
+    Object.defineProperty(window, 'innerWidth', {
+      value: 1440,
+      writable: true,
+      configurable: true,
+    })
   })
 
   it('waits for sessions and agent availability before offering starters', async () => {
@@ -1399,6 +1406,49 @@ describe('App', () => {
     await user.click(screen.getByRole('menuitem', { name: 'Move left' }))
     const pane = screen.getByTestId('code-pane').closest('[data-pane]') as HTMLElement
     expect(pane.style.order).toBe('1')
+  })
+
+  it('switches the code pane to an overlay on narrow screens', async () => {
+    Object.defineProperty(window, 'innerWidth', {
+      value: 1000,
+      writable: true,
+      configurable: true,
+    })
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(listThreads).mockResolvedValue([
+      {
+        id: 20,
+        agent_id: 2,
+        title: 'Code session',
+        engine: 'opencode',
+        created_at: '2026-01-01T00:00:00Z',
+      },
+    ])
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByText('Code session'))
+    await user.click(await screen.findByRole('button', { name: 'Editor' }))
+
+    expect(
+      screen.getByTestId('code-pane').closest('[data-mode="overlay"]'),
+    ).not.toBeNull()
+    expect(screen.queryByRole('separator')).toBeNull()
+    // Overlay mode offers no pane reorder menu.
+    expect(screen.queryByRole('button', { name: 'Code pane menu' })).toBeNull()
+
+    // The pane's own close button and the backdrop both close the overlay,
+    // and the Editor button brings it back.
+    await user.click(screen.getByRole('button', { name: 'Close code pane' }))
+    expect(screen.queryByTestId('code-pane')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Editor' }))
+    expect(
+      screen.getByTestId('code-pane').closest('[data-mode="overlay"]'),
+    ).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Close editor' }))
+    expect(screen.queryByTestId('code-pane')).toBeNull()
   })
 
   it('opens a file from a tool call in an OpenCode session', async () => {

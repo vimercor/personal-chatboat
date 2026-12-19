@@ -125,6 +125,9 @@ export default function App() {
     path: string
   } | null>(null)
   const viewportWidth = useViewportWidth()
+  // Below this width the chat and code pane cannot both meet their minimums,
+  // so the code pane becomes a fixed drawer instead of a flex column.
+  const isNarrow = viewportWidth < 1100
 
   useEffect(() => {
     writePaneLayout(paneLayout)
@@ -735,6 +738,30 @@ export default function App() {
       }
     />
   )
+  // Overlay mode has no reorder menu; the close button replaces it. The tree
+  // toggle stays on CodePane's own Files button.
+  const overlayCloseButton = (
+    <button
+      type="button"
+      aria-label="Close code pane"
+      title="Close editor"
+      className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-sm leading-none"
+      style={{ color: 'var(--ink-muted)' }}
+      onClick={toggleEditor}
+    >
+      <span aria-hidden="true">✕</span>
+    </button>
+  )
+  const codePaneElement = (
+    <CodePane
+      threadId={activeThreadId ?? 0}
+      treeCollapsed={paneLayout.treeCollapsed}
+      onToggleTree={toggleTree}
+      onExpandTree={expandTree}
+      paneMenu={isNarrow ? overlayCloseButton : codeMenu}
+      openRequest={openRequest}
+    />
+  )
   const railWrapperClass =
     'h-full shrink-0 ' +
     (sidebarOpen
@@ -934,53 +961,67 @@ export default function App() {
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             style={{
               order: chatIndex,
-              minWidth: paneLayout.codeOpen ? 480 : undefined,
+              minWidth: paneLayout.codeOpen && !isNarrow ? 480 : undefined,
             }}
           >
             {showSidebarButton}
             {sessionContent}
           </div>
-          {paneLayout.codeOpen && (
-            <div
-              data-pane="code"
-              className="flex min-h-0 min-w-0 flex-none"
-              style={{
-                order: codeIndex,
-                width: renderedCodeWidth,
-              }}
-            >
-              {codeIndex !== 0 && (
-                <PaneResizer
-                  width={renderedCodeWidth}
-                  min={minCodeWidth}
-                  max={maxCodeWidth}
-                  side="right"
-                  onChange={changeCodeWidth}
-                  onReset={resetCodeWidth}
+          {paneLayout.codeOpen &&
+            (isNarrow ? (
+              <>
+                <button
+                  type="button"
+                  aria-label="Close editor"
+                  className="fixed inset-0 z-30"
+                  style={{ backgroundColor: 'var(--overlay)' }}
+                  onClick={toggleEditor}
                 />
-              )}
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <CodePane
-                  threadId={activeThreadId ?? 0}
-                  treeCollapsed={paneLayout.treeCollapsed}
-                  onToggleTree={toggleTree}
-                  onExpandTree={expandTree}
-                  paneMenu={codeMenu}
-                  openRequest={openRequest}
-                />
+                <div
+                  data-pane="code"
+                  data-mode="overlay"
+                  className="fixed inset-y-0 right-0 z-40 flex min-h-0 min-w-0 flex-col overflow-hidden shadow-lg"
+                  style={{ width: 'min(560px, 100vw - 48px)' }}
+                >
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    {codePaneElement}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div
+                data-pane="code"
+                className="flex min-h-0 min-w-0 flex-none"
+                style={{
+                  order: codeIndex,
+                  width: renderedCodeWidth,
+                }}
+              >
+                {codeIndex !== 0 && (
+                  <PaneResizer
+                    width={renderedCodeWidth}
+                    min={minCodeWidth}
+                    max={maxCodeWidth}
+                    side="right"
+                    onChange={changeCodeWidth}
+                    onReset={resetCodeWidth}
+                  />
+                )}
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                  {codePaneElement}
+                </div>
+                {codeIndex !== paneOrder.length - 1 && (
+                  <PaneResizer
+                    width={renderedCodeWidth}
+                    min={minCodeWidth}
+                    max={maxCodeWidth}
+                    side="left"
+                    onChange={changeCodeWidth}
+                    onReset={resetCodeWidth}
+                  />
+                )}
               </div>
-              {codeIndex !== paneOrder.length - 1 && (
-                <PaneResizer
-                  width={renderedCodeWidth}
-                  min={minCodeWidth}
-                  max={maxCodeWidth}
-                  side="left"
-                  onChange={changeCodeWidth}
-                  onReset={resetCodeWidth}
-                />
-              )}
-            </div>
-          )}
+            ))}
         </>
       ) : (
         <>
