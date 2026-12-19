@@ -44,6 +44,7 @@ vi.mock('./api/threads', () => ({
   createThread: vi.fn(),
   moveThread: vi.fn(),
   getMessages: vi.fn(),
+  renameThread: vi.fn(),
 }))
 vi.mock('./api/folders', () => ({
   listFolders: vi.fn().mockResolvedValue([]),
@@ -56,6 +57,7 @@ vi.mock('./api/projects', () => ({
   addProject: vi.fn(),
   deleteProject: vi.fn(),
   touchProject: vi.fn().mockResolvedValue(undefined),
+  renameProject: vi.fn(),
 }))
 vi.mock('./api/opencode', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api/opencode')>()
@@ -269,7 +271,10 @@ describe('App', () => {
 
     const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
     expect(within(trail).getByRole('heading', { name: 'First thread' })).toBeTruthy()
-    const projectCrumb = within(trail).getByRole('button', { name: project.name })
+    const header = screen.getByTestId('chat-header')
+    const projectCrumb = within(header).getByRole('button', {
+      name: new RegExp(project.name),
+    })
     expect(projectCrumb.getAttribute('title')).toBe(project.path)
 
     await userEvent.click(projectCrumb)
@@ -278,6 +283,84 @@ describe('App', () => {
     const homeTrail = screen.getByRole('navigation', { name: 'Breadcrumb' })
     await userEvent.click(within(homeTrail).getByRole('button', { name: 'Home' }))
     expect(await screen.findByRole('heading', { name: 'Sessions' })).toBeTruthy()
+  })
+
+  it('renames the chat title from the header and refreshes the thread list', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, renameThread, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(renameThread).mockResolvedValue({ ...thread, title: 'Renamed' })
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    await screen.findByText('Hello from the chat view')
+
+    vi.mocked(listThreads).mockResolvedValue([{ ...thread, title: 'Renamed' }])
+    await userEvent.click(
+      within(screen.getByTestId('chat-header')).getByRole('button', {
+        name: 'Rename chat',
+      }),
+    )
+    const input = screen.getByLabelText('Rename chat')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'Renamed{Enter}')
+
+    await waitFor(() =>
+      expect(vi.mocked(renameThread)).toHaveBeenCalledWith(10, 'Renamed'),
+    )
+    expect(
+      await within(screen.getByTestId('chat-header')).findByRole('heading', {
+        name: 'Renamed',
+      }),
+    ).toBeTruthy()
+  })
+
+  it('renames the project label from the header and refreshes projects and threads', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects, renameProject } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([project])
+    vi.mocked(listThreads).mockResolvedValue([
+      { ...thread, project_id: 1, project_name: project.name },
+    ])
+    vi.mocked(renameProject).mockResolvedValue({
+      ...project,
+      name: 'Renamed project',
+    })
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    await screen.findByText('Hello from the chat view')
+
+    vi.mocked(listProjects).mockResolvedValue([
+      { ...project, name: 'Renamed project' },
+    ])
+    vi.mocked(listThreads).mockResolvedValue([
+      { ...thread, project_id: 1, project_name: 'Renamed project' },
+    ])
+    await userEvent.click(
+      within(screen.getByTestId('chat-header')).getByRole('button', {
+        name: 'Rename project',
+      }),
+    )
+    const input = screen.getByLabelText('Rename project')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'Renamed project{Enter}')
+
+    await waitFor(() =>
+      expect(vi.mocked(renameProject)).toHaveBeenCalledWith(1, 'Renamed project'),
+    )
+    expect(
+      within(await screen.findByTestId('project-context')).getByText(
+        /Renamed project/,
+      ),
+    ).toBeTruthy()
   })
 
   it('test_opening_a_session_records_it_in_the_recent_history', async () => {

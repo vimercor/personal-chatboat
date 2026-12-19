@@ -22,7 +22,7 @@ import {
 } from './api/folders'
 import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, getOpenCodeSession, parseCommandDraft, searchWorkspaceFiles } from './api/opencode'
 import type { OpenCodeCommand, OpenCodeConfig, OpenCodeThreadInput } from './api/opencode'
-import { addProject, deleteProject, listProjects, touchProject } from './api/projects'
+import { addProject, deleteProject, listProjects, renameProject, touchProject } from './api/projects'
 import { getTheme, updateTheme } from './api/settings'
 import {
   applyTheme,
@@ -210,6 +210,7 @@ export default function App() {
     () => threads.find((thread) => thread.id === activeThreadId) ?? null,
     [activeThreadId, threads],
   )
+  const activeProjectId = activeThread?.project_id ?? null
   const engine = activeThread?.engine ?? 'openrouter'
   const codeSession = view.kind === 'session' && engine === 'opencode'
   // Tool calls report absolute paths; the code pane wants them relative to
@@ -613,6 +614,19 @@ export default function App() {
     [],
   )
 
+  const handleRenameProject = useCallback(
+    async (projectId: number, name: string) => {
+      await renameProject(projectId, name)
+      const [nextProjects, nextThreads] = await Promise.all([
+        listProjects(),
+        listThreads(),
+      ])
+      setProjects(nextProjects)
+      setThreads(nextThreads)
+    },
+    [],
+  )
+
   const handleDeleteThread = useCallback(
     async (threadId: number) => {
       await deleteThread(threadId)
@@ -855,6 +869,16 @@ export default function App() {
           onSelectProject={
             activeThread?.project_id != null
               ? () => handleSelectProject(activeThread.project_id ?? null)
+              : undefined
+          }
+          onRenameTitle={
+            activeThread
+              ? (title) => handleRenameThread(activeThread.id, title)
+              : undefined
+          }
+          onRenameProject={
+            activeProjectId !== null
+              ? (name) => handleRenameProject(activeProjectId, name)
               : undefined
           }
           engine={engine}
