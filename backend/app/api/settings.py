@@ -206,9 +206,9 @@ def delete_provider(request: Request, conn: Conn) -> dict[str, object]:
 
 # -- Compaction model ---------------------------------------------------------
 
-import asyncio as _asyncio
+import asyncio as _asyncio  # noqa: E402
 
-import app.providers.opencode as _opencode
+import app.providers.opencode as _opencode  # noqa: E402
 
 
 @router.get("/compaction/model")

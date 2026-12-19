@@ -1766,9 +1766,15 @@ def test_workspace_files_lists_filters_and_skips_noise(
 def _compact_events(text: str = "## Summary") -> list[dict]:
     return [
         {"type": "server.connected", "data": {}},
-        {"type": "session.compaction.started", "data": {"sessionID": "ses_test", "reason": "manual"}},
+        {
+            "type": "session.compaction.started",
+            "data": {"sessionID": "ses_test", "reason": "manual"},
+        },
         {"type": "session.compaction.delta", "data": {"sessionID": "ses_test", "text": text}},
-        {"type": "session.compaction.ended", "data": {"sessionID": "ses_test", "text": text, "reason": "manual"}},
+        {
+            "type": "session.compaction.ended",
+            "data": {"sessionID": "ses_test", "text": text, "reason": "manual"},
+        },
     ]
 
 
