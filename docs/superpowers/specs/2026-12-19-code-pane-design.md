@@ -47,9 +47,10 @@ part gets. Single-user, local-first, no auth, no multi-user state.
 
 - No resize/drag infrastructure today. The rail is fixed 240px and collapses
   (`AppRail.tsx`, `layoutPrefs.ts`); the chat content column is max 945px.
-- `GET /api/opencode/workspace/files` exists: flat relative paths, 5,000-file
-  cap, skip dirs, 30s cache (`backend/app/api/opencode.py`). There is no
-  file-content endpoint.
+- `GET /api/opencode/workspace/files` exists: a 20-result filename search for
+  the composer's `@` picker over a flat listing (5,000-file walk cap, skip
+  dirs, 30s cache) in `backend/app/api/opencode.py`. There is no full-listing
+  or file-content endpoint.
 - `workspaces.py` canonicalizes paths and enforces allowed roots; the OpenCode
   thread's workspace is the natural extra root.
 - `CodeBlock.tsx` registers 10 highlight.js languages; no line numbers. The
@@ -154,6 +155,8 @@ interface PaneLayout {
 - The code pane menu also has **Close editor**.
 - `movePane(id, direction)` is a pure reducer in `lib/paneLayout.ts`; tests cover
   all six permutations and the end cases.
+- Reorder applies to the session view only. Home, Settings and Help keep the
+  rail on the left and hide the rail's pane menu.
 
 ### Editor button
 
@@ -164,20 +167,28 @@ interface PaneLayout {
 - `Mod+Shift+E` toggles the editor while a session is active and no dialog is
   open. This is a small addition to `useShortcuts`; the button remains the
   discoverable path.
+- The code pane renders only when `codeOpen && engine === 'opencode'`.
+  Switching to a local chat hides it without clearing `codeOpen`; returning to
+  an OpenCode thread reopens it. Tabs are per thread.
 
 ### Code pane
 
 Header: title **Editor**, the workspace basename with the full path as `title`,
-the pane menu, and a close button.
+a **Files** toggle (`▸`/`▾`, `aria-expanded`), a **Refresh** button (`↻`), the
+pane menu, and a close button.
 
 Body: a horizontal split.
 
 - **Tree column** (200px, hidden when `treeCollapsed`): a filter input at the
   top, then the tree. The filter is the quick-open: typing filters the flat
   listing and shows a flat result list; Enter opens the first/selected result;
-  arrow keys move the selection. `Mod+P` focuses the filter when the pane is
-  open.
+  arrow keys move the selection. `Mod+P` uncollapses the tree if needed and
+  focuses the filter when the pane is open. The pane menu also has **Show/Hide
+  file tree**.
 - **Main column**: tabs, then the viewer.
+- The listing is fetched on mount, on thread change, and when the editor is
+  opened; the Refresh button refetches. v1 does not auto-refresh after each
+  run; the 30s cache keeps a manual refresh cheap.
 
 Tree rules:
 
@@ -251,7 +262,16 @@ Viewer:
 - The 1100px breakpoint is a starting point; tune it with the real min-widths
   during implementation.
 
-### Backend: read-file endpoint
+### Backend: listing and read-file endpoints
+
+`GET /api/opencode/workspace/listing?thread_id=<id>`
+
+- Return the full cached flat listing for the thread workspace:
+  `{workspace, files, truncated}`. Reuse the `_workspace_listing` walk,
+  `_SKIP_DIRS`, 5,000-file cap and 30s cache; do not apply the search
+  endpoint's 20-result slice. The composer's `/workspace/files` search keeps
+  its current behavior.
+- 404 when the thread is not OpenCode-backed.
 
 `GET /api/opencode/workspace/file?thread_id=<id>&path=<relative>`
 
@@ -269,14 +289,17 @@ Viewer:
 - Success: `{path, content, size, binary: false, too_large: false}`.
 - No file content is logged.
 - Tests in `backend/tests/test_opencode.py` next to
-  `test_workspace_files_lists_filters_and_skips_noise`: happy path, missing
-  thread, missing file, directory, `../` traversal, absolute path, symlink
-  escape, `.env`, binary, too large, skipped dir.
+  `test_workspace_files_lists_filters_and_skips_noise`: the listing returns the
+  full set (not 20), the search endpoint still caps at 20, skip dirs and the
+  truncated flag; read happy path, missing thread, missing file, directory,
+  `../` traversal, absolute path, symlink escape, `.env`, binary, too large,
+  skipped dir.
 
 ### Frontend data flow
 
-- `api/opencode.ts`: `readWorkspaceFile(threadId, path)` and a
-  `WorkspaceFile` type.
+- `api/opencode.ts`: `listWorkspaceFiles(threadId)` returning
+  `{workspace, files, truncated}`, `readWorkspaceFile(threadId, path)` returning
+  `WorkspaceFile`, and their types.
 - `lib/paneLayout.ts`: `PaneId`, `PaneLayout`, defaults, `readPaneLayout`,
   `writePaneLayout`, `movePane`, `clampCodeWidth`.
 - `lib/codeTree.ts`: `buildTree(files)`, `filterFiles(files, query)`, `.env`
@@ -308,9 +331,10 @@ Viewer:
 - Backend: `cd backend && uv run pytest -q && uv run ruff check .`
 - Frontend: `cd frontend && npm test && npm run build`
 - New frontend tests: `paneLayout`, `codeTree`, `FileViewer` (line numbers,
-  language, anchor), `CodePane` (tree, quick-open, tabs, states), `PaneResizer`
-  (pointer + keyboard), `App`/`ChatView` (Editor button only for OpenCode,
-  toggle, reorder, persistence).
+  language, anchor), `CodePane` (tree, quick-open, tabs, states, refresh,
+  collapsed-tree quick-open), `PaneResizer` (pointer + keyboard),
+  `App`/`ChatView` (Editor button only for OpenCode, toggle, reorder,
+  persistence, thread switch to a local chat).
 - New backend tests as listed above. Tests never hit the network; follow the
   existing fixtures.
 - Manual check: open a session, open the editor, browse a file, quick-open,
