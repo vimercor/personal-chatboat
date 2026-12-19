@@ -5,6 +5,8 @@ export interface ShortcutHandlers {
   onSearch: () => void
   onNewChat: () => void
   onHelp: () => void
+  /** Toggles the code pane; omitted outside OpenCode sessions. */
+  onToggleEditor?: () => void
 }
 
 function isEditable(target: EventTarget | null): boolean {
@@ -27,6 +29,13 @@ export function useShortcuts(
       if (mod && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         handlers.onSearch()
+        return
+      }
+      if (mod && event.shiftKey && event.key.toLowerCase() === 'e') {
+        if (handlers.onToggleEditor) {
+          event.preventDefault()
+          handlers.onToggleEditor()
+        }
         return
       }
       if (event.altKey && event.key.toLowerCase() === 'n') {

@@ -191,6 +191,37 @@ describe('ChatView', () => {
     await waitFor(() => expect(screen.getByText('Copied!')).toBeTruthy())
   })
 
+  it('shows the editor button only for OpenCode threads', async () => {
+    const onToggleEditor = vi.fn()
+    const user = userEvent.setup()
+    const chat = makeChat([])
+    const { rerender } = render(
+      <ChatView
+        threadId={9}
+        chat={chat}
+        engine="opencode"
+        editorOpen={false}
+        onToggleEditor={onToggleEditor}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Editor' }))
+    expect(onToggleEditor).toHaveBeenCalled()
+    rerender(
+      <ChatView
+        threadId={9}
+        chat={chat}
+        engine="opencode"
+        editorOpen
+        onToggleEditor={onToggleEditor}
+      />,
+    )
+    expect(
+      screen.getByRole('button', { name: 'Editor' }).getAttribute('aria-pressed'),
+    ).toBe('true')
+    rerender(<ChatView threadId={9} chat={chat} engine="openrouter" />)
+    expect(screen.queryByRole('button', { name: 'Editor' })).toBeNull()
+  })
+
   it('test_opencode_engine_shows_redo_edit_fork_and_delete', async () => {
     const user = userEvent.setup()
     render(

@@ -56,4 +56,18 @@ describe('useShortcuts', () => {
     expect(h.onSearch).not.toHaveBeenCalled()
     expect(h.onHelp).not.toHaveBeenCalled()
   })
+
+  it('toggles the editor with Mod+Shift+E', () => {
+    const onToggleEditor = vi.fn()
+    renderHook(() =>
+      useShortcuts({
+        onSearch: vi.fn(),
+        onNewChat: vi.fn(),
+        onHelp: vi.fn(),
+        onToggleEditor,
+      }),
+    )
+    press({ key: 'E', metaKey: true, shiftKey: true })
+    expect(onToggleEditor).toHaveBeenCalledOnce()
+  })
 })

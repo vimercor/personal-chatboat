@@ -96,6 +96,26 @@ describe('PaneMenu', () => {
     expect(screen.getByRole('menuitem', { name: 'Show file tree' })).toBeTruthy()
   })
 
+  it('renders only move actions for a pane without tree or close actions', async () => {
+    const user = userEvent.setup()
+    render(
+      <PaneMenu
+        label="Rail"
+        canMoveLeft={false}
+        canMoveRight
+        onMoveLeft={noop}
+        onMoveRight={noop}
+        placement="top"
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Rail menu' }))
+    expect(screen.getByRole('menuitem', { name: 'Move left' }).getAttribute('aria-disabled')).toBe('true')
+    expect(screen.getByRole('menuitem', { name: 'Move right' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: /file tree/i })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Close editor' })).toBeNull()
+    expect(screen.getByRole('menu').className).toContain('bottom-full')
+  })
+
   it('exposes trigger menu semantics', async () => {
     const user = userEvent.setup()
     render(

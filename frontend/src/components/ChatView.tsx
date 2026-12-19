@@ -1,5 +1,5 @@
 /** Conversation column: loads the thread's messages and streams new turns. */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
@@ -58,6 +58,12 @@ export interface ChatViewProps {
   onSelectProject?: () => void
   /** Which backend answers this thread; OpenCode hides local edit actions. */
   engine?: 'openrouter' | 'opencode'
+  /** Whether the code pane is open; reflected by the Editor toggle. */
+  editorOpen?: boolean
+  /** Toggles the code pane; omitted for local chats. */
+  onToggleEditor?: () => void
+  /** Pane reorder menu rendered beside the header actions. */
+  paneMenu?: ReactNode
 }
 
 export function ChatView({
@@ -72,6 +78,9 @@ export function ChatView({
   onHome,
   onSelectProject,
   engine,
+  editorOpen,
+  onToggleEditor,
+  paneMenu,
 }: ChatViewProps) {
   const owned = useChat(threadId, engine)
   const {
@@ -196,19 +205,24 @@ export function ChatView({
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>
-      {threadTitle && (
+      {(threadTitle !== undefined ||
+        onToggleEditor !== undefined ||
+        paneMenu !== undefined) && (
         <header
           className="shrink-0 bg-[var(--bg)]"
           data-testid="chat-persistent-header"
         >
           <div className="mx-auto w-full max-w-[945px] px-[var(--space-6)] pt-[var(--space-4)] pb-[var(--space-3)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-12)]">
             <ChatHeader
-              title={threadTitle}
+              title={threadTitle ?? ''}
               projectName={projectName}
               projectPath={projectPath}
               onHome={onHome}
               onSelectProject={onSelectProject}
               messages={messages}
+              editorOpen={editorOpen}
+              onToggleEditor={onToggleEditor}
+              paneMenu={paneMenu}
             />
           </div>
         </header>
@@ -549,7 +563,7 @@ export function OpenCodeControls({
   )
 }
 
-/** Persistent header: breadcrumb trail left, copy-whole-chat right. */
+/** Persistent header: breadcrumb trail left, pane actions and copy-chat right. */
 function ChatHeader({
   title,
   projectName,
@@ -557,6 +571,9 @@ function ChatHeader({
   onHome,
   onSelectProject,
   messages,
+  editorOpen,
+  onToggleEditor,
+  paneMenu,
 }: {
   title: string
   projectName?: string
@@ -564,6 +581,9 @@ function ChatHeader({
   onHome?: () => void
   onSelectProject?: () => void
   messages: UseChatResult['messages']
+  editorOpen?: boolean
+  onToggleEditor?: () => void
+  paneMenu?: ReactNode
 }) {
   const { copy, copied } = useCopy()
 
@@ -587,14 +607,28 @@ function ChatHeader({
   return (
     <div className="chat-header" data-testid="chat-header">
       <Breadcrumb items={items} />
-      <button
-        type="button"
-        className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-        style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
-        onClick={() => void copyChat()}
-      >
-        {copied ? 'Copied!' : '📋 Copy chat'}
-      </button>
+      <div className="flex flex-none items-center gap-[var(--space-2)]">
+        {onToggleEditor && (
+          <button
+            type="button"
+            aria-pressed={editorOpen}
+            className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+            style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+            onClick={onToggleEditor}
+          >
+            Editor
+          </button>
+        )}
+        {paneMenu}
+        <button
+          type="button"
+          className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+          style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+          onClick={() => void copyChat()}
+        >
+          {copied ? 'Copied!' : '📋 Copy chat'}
+        </button>
+      </div>
     </div>
   )
 }

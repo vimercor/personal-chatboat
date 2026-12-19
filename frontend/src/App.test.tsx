@@ -98,6 +98,18 @@ vi.mock('./api/opencode', async (importOriginal) => {
     compactOpenCode: vi.fn(),
     runOpenCodeCommand: vi.fn(),
     runOpenCodeSkill: vi.fn(),
+    listWorkspaceFiles: vi.fn().mockResolvedValue({
+      workspace: '/sandbox',
+      files: [],
+      truncated: false,
+    }),
+    readWorkspaceFile: vi.fn().mockResolvedValue({
+      path: '',
+      content: '',
+      size: 0,
+      binary: false,
+      too_large: false,
+    }),
   }
 })
 vi.mock('./api/chat', () => ({
@@ -1366,6 +1378,104 @@ describe('App', () => {
     expect(draftWrites()).toBe(1)
     expect(readDrafts()).toEqual({ '45': STARTERS[1].prompt })
     setItem.mockRestore()
+  })
+
+  it('opens the code pane for an OpenCode thread and reorders it', async () => {
+    const { listThreads } = await import('./api/threads')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByText('Code session'))
+    await user.click(await screen.findByRole('button', { name: 'Editor' }))
+    expect(screen.getByTestId('code-pane')).toBeTruthy()
+    await user.click(screen.getByRole('button', { name: 'Code pane menu' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Move left' }))
+    const pane = screen.getByTestId('code-pane').closest('[data-pane]') as HTMLElement
+    expect(pane.style.order).toBe('1')
+  })
+
+  it('hides the code pane on a local chat and reopens it on return', async () => {
+    const { listThreads } = await import('./api/threads')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    const localThread: Thread = {
+      id: 21,
+      agent_id: 1,
+      title: 'Local chat',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread, localThread])
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByText('Code session'))
+    await user.click(await screen.findByRole('button', { name: 'Editor' }))
+    expect(screen.getByTestId('code-pane')).toBeTruthy()
+
+    // Home from the rail, then open the local chat.
+    await user.click(
+      within(screen.getByLabelText('Projects')).getByRole('button', {
+        name: 'Home',
+      }),
+    )
+    await user.click(await screen.findByText('Local chat'))
+    expect(screen.queryByTestId('code-pane')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Editor' })).toBeNull()
+
+    // Back Home to pick the OpenCode thread again.
+    await user.click(
+      within(screen.getByLabelText('Projects')).getByRole('button', {
+        name: 'Home',
+      }),
+    )
+    await user.click(await screen.findByText('Code session'))
+    expect(await screen.findByTestId('code-pane')).toBeTruthy()
+  })
+
+  it('offers the rail pane menu only inside an OpenCode session', async () => {
+    const { listThreads } = await import('./api/threads')
+    vi.mocked(listThreads).mockResolvedValue([
+      {
+        id: 20,
+        agent_id: 2,
+        title: 'Code session',
+        engine: 'opencode',
+        created_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 21,
+        agent_id: 1,
+        title: 'Local chat',
+        created_at: '2026-01-01T00:00:00Z',
+      },
+    ])
+    const user = userEvent.setup()
+    render(<App />)
+
+    // Home keeps the rail on the left without reorder controls.
+    await screen.findByText('Code session')
+    expect(screen.queryByRole('button', { name: 'Rail menu' })).toBeNull()
+
+    await user.click(screen.getByText('Code session'))
+    expect(await screen.findByRole('button', { name: 'Rail menu' })).toBeTruthy()
+
+    await user.click(
+      within(screen.getByLabelText('Projects')).getByRole('button', {
+        name: 'Home',
+      }),
+    )
+    expect(screen.queryByRole('button', { name: 'Rail menu' })).toBeNull()
   })
 })
 

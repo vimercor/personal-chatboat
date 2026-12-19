@@ -231,4 +231,17 @@ describe('AppRail', () => {
       intent.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
   })
+
+  it('renders a pane menu in the footer when given one', () => {
+    setup({ paneMenu: <span>Rail pane menu</span> })
+
+    const menu = screen.getByText('Rail pane menu')
+    const aside = screen.getByLabelText('Projects')
+    expect(aside.contains(menu)).toBe(true)
+    // The footer sits below the project list, not above it.
+    const settings = screen.getByRole('button', { name: 'Settings' })
+    expect(
+      settings.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
 })

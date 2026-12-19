@@ -1,5 +1,5 @@
 /** Left rail: projects, their folders, add project, settings, and help. */
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Folder, Project } from '../types'
 
 export type RailSection = 'home' | 'settings' | 'help'
@@ -30,6 +30,8 @@ export interface AppRailProps {
   onCreateFolder: (projectId: number, name: string) => void | Promise<void>
   onRenameFolder: (folderId: number, name: string) => void | Promise<void>
   onDeleteFolder: (folder: Folder) => void | Promise<void>
+  /** Pane reorder menu; omitted on Home, Settings, and Help. */
+  paneMenu?: ReactNode
 }
 
 const itemClass =
@@ -57,6 +59,7 @@ export function AppRail({
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
+  paneMenu,
 }: AppRailProps) {
   const [expandedProjectId, setExpandedProjectId] = useState<number | null>(null)
   const [newFolderFor, setNewFolderFor] = useState<number | null>(null)
@@ -489,6 +492,7 @@ export function AppRail({
         >
           Help
         </button>
+        {paneMenu && <div className="flex justify-end">{paneMenu}</div>}
       </div>
     </aside>
   )

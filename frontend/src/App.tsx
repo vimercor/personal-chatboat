@@ -45,14 +45,18 @@ import { pushRecent, readRecent, writeRecent } from './lib/recentThreads'
 import { useChat } from './hooks/useChat'
 import { useEscapeStop } from './hooks/useEscapeStop'
 import { useShortcuts } from './hooks/useShortcuts'
+import { useViewportWidth } from './hooks/useViewportWidth'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { ActivityDrawer } from './components/ActivityDrawer'
 import { AgentModal } from './components/AgentModal'
 import { AppRail } from './components/AppRail'
 import { Breadcrumb } from './components/Breadcrumb'
+import { CodePane, type OpenFileRequest } from './components/CodePane'
 import { CommandPalette, type PaletteAction, type PaletteActionId } from './components/CommandPalette'
 import { ChatView, OpenCodeControls } from './components/ChatView'
 import { Composer } from './components/Composer'
+import { PaneMenu } from './components/PaneMenu'
+import { PaneResizer } from './components/PaneResizer'
 import { PermissionBar } from './components/PermissionBar'
 import { FormBar } from './components/FormBar'
 import { FolderPicker } from './components/FolderPicker'
@@ -60,6 +64,14 @@ import { HomeView } from './components/HomeView'
 import { OpenCodeThreadModal } from './components/OpenCodeThreadModal'
 import { SettingsView } from './components/SettingsView'
 import { Toaster } from './components/Toaster'
+import {
+  clampCodeWidth,
+  movePane as movePaneOrder,
+  readPaneLayout,
+  writePaneLayout,
+  type PaneId,
+  type PaneLayout,
+} from './lib/paneLayout'
 import { currentRunCalls } from './lib/toolCalls'
 import type { Agent, Folder, Project, Thread } from './types'
 
@@ -105,6 +117,50 @@ export default function App() {
   const [recentThreadIds, setRecentThreadIds] = useState<number[]>(() =>
     readRecent(),
   )
+  const [paneLayout, setPaneLayout] = useState<PaneLayout>(() => readPaneLayout())
+  const [openRequest, setOpenRequest] = useState<OpenFileRequest | null>(null)
+  const viewportWidth = useViewportWidth()
+
+  useEffect(() => {
+    writePaneLayout(paneLayout)
+  }, [paneLayout])
+
+  const toggleEditor = useCallback(() => {
+    setPaneLayout((layout) => ({ ...layout, codeOpen: !layout.codeOpen }))
+  }, [])
+  const openFile = useCallback((path: string, line?: number) => {
+    setPaneLayout((layout) => ({ ...layout, codeOpen: true }))
+    setOpenRequest((request) => ({
+      path,
+      line,
+      // Monotonic across thread switches: CodePane never resets its last seq.
+      seq: (request?.seq ?? 0) + 1,
+    }))
+  }, [])
+  // Task 10 wires openFile to tool-call paths; keep the callback defined here
+  // so the code pane has one owner for its open requests.
+  void openFile
+  const movePaneById = useCallback((id: PaneId, direction: -1 | 1) => {
+    setPaneLayout((layout) => ({
+      ...layout,
+      order: movePaneOrder(layout.order, id, direction),
+    }))
+  }, [])
+  const changeCodeWidth = useCallback((width: number) => {
+    setPaneLayout((layout) => ({ ...layout, codeWidth: width }))
+  }, [])
+  const resetCodeWidth = useCallback(() => {
+    setPaneLayout((layout) => ({ ...layout, codeWidth: 420 }))
+  }, [])
+  const toggleTree = useCallback(() => {
+    setPaneLayout((layout) => ({
+      ...layout,
+      treeCollapsed: !layout.treeCollapsed,
+    }))
+  }, [])
+  const expandTree = useCallback(() => {
+    setPaneLayout((layout) => ({ ...layout, treeCollapsed: false }))
+  }, [])
 
   const activeThreadId = view.kind === 'session' ? view.threadId : null
   const draft =
@@ -135,6 +191,7 @@ export default function App() {
     [activeThreadId, threads],
   )
   const engine = activeThread?.engine ?? 'openrouter'
+  const codeSession = view.kind === 'session' && engine === 'opencode'
   const chat = useChat(activeThreadId ?? 0, engine)
   useEscapeStop(
     chat.isStreaming,
@@ -340,6 +397,7 @@ export default function App() {
       onSearch: () => setPaletteOpen(true),
       onNewChat: handleNewChatShortcut,
       onHelp: () => setShortcutsOpen(true),
+      onToggleEditor: codeSession ? toggleEditor : undefined,
     },
     !shortcutsOpen &&
       modal === null &&
@@ -605,6 +663,205 @@ export default function App() {
     { id: 'settings', label: 'Settings' },
   ]
 
+  const paneOrder = paneLayout.order
+  const railIndex = paneOrder.indexOf('rail')
+  const chatIndex = paneOrder.indexOf('chat')
+  const codeIndex = paneOrder.indexOf('code')
+  // Mirrors clampCodeWidth's bounds for the drag handle.
+  const minCodeWidth = 320
+  const maxCodeWidth = Math.max(
+    minCodeWidth,
+    Math.min(720, viewportWidth - 240 - 480),
+  )
+  const renderedCodeWidth = clampCodeWidth(paneLayout.codeWidth, viewportWidth)
+  const railMenu = (
+    <PaneMenu
+      label="Rail"
+      canMoveLeft={railIndex > 0}
+      canMoveRight={railIndex < paneOrder.length - 1}
+      onMoveLeft={() => movePaneById('rail', -1)}
+      onMoveRight={() => movePaneById('rail', 1)}
+      placement="top"
+    />
+  )
+  const chatMenu = (
+    <PaneMenu
+      label="Chat"
+      canMoveLeft={chatIndex > 0}
+      canMoveRight={chatIndex < paneOrder.length - 1}
+      onMoveLeft={() => movePaneById('chat', -1)}
+      onMoveRight={() => movePaneById('chat', 1)}
+    />
+  )
+  const codeMenu = (
+    <PaneMenu
+      label="Code pane"
+      canMoveLeft={codeIndex > 0}
+      canMoveRight={codeIndex < paneOrder.length - 1}
+      onMoveLeft={() => movePaneById('code', -1)}
+      onMoveRight={() => movePaneById('code', 1)}
+      treeCollapsed={paneLayout.treeCollapsed}
+      onToggleTree={toggleTree}
+      onClose={() =>
+        setPaneLayout((layout) => ({ ...layout, codeOpen: false }))
+      }
+    />
+  )
+  const railWrapperClass =
+    'h-full shrink-0 ' +
+    (sidebarOpen
+      ? 'fixed inset-y-0 left-0 z-40 shadow-lg md:static md:shadow-none'
+      : 'hidden md:block')
+  const railElement = (
+    <AppRail
+      projects={projects}
+      selectedProjectId={selectedProjectId}
+      folders={folders}
+      unfiledCounts={unfiledCounts}
+      selectedFolderId={selectedFolderId}
+      folderFilter={folderFilter}
+      onSelectFolder={handleSelectFolder}
+      onSelectUnfiled={handleSelectUnfiled}
+      onCreateFolder={handleCreateFolder}
+      onRenameFolder={handleRenameFolder}
+      onDeleteFolder={handleDeleteFolder}
+      section={
+        view.kind === 'settings'
+          ? 'settings'
+          : view.kind === 'help'
+            ? 'help'
+            : 'home'
+      }
+      onHome={handleHome}
+      onSelectProject={handleSelectProject}
+      onNewChat={() => void handleNewChat()}
+      onNewSession={() => setOpenCodeModal(true)}
+      onAddProject={() => {
+        setAddProjectOpen(true)
+        setSidebarOpen(false)
+      }}
+      onSettings={() => {
+        setView({ kind: 'settings' })
+        setSidebarOpen(false)
+      }}
+      onHelp={() => {
+        setView({ kind: 'help' })
+        setSidebarOpen(false)
+      }}
+      onDeleteProject={handleDeleteProject}
+      onCollapse={() => handleSidebarCollapse(true)}
+      paneMenu={codeSession ? railMenu : undefined}
+    />
+  )
+  const showSidebarButton = sidebarCollapsed ? (
+    <div className="hidden px-[var(--space-2)] pt-[var(--space-2)] md:flex">
+      <button
+        type="button"
+        aria-label="Show sidebar"
+        className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+        style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+        onClick={() => handleSidebarCollapse(false)}
+      >
+        ☰
+      </button>
+    </div>
+  ) : null
+  const sessionContent =
+    view.kind === 'session' && activeThreadId !== null ? (
+      <>
+        <ChatView
+          threadId={activeThreadId}
+          chat={chat}
+          onForkThread={handleForkThread}
+          onReply={handleDraftChange}
+          onDeleteMessage={handleDeleteMessage}
+          agentName={agentName}
+          threadTitle={activeThread?.title}
+          projectName={activeThread?.project_name ?? undefined}
+          projectPath={
+            projects.find((project) => project.id === activeThread?.project_id)
+              ?.path
+          }
+          onHome={handleHome}
+          onSelectProject={
+            activeThread?.project_id != null
+              ? () => handleSelectProject(activeThread.project_id ?? null)
+              : undefined
+          }
+          engine={engine}
+          editorOpen={paneLayout.codeOpen}
+          onToggleEditor={engine === 'opencode' ? toggleEditor : undefined}
+          paneMenu={codeSession ? chatMenu : undefined}
+        />
+        {chat.isStreaming && (
+          <div className="mx-auto flex w-full max-w-[945px] shrink-0 justify-end px-[var(--space-3)] pt-[var(--space-2)]">
+            <button
+              type="button"
+              className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+              style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+              onClick={handleAbort}
+            >
+              Stop
+            </button>
+          </div>
+        )}
+        <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
+          <ActivityDrawer calls={currentRunCalls(chat.toolCalls, chat.messages)} />
+          <FormBar
+            forms={chat.forms}
+            onSubmit={(id, answer) => void chat.replyForm(id, answer)}
+            onCancel={(id) => void chat.cancelForm(id)}
+          />
+          <PermissionBar
+            permissions={chat.permissions}
+            onReply={(id, decision) => void chat.replyPermission(id, decision)}
+          />
+          <Composer
+            draft={draft}
+            onDraftChange={handleDraftChange}
+            onSend={handleSend}
+            agent={activeAgent}
+            onAgentClick={(agent) => void handleNewChat(agent)}
+            disabled={!chatReady || chat.isStreaming || hasPendingQuestion}
+            onSearchFiles={
+              engine === 'opencode' && activeThreadId !== null
+                ? (q) =>
+                    searchWorkspaceFiles(activeThreadId, q).then(
+                      (response) => response.files,
+                    )
+                : undefined
+            }
+            onCompact={
+              engine === 'opencode'
+                ? () => void chat.compact()
+                : undefined
+            }
+            compactDisabled={
+              chat.isStreaming ||
+              chat.messages.length === 0 ||
+              chat.compactionDraft.running
+            }
+            compacting={chat.compactionDraft.running}
+            toolbar={
+              engine === 'opencode' ? (
+                <OpenCodeControls
+                  threadId={activeThreadId}
+                  disabled={chat.isStreaming}
+                  onCommandSelected={(name) =>
+                    handleDraftChange(
+                      draft.trim() ? `/${name} ${draft.trim()}` : `/${name} `,
+                    )
+                  }
+                  onRunSkill={(skillId) => void chat.runSkill(skillId)}
+                  onAgentChange={handleOpenCodeAgentChange}
+                />
+              ) : undefined
+            }
+          />
+        </div>
+      </>
+    ) : null
+
   return (
     <div className="flex h-dvh w-full overflow-hidden">
       {/* Mobile rail toggle — hidden from md up. */}
@@ -625,218 +882,138 @@ export default function App() {
           role="presentation"
         />
       )}
-      {(!sidebarCollapsed || sidebarOpen) && (
-      <div
-        className={
-          'h-full shrink-0 ' +
-          (sidebarOpen
-            ? 'fixed inset-y-0 left-0 z-40 shadow-lg md:static md:shadow-none'
-            : 'hidden md:block')
-        }
-      >
-        <AppRail
-          projects={projects}
-          selectedProjectId={selectedProjectId}
-          folders={folders}
-          unfiledCounts={unfiledCounts}
-          selectedFolderId={selectedFolderId}
-          folderFilter={folderFilter}
-          onSelectFolder={handleSelectFolder}
-          onSelectUnfiled={handleSelectUnfiled}
-          onCreateFolder={handleCreateFolder}
-          onRenameFolder={handleRenameFolder}
-          onDeleteFolder={handleDeleteFolder}
-          section={
-            view.kind === 'settings'
-              ? 'settings'
-              : view.kind === 'help'
-                ? 'help'
-                : 'home'
-          }
-          onHome={handleHome}
-          onSelectProject={handleSelectProject}
-          onNewChat={() => void handleNewChat()}
-          onNewSession={() => setOpenCodeModal(true)}
-          onAddProject={() => {
-            setAddProjectOpen(true)
-            setSidebarOpen(false)
-          }}
-          onSettings={() => {
-            setView({ kind: 'settings' })
-            setSidebarOpen(false)
-          }}
-          onHelp={() => {
-            setView({ kind: 'help' })
-            setSidebarOpen(false)
-          }}
-          onDeleteProject={handleDeleteProject}
-          onCollapse={() => handleSidebarCollapse(true)}
-        />
-      </div>
-      )}
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {sidebarCollapsed && (
-          <div className="hidden px-[var(--space-2)] pt-[var(--space-2)] md:flex">
-            <button
-              type="button"
-              aria-label="Show sidebar"
-              className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-              style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
-              onClick={() => handleSidebarCollapse(false)}
+      {codeSession ? (
+        <>
+          {(!sidebarCollapsed || sidebarOpen) && (
+            <div
+              className={railWrapperClass}
+              data-pane="rail"
+              style={{ order: railIndex }}
             >
-              ☰
-            </button>
-          </div>
-        )}
-        {view.kind === 'home' && (
-          <HomeView
-            status={homeStatus}
-            onRetry={() => {
-              setHomeStatus('loading')
-              setLoadAttempt((attempt) => attempt + 1)
-            }}
-            threads={threads}
-            projects={projects}
-            selectedProjectId={selectedProjectId}
-            activeThreadId={activeThreadId}
-            folders={folders}
-            folderFilter={folderFilter}
-            onSelectFolder={(folderId) => setFolderFilter(folderId)}
-            onSelectUnfiled={() => setFolderFilter('unfiled')}
-            onCreateFolder={handleCreateFolder}
-            onMoveThread={handleMoveThread}
-            onClearProject={() => {
-              setSelectedProjectId(null)
-              setFolderFilter(null)
-            }}
-            onSelectThread={handleSelectThread}
-            onNewSession={() => setOpenCodeModal(true)}
-            onNewChat={() => void handleNewChat()}
-            onRenameThread={handleRenameThread}
-            onDeleteThread={handleDeleteThread}
-            recentThreadIds={recentThreadIds}
-            onSelectProject={handleSelectProject}
-            onAddProject={() => setAddProjectOpen(true)}
-            onStartStarter={(prompt) => void createChat(undefined, prompt)}
-          />
-        )}
-
-        {view.kind === 'settings' && (
-          <SettingsView
-            agents={agents}
-            config={config}
-            onNewAgent={() => setModal({ agent: null })}
-            onEditAgent={(agent) => setModal({ agent })}
-            onDeleteAgent={handleDeleteAgentFromSettings}
-            theme={theme}
-            onThemeChange={handleThemeChange}
-            themeError={themeError}
-            fontSize={fontSize}
-            onFontSizeChange={handleFontSizeChange}
-            onHome={handleHome}
-          />
-        )}
-
-        {view.kind === 'help' && (
-          <HelpView
-            onHome={handleHome}
-            onShortcuts={() => setShortcutsOpen(true)}
-          />
-        )}
-
-        {view.kind === 'session' && activeThreadId !== null && (
-          <>
-            <ChatView
-              threadId={activeThreadId}
-              chat={chat}
-              onForkThread={handleForkThread}
-              onReply={handleDraftChange}
-              onDeleteMessage={handleDeleteMessage}
-              agentName={agentName}
-              threadTitle={activeThread?.title}
-              projectName={activeThread?.project_name ?? undefined}
-              projectPath={
-                projects.find((project) => project.id === activeThread?.project_id)
-                  ?.path
-              }
-              onHome={handleHome}
-              onSelectProject={
-                activeThread?.project_id != null
-                  ? () => handleSelectProject(activeThread.project_id ?? null)
-                  : undefined
-              }
-              engine={engine}
-            />
-            {chat.isStreaming && (
-              <div className="mx-auto flex w-full max-w-[945px] shrink-0 justify-end px-[var(--space-3)] pt-[var(--space-2)]">
-                <button
-                  type="button"
-                  className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-                  style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
-                  onClick={handleAbort}
-                >
-                  Stop
-                </button>
-              </div>
-            )}
-            <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
-              <ActivityDrawer calls={currentRunCalls(chat.toolCalls, chat.messages)} />
-              <FormBar
-                forms={chat.forms}
-                onSubmit={(id, answer) => void chat.replyForm(id, answer)}
-                onCancel={(id) => void chat.cancelForm(id)}
-              />
-              <PermissionBar
-                permissions={chat.permissions}
-                onReply={(id, decision) => void chat.replyPermission(id, decision)}
-              />
-              <Composer
-                draft={draft}
-                onDraftChange={handleDraftChange}
-                onSend={handleSend}
-                agent={activeAgent}
-                onAgentClick={(agent) => void handleNewChat(agent)}
-                disabled={!chatReady || chat.isStreaming || hasPendingQuestion}
-                onSearchFiles={
-                  engine === 'opencode' && activeThreadId !== null
-                    ? (q) =>
-                        searchWorkspaceFiles(activeThreadId, q).then(
-                          (response) => response.files,
-                        )
-                    : undefined
-                }
-                onCompact={
-                  engine === 'opencode'
-                    ? () => void chat.compact()
-                    : undefined
-                }
-                compactDisabled={
-                  chat.isStreaming ||
-                  chat.messages.length === 0 ||
-                  chat.compactionDraft.running
-                }
-                compacting={chat.compactionDraft.running}
-                toolbar={
-                  engine === 'opencode' ? (
-                    <OpenCodeControls
-                      threadId={activeThreadId}
-                      disabled={chat.isStreaming}
-                      onCommandSelected={(name) =>
-                        handleDraftChange(
-                          draft.trim() ? `/${name} ${draft.trim()}` : `/${name} `,
-                        )
-                      }
-                      onRunSkill={(skillId) => void chat.runSkill(skillId)}
-                      onAgentChange={handleOpenCodeAgentChange}
-                    />
-                  ) : undefined
-                }
-              />
+              {railElement}
             </div>
-          </>
-        )}
-      </div>
+          )}
+          <div
+            data-pane="chat"
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            style={{
+              order: chatIndex,
+              minWidth: paneLayout.codeOpen ? 480 : undefined,
+            }}
+          >
+            {showSidebarButton}
+            {sessionContent}
+          </div>
+          {paneLayout.codeOpen && (
+            <div
+              data-pane="code"
+              className="flex min-h-0 min-w-0 flex-none"
+              style={{
+                order: codeIndex,
+                width: renderedCodeWidth,
+              }}
+            >
+              {codeIndex !== 0 && (
+                <PaneResizer
+                  width={renderedCodeWidth}
+                  min={minCodeWidth}
+                  max={maxCodeWidth}
+                  side="right"
+                  onChange={changeCodeWidth}
+                  onReset={resetCodeWidth}
+                />
+              )}
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <CodePane
+                  threadId={activeThreadId ?? 0}
+                  treeCollapsed={paneLayout.treeCollapsed}
+                  onToggleTree={toggleTree}
+                  onExpandTree={expandTree}
+                  paneMenu={codeMenu}
+                  openRequest={openRequest}
+                />
+              </div>
+              {codeIndex !== paneOrder.length - 1 && (
+                <PaneResizer
+                  width={renderedCodeWidth}
+                  min={minCodeWidth}
+                  max={maxCodeWidth}
+                  side="left"
+                  onChange={changeCodeWidth}
+                  onReset={resetCodeWidth}
+                />
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          {(!sidebarCollapsed || sidebarOpen) && (
+            <div className={railWrapperClass}>{railElement}</div>
+          )}
+
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {showSidebarButton}
+            {view.kind === 'home' && (
+              <HomeView
+                status={homeStatus}
+                onRetry={() => {
+                  setHomeStatus('loading')
+                  setLoadAttempt((attempt) => attempt + 1)
+                }}
+                threads={threads}
+                projects={projects}
+                selectedProjectId={selectedProjectId}
+                activeThreadId={activeThreadId}
+                folders={folders}
+                folderFilter={folderFilter}
+                onSelectFolder={(folderId) => setFolderFilter(folderId)}
+                onSelectUnfiled={() => setFolderFilter('unfiled')}
+                onCreateFolder={handleCreateFolder}
+                onMoveThread={handleMoveThread}
+                onClearProject={() => {
+                  setSelectedProjectId(null)
+                  setFolderFilter(null)
+                }}
+                onSelectThread={handleSelectThread}
+                onNewSession={() => setOpenCodeModal(true)}
+                onNewChat={() => void handleNewChat()}
+                onRenameThread={handleRenameThread}
+                onDeleteThread={handleDeleteThread}
+                recentThreadIds={recentThreadIds}
+                onSelectProject={handleSelectProject}
+                onAddProject={() => setAddProjectOpen(true)}
+                onStartStarter={(prompt) => void createChat(undefined, prompt)}
+              />
+            )}
+
+            {view.kind === 'settings' && (
+              <SettingsView
+                agents={agents}
+                config={config}
+                onNewAgent={() => setModal({ agent: null })}
+                onEditAgent={(agent) => setModal({ agent })}
+                onDeleteAgent={handleDeleteAgentFromSettings}
+                theme={theme}
+                onThemeChange={handleThemeChange}
+                themeError={themeError}
+                fontSize={fontSize}
+                onFontSizeChange={handleFontSizeChange}
+                onHome={handleHome}
+              />
+            )}
+
+            {view.kind === 'help' && (
+              <HelpView
+                onHome={handleHome}
+                onShortcuts={() => setShortcutsOpen(true)}
+              />
+            )}
+
+            {sessionContent}
+          </div>
+        </>
+      )}
 
       {modal && (
         <AgentModal

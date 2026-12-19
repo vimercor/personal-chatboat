@@ -8,9 +8,12 @@ export interface PaneMenuProps {
   canMoveRight: boolean
   onMoveLeft: () => void
   onMoveRight: () => void
-  onToggleTree: () => void
-  treeCollapsed: boolean
-  onClose: () => void
+  /** Code-pane-only actions; rail and chat menus omit them. */
+  onToggleTree?: () => void
+  treeCollapsed?: boolean
+  onClose?: () => void
+  /** The rail menu sits at the bottom of the rail and opens upward. */
+  placement?: 'bottom' | 'top'
 }
 
 function MenuItem({
@@ -47,6 +50,7 @@ export function PaneMenu({
   onToggleTree,
   treeCollapsed,
   onClose,
+  placement = 'bottom',
 }: PaneMenuProps) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -90,7 +94,10 @@ export function PaneMenu({
         <div
           role="menu"
           aria-label={`${label} menu`}
-          className="absolute top-full right-0 z-20 min-w-[9rem] rounded-[var(--radius-md)] border p-[var(--space-1)]"
+          className={
+            'absolute right-0 z-20 min-w-[9rem] rounded-[var(--radius-md)] border p-[var(--space-1)] ' +
+            (placement === 'top' ? 'bottom-full' : 'top-full')
+          }
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--edge)',
@@ -107,11 +114,15 @@ export function PaneMenu({
             disabled={!canMoveRight}
             onClick={() => choose(onMoveRight)}
           />
-          <MenuItem
-            label={treeCollapsed ? 'Show file tree' : 'Hide file tree'}
-            onClick={() => choose(onToggleTree)}
-          />
-          <MenuItem label="Close editor" onClick={() => choose(onClose)} />
+          {onToggleTree && (
+            <MenuItem
+              label={treeCollapsed ? 'Show file tree' : 'Hide file tree'}
+              onClick={() => choose(onToggleTree)}
+            />
+          )}
+          {onClose && (
+            <MenuItem label="Close editor" onClick={() => choose(onClose)} />
+          )}
         </div>
       )}
     </div>
