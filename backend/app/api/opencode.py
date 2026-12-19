@@ -400,6 +400,20 @@ async def list_workspace_files(conn: Conn, thread_id: int, q: str = "") -> dict:
     }
 
 
+@router.get("/workspace/listing")
+def workspace_listing(thread_id: int, conn: Conn) -> dict[str, Any]:
+    """Return the full flat file listing for a thread's workspace."""
+    row = opencode_threads_service.get_opencode_thread(conn, thread_id)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Thread {thread_id} is not backed by an OpenCode session.",
+        )
+    root = Path(str(row["workspace"])).expanduser().resolve()
+    files, truncated = _workspace_listing(root)
+    return {"workspace": str(root), "files": files, "truncated": truncated}
+
+
 @router.get("/info")
 async def server_info() -> dict:
     """Expose the local OpenCode server's version/capabilities."""

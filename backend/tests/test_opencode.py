@@ -1763,6 +1763,79 @@ def test_workspace_files_lists_filters_and_skips_noise(
     assert missing.status_code == 404
 
 
+def _thread_for_workspace(client: TestClient, workspace: Path) -> int:
+    created = client.post(
+        "/api/opencode/threads",
+        json={"title": "Code", "agent": "ask-chat", "workspace": str(workspace)},
+    )
+    assert created.status_code == 201, created.text
+    return created.json()["id"]
+
+
+def test_workspace_listing_returns_full_set(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    for i in range(25):
+        (workspace / f"f{i:02}.txt").write_text("")
+    (workspace / "café.txt").write_text("ok")
+    (workspace / "node_modules").mkdir()
+    (workspace / "node_modules" / "skip.js").write_text("")
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    response = client.get(
+        "/api/opencode/workspace/listing", params={"thread_id": thread_id}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["workspace"] == str(workspace)
+    assert len(body["files"]) == 26
+    assert "café.txt" in body["files"]
+    assert "node_modules/skip.js" not in body["files"]
+    assert body["truncated"] is False
+
+    search = client.get(
+        "/api/opencode/workspace/files",
+        params={"thread_id": thread_id, "q": "f"},
+    )
+    assert search.status_code == 200, search.text
+    assert len(search.json()["files"]) == 20
+
+
+def test_workspace_listing_reports_truncation(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    for i in range(3):
+        (workspace / f"f{i}.txt").write_text("")
+    monkeypatch.setattr("app.api.opencode._MAX_WORKSPACE_FILES", 2)
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    body = client.get(
+        "/api/opencode/workspace/listing", params={"thread_id": thread_id}
+    ).json()
+    assert body["truncated"] is True
+    assert len(body["files"]) == 2
+
+
 def _compact_events(text: str = "## Summary") -> list[dict]:
     return [
         {"type": "server.connected", "data": {}},
