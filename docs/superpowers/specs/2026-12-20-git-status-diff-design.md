@@ -1,7 +1,7 @@
 # Editor pane — git status and diff
 
 Date: 2026-12-20
-Status: proposed, awaiting approval
+Status: approved 2026-12-20 — implementation in progress
 Builds on the code pane (`2026-12-19-code-pane-design.md`), which listed git
 status as a non-goal for v1.
 
@@ -100,8 +100,11 @@ resolved `row["workspace"]`.
   workspace.
 - Normalise `XY` to one letter: conflict pairs (`UU`, `AA`, `DD`, `AU`, `UA`,
   `DU`, `UD`) → `C`; any `D` → `D`; `A` or `??` → `A` / `U`; else `M`.
-- `.env` entries are filtered out here as well, so the list never offers a file
-  the viewer refuses.
+- Entries go through the lexical half of the `workspace_file` guard — skip
+  dirs (`dist`, `build`, …), `.env`, `..` — so the list and the `⎇ N` count
+  match what the pane can open. The filesystem half (a symlink resolving
+  outside the workspace) stays at click time: resolving every entry would stat
+  up to 2000 paths, and a deleted path cannot be resolved at all.
 - Cap at 2000 entries with `truncated`, sorted by path.
 - Returns `{workspace, repo, is_repo, files: [{path, status}], truncated}`.
 
@@ -111,11 +114,17 @@ resolved `row["workspace"]`.
   no `..`, no skip dirs, not `.env` (before and after `resolve()`), inside the
   workspace — but **without** the existence check, because a deleted file has
   a patch and no bytes.
-- Prefix the workspace-relative path back to repo-relative and run
-  `git diff HEAD -- <path>`; `--literal-pathspecs` and `--` keep a filename
-  from being read as a pathspec.
+- Pass the **workspace-relative** path: git resolves pathspecs against the `-C`
+  target, not the repo root, so the repo-relative form returns an empty patch
+  when the workspace is a subfolder (verified). `--literal-pathspecs` and `--`
+  keep a filename from being read as a pathspec.
 - Untracked files: `git diff --no-index -- /dev/null <path>` (exit 1 means
   "differs"; the output is a proper `new file` patch).
+- Unborn `HEAD` (a freshly `git init`-ed project): `git diff HEAD` fails with
+  `fatal: bad revision 'HEAD'` (verified, exit 128), so when
+  `rev-parse --verify HEAD` fails, every path takes the `--no-index` branch.
+- Any other nonzero exit → 500 with the trimmed stderr tail; the pane already
+  renders a failed diff fetch as an error with retry.
 - Cap the patch at `MAX_PREVIEW_BYTES` with `truncated`; git's
   `Binary files … differ` line passes through untouched.
 - Returns `{path, patch, truncated, deleted}`.
@@ -129,7 +138,12 @@ resolved `row["workspace"]`.
 
 - New state: `gitStatus`, `gitError`, `gitKey`, sidebar mode
   (`'files' | 'changes'`, default `'files'`), and
-  `modes: Record<string, 'file' | 'diff'>` (default `'file'`).
+  `modes: Record<string, 'file' | 'diff'>` (default `'file'`). `modes` resets
+  with the other per-thread state when the thread changes.
+- `reconcileTabs` keeps a tab when the path is in the listing, in
+  `requestedPaths`, **or** in `modes` with `'diff'`: a deleted file is never in
+  the listing, so without this `↻` would close the very diff the feature exists
+  for. File-mode tabs keep today's rule and its test.
 - Fetch status on mount, on thread change, in `refresh()`, and when `Changes`
   becomes selected.
 - Header: `⎇ N` before the `Files` toggle (`aria-label="Git changes"`), calls
@@ -178,10 +192,11 @@ tokens and the two pairs to `themeContrast.test.ts`.
 ## Tests
 
 Backend (`backend/tests/test_git.py`, a temp repo fixture made with `git init`
-and one commit): status letters and paths, workspace-subfolder stripping,
-out-of-workspace entries dropped, untracked and deleted entries, not-a-repo
-response, `.env` filtered, diff for modified / untracked / deleted files,
-binary passthrough, path-guard 400s, missing git → 503 via monkeypatch.
+and one commit, plus an unborn-`HEAD` fixture): status letters and paths,
+workspace-subfolder stripping, out-of-workspace entries dropped, untracked and
+deleted entries, not-a-repo response, skip-dir and `.env` filtering, diff for
+modified / untracked / deleted files, the unborn-`HEAD` diff, binary
+passthrough, path-guard 400s, missing git → 503 via monkeypatch.
 
 Frontend: `api/opencode.test.ts` (both calls), `DiffView.test.tsx` (parse,
 delete-everything, binary line, truncation), `CodePane.test.tsx` (button opens
@@ -193,5 +208,8 @@ alert), `themeContrast.test.ts` updated.
 - Whether `_run_git` lives in `api/opencode.py` or a small service module.
 - How exactly the diff meta lines collapse.
 - Whether the 2000-entry cap earns its keep.
-- Whether status should also refresh when a chat turn ends (needs a prop from
-  `App`; deliberately out of v1).
+- The `FileViewer` header only renders when `file !== null`; a deleted file's
+  diff tab needs a header (and the `Diff | File` toggle) with no file loaded —
+  extend `FileViewer` or wrap it.
+- Whether to refresh status when a chat turn ends (needs a prop from `App`;
+  deliberately out of v1).
