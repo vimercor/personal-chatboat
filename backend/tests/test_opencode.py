@@ -2099,6 +2099,45 @@ def test_git_diff_deleted_file(client, calls, repo, monkeypatch) -> None:
     assert "-bye" in body["patch"]
 
 
+def test_git_diff_staged_deletion_uses_head(client, calls, repo, monkeypatch) -> None:
+    """A `git rm` deletion is gone from index and disk but lives in HEAD."""
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    _git(repo, "rm", "-q", "gone.txt")
+    thread_id = _thread_for_workspace(client, repo)
+
+    response = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "gone.txt"}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["deleted"] is True
+    assert "deleted file mode" in body["patch"]
+    assert "-bye" in body["patch"]
+
+
+def test_git_diff_no_index_unreadable_path_is_500(repo, monkeypatch) -> None:
+    """Exit 1 with no stdout means the no-index diff could not read the file."""
+    calls: list[list[str]] = []
+
+    def fake_run(workspace, args):
+        calls.append(args)
+        return SimpleNamespace(
+            returncode=1, stdout=b"", stderr=b"error: Could not access 'ghost'"
+        )
+
+    monkeypatch.setattr(opencode_module, "_run_git", fake_run)
+
+    with pytest.raises(opencode_module.HTTPException) as excinfo:
+        opencode_module._git_diff_text(repo, "ghost", in_head=False, exists=True)
+
+    assert excinfo.value.status_code == 500
+    assert "Could not access" in excinfo.value.detail
+    assert calls == [["diff", "--no-index", "--", "/dev/null", "ghost"]]
+
+
 def test_git_diff_unborn_head(client, calls, tmp_path, monkeypatch) -> None:
     """A repo with no commits yet shows staged files as new, not a 500."""
     monkeypatch.setattr(

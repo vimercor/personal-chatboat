@@ -150,16 +150,25 @@ def _workspace_relative(status_path: str, workspace: Path, repo: Path) -> str | 
 
 
 def _git_diff_text(
-    workspace: Path, rel: str, *, has_head: bool, untracked: bool
+    workspace: Path, rel: str, *, in_head: bool, exists: bool
 ) -> str:
     """Return the unified diff of *rel* against HEAD, or against /dev/null."""
-    if untracked or not has_head:
-        result = _run_git(workspace, ["diff", "--no-index", "--", "/dev/null", rel])
-        ok = result.returncode in (0, 1)
-    else:
+    if in_head:
         result = _run_git(workspace, ["diff", "HEAD", "--", rel])
-        ok = result.returncode == 0
-    if not ok:
+        if result.returncode != 0:
+            detail = result.stderr.decode("utf-8", errors="replace").strip()[-500:]
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=detail or "git diff failed",
+            )
+        return result.stdout.decode("utf-8", errors="replace")
+    if not exists:
+        # Not in HEAD and absent on disk: nothing to show.
+        return ""
+    result = _run_git(workspace, ["diff", "--no-index", "--", "/dev/null", rel])
+    # A difference exits 1; an unreadable path also exits 1 but prints nothing,
+    # so only non-empty output is trustworthy here.
+    if result.returncode not in (0, 1) or (result.returncode != 0 and not result.stdout):
         detail = result.stderr.decode("utf-8", errors="replace").strip()[-500:]
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -631,10 +640,10 @@ def git_diff(thread_id: int, path: str, conn: Conn) -> dict[str, Any]:
     rel, resolved = _guarded_path(workspace, path)
     deleted = not resolved.is_file()
     has_head = _run_git(workspace, ["rev-parse", "--verify", "HEAD"]).returncode == 0
-    untracked = (
-        _run_git(workspace, ["ls-files", "--error-unmatch", "--", rel]).returncode != 0
+    in_head = has_head and (
+        _run_git(workspace, ["cat-file", "-e", f"HEAD:{rel}"]).returncode == 0
     )
-    patch = _git_diff_text(workspace, rel, has_head=has_head, untracked=untracked)
+    patch = _git_diff_text(workspace, rel, in_head=in_head, exists=not deleted)
     truncated = len(patch) > MAX_PREVIEW_BYTES
     if truncated:
         patch = patch[:MAX_PREVIEW_BYTES]
