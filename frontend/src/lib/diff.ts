@@ -8,7 +8,10 @@ export interface DiffLine {
 }
 
 /** Header lines that carry no value once the patch is already scoped. */
-const DROPPED_PREFIXES = ['diff --git ', 'index ', '--- ', '+++ ']
+const DROPPED_PREFIXES = ['diff --git ', 'index ']
+
+/** File header lines; they are only headers before a section's first hunk. */
+const FILE_HEADER_PREFIXES = ['--- ', '+++ ']
 
 /** File-mode lines that describe the change rather than its text. */
 const META_PREFIXES = [
@@ -41,13 +44,28 @@ export function parsePatch(patch: string): DiffLine[] {
   const lines = patch.split('\n')
   if (lines[lines.length - 1] === '') lines.pop()
   const rows: DiffLine[] = []
+  // `--- ` and `+++ ` are file headers only while no hunk has started; inside
+  // a hunk they are body lines whose content begins with `-- ` or `++ `.
+  let inHunk = false
   for (const line of lines) {
+    if (line.startsWith('diff --git ')) {
+      inHunk = false
+      continue
+    }
     if (DROPPED_PREFIXES.some((prefix) => line.startsWith(prefix))) continue
+    if (
+      !inHunk &&
+      FILE_HEADER_PREFIXES.some((prefix) => line.startsWith(prefix))
+    ) {
+      continue
+    }
     if (META_PREFIXES.some((prefix) => line.startsWith(prefix))) {
       rows.push({ kind: 'meta', text: line })
       continue
     }
-    rows.push({ kind: classify(line), text: line })
+    const kind = classify(line)
+    if (kind === 'hunk') inHunk = true
+    rows.push({ kind, text: line })
   }
   return rows
 }

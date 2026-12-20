@@ -63,6 +63,27 @@ describe('parsePatch', () => {
     ])
   })
 
+  it('keeps body lines that look like file headers', () => {
+    expect(parsePatch('@@ -2 +1 @@\n--- sql comment\n+++ x\n')).toEqual([
+      { kind: 'hunk', text: '@@ -2 +1 @@' },
+      { kind: 'del', text: '--- sql comment' },
+      { kind: 'add', text: '+++ x' },
+    ])
+  })
+
+  it('drops file headers again in a new diff section', () => {
+    expect(
+      parsePatch(
+        'diff --git a/a.sql b/a.sql\n--- a/a.sql\n+++ b/a.sql\n@@ -1 +1 @@\n--- old\n+++ new\ndiff --git a/b.sql b/b.sql\n--- a/b.sql\n+++ b/b.sql\n@@ -1 +1 @@\n',
+      ),
+    ).toEqual([
+      { kind: 'hunk', text: '@@ -1 +1 @@' },
+      { kind: 'del', text: '--- old' },
+      { kind: 'add', text: '+++ new' },
+      { kind: 'hunk', text: '@@ -1 +1 @@' },
+    ])
+  })
+
   it('parses a real patch', () => {
     const patch =
       'diff --git a/a.txt b/a.txt\nindex 1..2 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n\\ No newline at end of file\n'
