@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -2027,6 +2028,26 @@ def test_git_status_missing_git_reports_503(
 def test_git_status_unknown_thread_is_404(client) -> None:
     response = client.get("/api/opencode/git/status", params={"thread_id": 9999})
     assert response.status_code == 404
+
+
+def test_run_git_disables_optional_locks(repo, monkeypatch) -> None:
+    """Every git call must be side-effect free, including status's index refresh."""
+    recorded: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        recorded.append(cmd)
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(opencode_module.subprocess, "run", fake_run)
+
+    opencode_module._run_git(repo, ["status", "--porcelain=v1"])
+
+    assert len(recorded) == 1
+    argv = recorded[0]
+    assert argv[0] == "git"
+    assert "--no-optional-locks" in argv
+    assert argv[argv.index("-C") : argv.index("-C") + 2] == ["-C", str(repo)]
+    assert argv[-2:] == ["status", "--porcelain=v1"]
 
 
 def test_workspace_file_reads_text_and_unicode(

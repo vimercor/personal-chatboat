@@ -93,7 +93,15 @@ _MAX_STATUS_FILES = 2000
 
 
 def _run_git(workspace: Path, args: list[str]) -> subprocess.CompletedProcess[bytes]:
-    cmd = ["git", "--no-pager", "--literal-pathspecs", "-C", str(workspace), *args]
+    cmd = [
+        "git",
+        "--no-pager",
+        "--literal-pathspecs",
+        "--no-optional-locks",
+        "-C",
+        str(workspace),
+        *args,
+    ]
     try:
         return subprocess.run(cmd, capture_output=True, timeout=_GIT_TIMEOUT)
     except FileNotFoundError as exc:
