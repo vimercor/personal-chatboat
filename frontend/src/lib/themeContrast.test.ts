@@ -7,12 +7,15 @@ const css = readFileSync('src/index.css', 'utf8')
 const TOKENS = [
   'bg', 'sidebar', 'surface', 'ink', 'ink-muted', 'ink-faint', 'edge', 'divider',
   'accent', 'accent-soft', 'on-accent', 'danger', 'danger-soft', 'shadow', 'overlay',
+  'diff-add', 'diff-add-soft', 'diff-del', 'diff-del-soft',
 ]
 const PAIRS: [string, string][] = [
   ['ink', 'bg'], ['ink', 'surface'], ['ink-muted', 'bg'], ['ink-muted', 'surface'],
   ['ink-faint', 'bg'], ['ink-faint', 'surface'], ['accent', 'bg'], ['accent', 'surface'],
   ['accent', 'accent-soft'], ['danger', 'bg'], ['danger', 'danger-soft'],
   ['on-accent', 'accent'],
+  ['diff-add', 'diff-add-soft'], ['diff-del', 'diff-del-soft'],
+  ['diff-add', 'bg'], ['diff-del', 'bg'],
 ]
 
 function luminance(hex: string): number {

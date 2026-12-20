@@ -41,6 +41,12 @@
   --syntax-builtin: #8a3f6b;
   --syntax-meta: #6e6e74;
 
+  /* Diff palette — add/remove text and its tint, used only by the diff view. */
+  --diff-add: #2f6b3f;
+  --diff-add-soft: #e6f0e4;
+  --diff-del: #a33a2a;
+  --diff-del-soft: #f6e4e0;
+
   /* Spacing scale (rem) */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -101,6 +107,12 @@
   --syntax-variable: #eae6df;
   --syntax-builtin: #e39ac0;
   --syntax-meta: #a8a39a;
+
+  /* Diff palette — add/remove text and its tint, used only by the diff view. */
+  --diff-add: #8fbf7a;
+  --diff-add-soft: #223021;
+  --diff-del: #e07a6a;
+  --diff-del-soft: #3a201c;
 }
 
 /* Neutral dark: cooler greys, same terracotta accent. */
@@ -131,6 +143,12 @@
   --syntax-variable: #e6e8ea;
   --syntax-builtin: #d9a0c4;
   --syntax-meta: #9ea3a8;
+
+  /* Diff palette — add/remove text and its tint, used only by the diff view. */
+  --diff-add: #8fbf7a;
+  --diff-add-soft: #1f2a1f;
+  --diff-del: #e07a6a;
+  --diff-del-soft: #3a201c;
 }
 
 html,
