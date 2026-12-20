@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import subprocess
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -85,6 +86,59 @@ def _workspace_listing(root: Path) -> tuple[list[str], bool]:
     files.sort()
     _workspace_cache[key] = (now, files, truncated)
     return files, truncated
+
+
+_GIT_TIMEOUT = 5.0
+_MAX_STATUS_FILES = 2000
+
+
+def _run_git(workspace: Path, args: list[str]) -> subprocess.CompletedProcess[bytes]:
+    cmd = ["git", "--no-pager", "--literal-pathspecs", "-C", str(workspace), *args]
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=_GIT_TIMEOUT)
+    except FileNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="git is not installed",
+        ) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail=f"git timed out after {_GIT_TIMEOUT:g}s",
+        ) from exc
+
+
+def _git_toplevel(workspace: Path) -> Path | None:
+    """Return the repository root above *workspace*, or ``None`` if not a repo."""
+    result = _run_git(workspace, ["rev-parse", "--show-toplevel"])
+    if result.returncode != 0:
+        return None
+    top = result.stdout.decode().strip()
+    return Path(top) if top else None
+
+
+def _status_letter(xy: str) -> str:
+    """Collapse a porcelain ``XY`` pair into one list letter."""
+    if xy[0] in "U" or xy[1] in "U" or xy in {"AA", "DD"}:
+        return "C"
+    if "D" in xy:
+        return "D"
+    if xy[0] == "A":
+        return "A"
+    if xy == "??":
+        return "U"
+    return "M"
+
+
+def _workspace_relative(status_path: str, workspace: Path, repo: Path) -> str | None:
+    """Map a repo-relative status path into the workspace, or ``None`` if outside."""
+    path = Path(status_path)
+    if path.is_absolute():
+        return None
+    try:
+        return (repo / path).relative_to(workspace).as_posix()
+    except ValueError:
+        return None
 
 
 class OpenCodeChatRequest(pydantic.BaseModel):
@@ -428,6 +482,57 @@ def workspace_listing(thread_id: int, conn: Conn) -> dict[str, Any]:
 
 def _is_env_file(name: str) -> bool:
     return name == ".env" or name.startswith(".env.")
+
+
+@router.get("/git/status")
+def git_status(thread_id: int, conn: Conn) -> dict[str, Any]:
+    """List a thread workspace's changed files, read-only, against HEAD."""
+    row = opencode_threads_service.get_opencode_thread(conn, thread_id)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Thread {thread_id} is not backed by an OpenCode session.",
+        )
+    workspace = Path(str(row["workspace"])).expanduser().resolve()
+    repo = _git_toplevel(workspace)
+    if repo is None:
+        return {
+            "workspace": str(workspace),
+            "repo": None,
+            "is_repo": False,
+            "files": [],
+            "truncated": False,
+        }
+
+    result = _run_git(
+        workspace,
+        ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"],
+    )
+    files: list[dict[str, str]] = []
+    for entry in result.stdout.split(b"\0"):
+        if not entry:
+            continue
+        status_xy = entry[:2].decode()
+        status_path = entry[3:].decode()
+        relative = _workspace_relative(status_path, workspace, repo)
+        if relative is None:
+            continue
+        parts = Path(relative).parts
+        if _is_env_file(Path(relative).name) or any(
+            part in _SKIP_DIRS for part in parts
+        ):
+            continue
+        files.append({"path": relative, "status": _status_letter(status_xy)})
+
+    files.sort(key=lambda item: item["path"])
+    truncated = len(files) > _MAX_STATUS_FILES
+    return {
+        "workspace": str(workspace),
+        "repo": str(repo),
+        "is_repo": True,
+        "files": files[:_MAX_STATUS_FILES],
+        "truncated": truncated,
+    }
 
 
 @router.get("/workspace/file", response_model=WorkspaceFileResponse)

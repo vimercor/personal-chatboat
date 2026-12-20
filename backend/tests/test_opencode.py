@@ -2,12 +2,14 @@
 
 import asyncio
 import sqlite3
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+import app.api.opencode as opencode_module
 import app.providers.opencode as opencode
 from app.config import Settings
 from app.db import get_db, init_db
@@ -1834,6 +1836,197 @@ def test_workspace_listing_reports_truncation(
     ).json()
     assert body["truncated"] is True
     assert len(body["files"]) == 2
+
+
+def _git(workspace: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-C", str(workspace), *args], check=True, capture_output=True
+    )
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    _git(workspace, "init", "-q")
+    _git(workspace, "config", "user.email", "t@example.com")
+    _git(workspace, "config", "user.name", "t")
+    _git(workspace, "config", "commit.gpgsign", "false")
+    (workspace / "a.txt").write_text("one\n")
+    (workspace / "gone.txt").write_text("bye\n")
+    _git(workspace, "add", "-A")
+    _git(workspace, "commit", "-qm", "one")
+    return workspace
+
+
+@pytest.mark.parametrize(
+    ("xy", "letter"),
+    [(" M", "M"), ("M ", "M"), ("A ", "A"), ("??", "U"), (" D", "D"),
+     ("UU", "C"), ("AA", "C"), ("DD", "C")],
+)
+def test_status_letter_normalises(xy: str, letter: str) -> None:
+    assert opencode_module._status_letter(xy) == letter
+
+
+def test_git_status_lists_changes(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "a.txt").write_text("two\n")
+    (repo / "new.txt").write_text("hi\n")
+    (repo / "gone.txt").unlink()
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get("/api/opencode/git/status", params={"thread_id": thread_id}).json()
+
+    assert body["is_repo"] is True
+    assert body["files"] == [
+        {"path": "a.txt", "status": "M"},
+        {"path": "gone.txt", "status": "D"},
+        {"path": "new.txt", "status": "U"},
+    ]
+
+
+def test_git_status_from_subfolder_workspace(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    sub = repo / "sub"
+    sub.mkdir()
+    (sub / "a.txt").write_text("one\n")
+    (repo / "top.txt").write_text("top\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "sub")
+    (sub / "a.txt").write_text("two\n")
+    (repo / "top.txt").write_text("changed\n")
+    thread_id = _thread_for_workspace(client, sub)
+
+    body = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+
+    assert body["is_repo"] is True
+    assert body["workspace"] == str(sub)
+    assert Path(body["repo"]) == repo
+    assert body["files"] == [{"path": "a.txt", "status": "M"}]
+    assert body["truncated"] is False
+
+
+def test_git_status_not_a_repo(
+    client, calls, tmp_path, monkeypatch
+) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    thread_id = _thread_for_workspace(client, plain)
+
+    body = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+
+    assert body["workspace"] == str(plain)
+    assert body["repo"] is None
+    assert body["is_repo"] is False
+    assert body["files"] == []
+    assert body["truncated"] is False
+
+
+def test_git_status_filters_env_and_skip_dirs(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / ".env").write_text("A=1\n")
+    (repo / "dist").mkdir()
+    (repo / "dist" / "x.js").write_text("x\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "env and dist")
+    (repo / ".env").write_text("A=2\n")
+    (repo / "dist" / "x.js").write_text("y\n")
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+
+    assert body["files"] == []
+
+
+def test_git_status_reports_rename_as_delete_and_add(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    _git(repo, "mv", "a.txt", "b.txt")
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+
+    assert body["files"] == [
+        {"path": "a.txt", "status": "D"},
+        {"path": "b.txt", "status": "A"},
+    ]
+
+
+def test_git_status_caps_entries(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr("app.api.opencode._MAX_STATUS_FILES", 2)
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "a.txt").write_text("two\n")
+    (repo / "gone.txt").unlink()
+    (repo / "new.txt").write_text("hi\n")
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+
+    assert body["files"] == [
+        {"path": "a.txt", "status": "M"},
+        {"path": "gone.txt", "status": "D"},
+    ]
+    assert body["truncated"] is True
+
+
+def test_git_status_missing_git_reports_503(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    thread_id = _thread_for_workspace(client, repo)
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(opencode_module.subprocess, "run", missing)
+
+    response = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    )
+    assert response.status_code == 503
+    assert "git is not installed" in response.json()["detail"]
+
+
+def test_git_status_unknown_thread_is_404(client) -> None:
+    response = client.get("/api/opencode/git/status", params={"thread_id": 9999})
+    assert response.status_code == 404
 
 
 def test_workspace_file_reads_text_and_unicode(
