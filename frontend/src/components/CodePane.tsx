@@ -687,6 +687,13 @@ export function CodePane({
               }
               error={fileError}
               line={line}
+              canShowDiff={
+                git?.is_repo === true &&
+                (git.files.find((f) => f.path === active)?.status ?? 'D') !== 'D'
+              }
+              onShowDiff={() => {
+                if (active !== null) openDiff(active)
+              }}
               onRetry={retryFile}
             />
           )}

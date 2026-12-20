@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { FileViewer } from './FileViewer'
 
 const file = {
@@ -54,6 +54,23 @@ describe('FileViewer', () => {
     expect(screen.getByText('Preview not available')).toBeTruthy()
     rerender(<FileViewer file={{ ...file, too_large: true, size: 2 * 1024 * 1024 }} />)
     expect(screen.getByText(/too large/i)).toBeTruthy()
+  })
+
+  it('has no Diff action by default', () => {
+    render(<FileViewer file={file} />)
+    expect(screen.queryByRole('button', { name: 'Diff' })).toBeNull()
+  })
+
+  it('shows a Diff action when a diff is available', () => {
+    render(<FileViewer file={file} canShowDiff />)
+    expect(screen.getByRole('button', { name: 'Diff' })).toBeTruthy()
+  })
+
+  it('calls onShowDiff when the Diff action is clicked', () => {
+    const onShowDiff = vi.fn()
+    render(<FileViewer file={file} canShowDiff onShowDiff={onShowDiff} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Diff' }))
+    expect(onShowDiff).toHaveBeenCalledTimes(1)
   })
 
   it('shows loading, error, and empty states', () => {

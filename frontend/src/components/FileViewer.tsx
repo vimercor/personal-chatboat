@@ -15,6 +15,8 @@ interface FileViewerProps {
   loading?: boolean
   error?: string | null
   line?: number
+  canShowDiff?: boolean
+  onShowDiff?: () => void
   onRetry?: () => void
 }
 
@@ -136,6 +138,8 @@ export function FileViewer({
   loading = false,
   error = null,
   line,
+  canShowDiff = false,
+  onShowDiff,
   onRetry,
 }: FileViewerProps) {
   return (
@@ -158,6 +162,16 @@ export function FileViewer({
           >
             {formatBytes(file.size)}
           </span>
+          {canShowDiff && (
+            <button
+              type="button"
+              className="flex-none rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-xs"
+              style={{ color: 'var(--ink-faint)' }}
+              onClick={onShowDiff}
+            >
+              Diff
+            </button>
+          )}
         </header>
       )}
       {loading ? (

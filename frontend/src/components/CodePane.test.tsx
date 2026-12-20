@@ -514,6 +514,26 @@ describe('CodePane', () => {
     expect(screen.queryByText('-x')).toBeNull()
   })
 
+  it('diff toggle returns from the file to the patch', async () => {
+    const user = userEvent.setup()
+    renderPane()
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    await user.click(await screen.findByRole('button', { name: /a\.py/ }))
+    await screen.findByText('-x')
+
+    await user.click(screen.getByRole('button', { name: 'File' }))
+    await waitFor(() =>
+      expect(document.querySelector('.hljs')?.textContent).toContain(
+        'print(1)',
+      ),
+    )
+    expect(screen.queryByRole('button', { name: 'File' })).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Diff' }))
+    expect(await screen.findByText('-x')).toBeTruthy()
+    expect(screen.getByText('+y')).toBeTruthy()
+  })
+
   it('refresh keeps a deleted diff tab', async () => {
     vi.mocked(gitStatus).mockResolvedValue({
       ...git,
