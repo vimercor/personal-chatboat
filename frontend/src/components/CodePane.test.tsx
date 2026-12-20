@@ -8,11 +8,18 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { CodePane } from './CodePane'
-import { listWorkspaceFiles, readWorkspaceFile } from '../api/opencode'
+import {
+  gitDiff,
+  gitStatus,
+  listWorkspaceFiles,
+  readWorkspaceFile,
+} from '../api/opencode'
 
 vi.mock('../api/opencode', () => ({
   listWorkspaceFiles: vi.fn(),
   readWorkspaceFile: vi.fn(),
+  gitStatus: vi.fn(),
+  gitDiff: vi.fn(),
 }))
 
 const listing = { workspace: '/ws', files: ['a.py', 'b.py'], truncated: false }
@@ -23,8 +30,38 @@ const fileA = {
   binary: false,
   too_large: false,
 }
+const git = {
+  workspace: '/ws',
+  repo: '/ws',
+  is_repo: true,
+  files: [{ path: 'a.py', status: 'M' as const }],
+  truncated: false,
+}
+const gitPatch = {
+  path: 'a.py',
+  patch: '@@ -1 +1 @@\n-x\n+y\n',
+  truncated: false,
+  deleted: false,
+}
 
 const noop = () => {}
+
+function renderPane(
+  overrides: Partial<Parameters<typeof CodePane>[0]> = {},
+) {
+  return render(
+    <CodePane
+      threadId={1}
+      treeCollapsed={false}
+      onToggleTree={noop}
+      onExpandTree={noop}
+      paneMenu={null}
+      openRequest={null}
+      onOpenRequestHandled={noop}
+      {...overrides}
+    />,
+  )
+}
 
 beforeEach(() => {
   cleanup()
@@ -32,6 +69,8 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(listWorkspaceFiles).mockResolvedValue(listing)
   vi.mocked(readWorkspaceFile).mockResolvedValue(fileA)
+  vi.mocked(gitStatus).mockResolvedValue(git)
+  vi.mocked(gitDiff).mockResolvedValue(gitPatch)
 })
 
 describe('CodePane', () => {
@@ -422,5 +461,93 @@ describe('CodePane', () => {
     expect(
       JSON.parse(localStorage.getItem('chatbot.codeTabs.1') ?? 'null'),
     ).toEqual({ open: [], active: null })
+  })
+
+  it('git button opens the changes list', async () => {
+    const onExpandTree = vi.fn()
+    const user = userEvent.setup()
+    renderPane({ onExpandTree })
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    const row = await screen.findByRole('button', { name: /a\.py/ })
+    expect(row.getAttribute('aria-current')).toBeNull()
+    expect(onExpandTree).toHaveBeenCalled()
+  })
+
+  it('changes row opens a diff tab', async () => {
+    const user = userEvent.setup()
+    renderPane()
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    await user.click(await screen.findByRole('button', { name: /a\.py/ }))
+    await waitFor(() => expect(gitDiff).toHaveBeenCalledWith(1, 'a.py'))
+    expect(await screen.findByText('-x')).toBeTruthy()
+    expect(screen.getByText('+y')).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'a.py' })).toBeTruthy()
+  })
+
+  it('file toggle shows the plain file', async () => {
+    const user = userEvent.setup()
+    renderPane()
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    await user.click(await screen.findByRole('button', { name: /a\.py/ }))
+    await screen.findByText('-x')
+    await user.click(screen.getByRole('button', { name: 'File' }))
+    await waitFor(() =>
+      expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'a.py'),
+    )
+    await waitFor(() =>
+      expect(document.querySelector('.hljs')?.textContent).toContain(
+        'print(1)',
+      ),
+    )
+    expect(screen.queryByText('-x')).toBeNull()
+  })
+
+  it('refresh keeps a deleted diff tab', async () => {
+    vi.mocked(gitStatus).mockResolvedValue({
+      ...git,
+      files: [{ path: 'a.py', status: 'D' }],
+    })
+    vi.mocked(gitDiff).mockResolvedValue({
+      path: 'a.py',
+      patch: 'deleted file mode 100644\n@@ -1 +0,0 @@\n-print(1)\n',
+      truncated: false,
+      deleted: true,
+    })
+    const user = userEvent.setup()
+    renderPane()
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    await user.click(await screen.findByRole('button', { name: /a\.py/ }))
+    await screen.findByText('-print(1)')
+    vi.mocked(listWorkspaceFiles).mockResolvedValue({
+      ...listing,
+      files: ['b.py'],
+    })
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'a.py' })).toBeTruthy(),
+    )
+    expect(await screen.findByText('-print(1)')).toBeTruthy()
+  })
+
+  it('hides the git button outside a repo', async () => {
+    vi.mocked(gitStatus).mockResolvedValue({
+      ...git,
+      repo: null,
+      is_repo: false,
+      files: [],
+    })
+    renderPane()
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Git changes' })).toBeNull(),
+    )
+  })
+
+  it('shows a git error in the changes list', async () => {
+    vi.mocked(gitStatus).mockRejectedValue(new Error('git is not installed'))
+    const user = userEvent.setup()
+    renderPane()
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    const errorLine = await screen.findByRole('alert')
+    expect(errorLine.textContent).toContain('git is not installed')
   })
 })

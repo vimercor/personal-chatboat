@@ -8,8 +8,12 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  gitDiff,
+  gitStatus,
   listWorkspaceFiles,
   readWorkspaceFile,
+  type GitDiff,
+  type GitStatus,
   type WorkspaceFile,
   type WorkspaceListing,
 } from '../api/opencode'
@@ -19,7 +23,9 @@ import {
   type CodeTabsState,
 } from '../lib/codeTabs'
 import { filterFiles } from '../lib/codeTree'
+import { ChangesList } from './ChangesList'
 import { CodeTabs } from './CodeTabs'
+import { DiffView } from './DiffView'
 import { FileTree } from './FileTree'
 import { FileViewer } from './FileViewer'
 
@@ -113,9 +119,19 @@ export function CodePane({
   const [focusFilter, setFocusFilter] = useState(0)
   const [listingKey, setListingKey] = useState(0)
   const [fileKey, setFileKey] = useState(0)
+  const [sidebar, setSidebar] = useState<'files' | 'changes'>('files')
+  const [modes, setModes] = useState<Record<string, 'file' | 'diff'>>({})
+  const [git, setGit] = useState<GitStatus | null>(null)
+  const [gitError, setGitError] = useState<string | null>(null)
+  const [gitKey, setGitKey] = useState(0)
+  const [diff, setDiff] = useState<{ path: string; value: GitDiff } | null>(null)
+  const [diffLoading, setDiffLoading] = useState(false)
+  const [diffError, setDiffError] = useState<string | null>(null)
+  const [diffKey, setDiffKey] = useState(0)
   const filterRef = useRef<HTMLInputElement>(null)
   const lastOpenSeq = useRef<number | null>(null)
   const requestedPaths = useRef<Set<string>>(new Set())
+  const diffPaths = useRef<Set<string>>(new Set())
   const previousThread = useRef(threadId)
 
   const listing =
@@ -132,6 +148,9 @@ export function CodePane({
       : null
   const line =
     anchor !== null && anchor.path === active ? anchor.line : undefined
+  const mode = active !== null ? (modes[active] ?? 'file') : 'file'
+  const activeDiff =
+    diff !== null && diff.path === active ? diff.value : null
   const filterActive = filter.trim() !== ''
   const results = useMemo(
     () =>
@@ -157,6 +176,13 @@ export function CodePane({
     setFileError(null)
     setAnchor(null)
     setFilter('')
+    setModes({})
+    diffPaths.current = new Set()
+    setGit(null)
+    setGitError(null)
+    setDiff(null)
+    setDiffLoading(false)
+    setDiffError(null)
   }, [threadId])
 
   // Load the flat listing; refresh re-runs this and reconciles the tabs.
@@ -179,7 +205,7 @@ export function CodePane({
                 ...reconcileTabs(
                   current,
                   result.files,
-                  requestedPaths.current,
+                  new Set([...requestedPaths.current, ...diffPaths.current]),
                 ),
               }
             : current,
@@ -194,6 +220,25 @@ export function CodePane({
       cancelled = true
     }
   }, [threadId, listingKey])
+
+  // Refresh the working-tree status; selecting Changes and ↻ re-run this.
+  useEffect(() => {
+    let cancelled = false
+    setGitError(null)
+    gitStatus(threadId)
+      .then((result) => {
+        if (cancelled) return
+        setGit(result)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setGit(null)
+        setGitError(errorText(error, 'Could not load changes'))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [threadId, gitKey])
 
   // Read the active tab; a cancelled read never overwrites a newer one.
   useEffect(() => {
@@ -223,6 +268,34 @@ export function CodePane({
     }
   }, [threadId, active, fileKey])
 
+  // Read the active diff; only a diff-mode tab fetches a patch.
+  useEffect(() => {
+    if (active === null || mode !== 'diff') {
+      setDiff(null)
+      setDiffLoading(false)
+      setDiffError(null)
+      return
+    }
+    let cancelled = false
+    setDiffLoading(true)
+    setDiffError(null)
+    gitDiff(threadId, active)
+      .then((value) => {
+        if (cancelled) return
+        setDiff({ path: active, value })
+        setDiffLoading(false)
+      })
+      .catch((error) => {
+        if (cancelled) return
+        setDiff(null)
+        setDiffError(errorText(error, 'Could not load diff'))
+        setDiffLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [threadId, active, mode, diffKey])
+
   // Persist tabs per thread; never write the previous thread's state.
   useEffect(() => {
     if (tabs.threadId !== threadId) return
@@ -238,6 +311,8 @@ export function CodePane({
     if (lastOpenSeq.current === openRequest.seq) return
     lastOpenSeq.current = openRequest.seq
     requestedPaths.current.add(openRequest.path)
+    diffPaths.current.delete(openRequest.path)
+    setModes((current) => ({ ...current, [openRequest.path]: 'file' }))
     setTabs((current) => {
       const base =
         current.threadId === threadId ? current : readThreadTabs(threadId)
@@ -275,6 +350,8 @@ export function CodePane({
   }, [focusFilter, treeCollapsed])
 
   const openPath = useCallback((path: string) => {
+    diffPaths.current.delete(path)
+    setModes((current) => ({ ...current, [path]: 'file' }))
     setTabs((current) => {
       const open = current.open.includes(path)
         ? current.open
@@ -284,12 +361,36 @@ export function CodePane({
     setAnchor(null)
   }, [])
 
+  const openDiff = useCallback((path: string) => {
+    diffPaths.current.add(path)
+    setModes((current) => ({ ...current, [path]: 'diff' }))
+    setTabs((current) => {
+      const open = current.open.includes(path)
+        ? current.open
+        : [...current.open, path]
+      return { ...current, open, active: path }
+    })
+    setAnchor(null)
+  }, [])
+
+  const showFile = useCallback((path: string) => {
+    diffPaths.current.delete(path)
+    setModes((current) => ({ ...current, [path]: 'file' }))
+  }, [])
+
   function selectTab(path: string) {
     setTabs((current) => ({ ...current, active: path }))
     setAnchor(null)
   }
 
   function closeTab(path: string) {
+    diffPaths.current.delete(path)
+    setModes((current) => {
+      if (!(path in current)) return current
+      const next = { ...current }
+      delete next[path]
+      return next
+    })
     setTabs((current) => {
       const index = current.open.indexOf(path)
       if (index === -1) return current
@@ -306,6 +407,22 @@ export function CodePane({
   function refresh() {
     setListingKey((key) => key + 1)
     setFileKey((key) => key + 1)
+    setGitKey((key) => key + 1)
+    setDiffKey((key) => key + 1)
+  }
+
+  function selectChanges() {
+    setSidebar('changes')
+    setGitKey((key) => key + 1)
+  }
+
+  function showChanges() {
+    onExpandTree()
+    selectChanges()
+  }
+
+  function retryDiff() {
+    setDiffKey((key) => key + 1)
   }
 
   function retryFile() {
@@ -334,6 +451,21 @@ export function CodePane({
           </span>
         )}
         <div className="ml-auto flex flex-none items-center gap-[var(--space-1)]">
+          {git?.is_repo !== false && (
+            <button
+              type="button"
+              aria-label="Git changes"
+              title="Git changes"
+              className="flex items-center gap-[var(--space-1)] rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-xs"
+              style={{ color: 'var(--ink-muted)' }}
+              onClick={showChanges}
+            >
+              <span aria-hidden="true">⎇</span>
+              {git !== null && git.files.length > 0 && (
+                <span>{git.files.length}</span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             aria-label="Files"
@@ -365,121 +497,164 @@ export function CodePane({
           className="flex w-[200px] flex-none flex-col border-r"
           style={{ borderColor: 'var(--edge)' }}
         >
-          <div className="flex flex-none flex-col gap-[var(--space-1)] p-[var(--space-1)]">
-            <input
-              ref={filterRef}
-              aria-label="Filter files"
-              placeholder="Filter files…"
-              value={filter}
-              aria-activedescendant={
-                selectedResult !== null
-                  ? `code-pane-result-${selectedIndex}`
-                  : undefined
-              }
-              onChange={(event) => {
-                setFilter(event.target.value)
-                setResultIndex(0)
-              }}
-              onKeyDown={(event) => {
-                if (results.length === 0) return
-                if (event.key === 'ArrowDown') {
-                  event.preventDefault()
-                  setResultIndex((index) =>
-                    Math.min(index + 1, results.length - 1),
-                  )
-                } else if (event.key === 'ArrowUp') {
-                  event.preventDefault()
-                  setResultIndex((index) => Math.max(index - 1, 0))
-                } else if (event.key === 'Enter' && selectedResult !== null) {
-                  event.preventDefault()
-                  openPath(selectedResult)
-                }
-              }}
-              className="w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[1px] text-xs"
+          <div className="flex flex-none items-center gap-[var(--space-1)] p-[var(--space-1)]">
+            <button
+              type="button"
+              aria-pressed={sidebar === 'changes'}
+              className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[1px] text-xs"
               style={{
-                borderColor: 'var(--edge)',
-                backgroundColor: 'var(--surface)',
-                color: 'var(--ink)',
+                backgroundColor:
+                  sidebar === 'changes' ? 'var(--accent-soft)' : 'transparent',
+                color:
+                  sidebar === 'changes' ? 'var(--ink)' : 'var(--ink-faint)',
               }}
-            />
-            {listing?.truncated === true && (
-              <p
-                className="px-[var(--space-1)] text-[0.7rem]"
-                style={{ color: 'var(--ink-faint)' }}
-              >
-                File list truncated at 5,000 files; quick-open may miss some.
-              </p>
-            )}
-            {listingError !== null && (
-              <p
-                role="alert"
-                className="px-[var(--space-1)] text-[0.7rem]"
-                style={{ color: 'var(--accent)' }}
-              >
-                Could not load files: {listingError}
-              </p>
-            )}
+              onClick={selectChanges}
+            >
+              Changes
+            </button>
+            <button
+              type="button"
+              aria-pressed={sidebar === 'files'}
+              className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[1px] text-xs"
+              style={{
+                backgroundColor:
+                  sidebar === 'files' ? 'var(--accent-soft)' : 'transparent',
+                color: sidebar === 'files' ? 'var(--ink)' : 'var(--ink-faint)',
+              }}
+              onClick={() => setSidebar('files')}
+            >
+              Files
+            </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-auto">
-            {listing === null ? (
-              listingStatus === 'loading' ? (
-                <p
-                  className="px-[var(--space-2)] py-[var(--space-1)] text-xs"
-                  style={{ color: 'var(--ink-faint)' }}
-                >
-                  Loading files…
-                </p>
-              ) : null
-            ) : filterActive ? (
-              results.length === 0 ? (
-                <p
-                  className="px-[var(--space-2)] py-[var(--space-1)] text-xs"
-                  style={{ color: 'var(--ink-faint)' }}
-                >
-                  No files match
-                </p>
-              ) : (
-                <ul className="flex flex-col p-[var(--space-1)] text-sm">
-                  {results.map((path, index) => {
-                    const isActive = path === active
-                    const isSelected = index === selectedIndex
-                    return (
-                      <li key={path}>
-                        <button
-                          type="button"
-                          id={`code-pane-result-${index}`}
-                          aria-current={isActive ? 'true' : undefined}
-                          data-selected={isSelected ? 'true' : undefined}
-                          title={path}
-                          className="flex w-full min-w-0 items-center rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-left"
-                          style={{
-                            backgroundColor: isSelected
-                              ? 'var(--accent-soft)'
-                              : isActive
-                                ? 'var(--surface)'
-                                : 'transparent',
-                            color:
-                              isSelected || isActive
-                                ? 'var(--ink)'
-                                : 'var(--ink-muted)',
-                          }}
-                          onClick={() => openPath(path)}
-                        >
-                          <span className="truncate">{path}</span>
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-              )
-            ) : (
-              <FileTree
-                files={listing.files}
-                activePath={active}
-                onOpenFile={openPath}
+          {sidebar === 'changes' ? (
+            <div className="min-h-0 flex-1 overflow-auto">
+              <ChangesList
+                files={git?.files ?? []}
+                activePath={active !== null && mode === 'diff' ? active : null}
+                error={gitError}
+                loading={git === null && gitError === null}
+                onOpen={openDiff}
               />
-            )}
-          </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-none flex-col gap-[var(--space-1)] p-[var(--space-1)]">
+                <input
+                  ref={filterRef}
+                  aria-label="Filter files"
+                  placeholder="Filter files…"
+                  value={filter}
+                  aria-activedescendant={
+                    selectedResult !== null
+                      ? `code-pane-result-${selectedIndex}`
+                      : undefined
+                  }
+                  onChange={(event) => {
+                    setFilter(event.target.value)
+                    setResultIndex(0)
+                  }}
+                  onKeyDown={(event) => {
+                    if (results.length === 0) return
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault()
+                      setResultIndex((index) =>
+                        Math.min(index + 1, results.length - 1),
+                      )
+                    } else if (event.key === 'ArrowUp') {
+                      event.preventDefault()
+                      setResultIndex((index) => Math.max(index - 1, 0))
+                    } else if (event.key === 'Enter' && selectedResult !== null) {
+                      event.preventDefault()
+                      openPath(selectedResult)
+                    }
+                  }}
+                  className="w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[1px] text-xs"
+                  style={{
+                    borderColor: 'var(--edge)',
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--ink)',
+                  }}
+                />
+                {listing?.truncated === true && (
+                  <p
+                    className="px-[var(--space-1)] text-[0.7rem]"
+                    style={{ color: 'var(--ink-faint)' }}
+                  >
+                    File list truncated at 5,000 files; quick-open may miss some.
+                  </p>
+                )}
+                {listingError !== null && (
+                  <p
+                    role="alert"
+                    className="px-[var(--space-1)] text-[0.7rem]"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    Could not load files: {listingError}
+                  </p>
+                )}
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto">
+                {listing === null ? (
+                  listingStatus === 'loading' ? (
+                    <p
+                      className="px-[var(--space-2)] py-[var(--space-1)] text-xs"
+                      style={{ color: 'var(--ink-faint)' }}
+                    >
+                      Loading files…
+                    </p>
+                  ) : null
+                ) : filterActive ? (
+                  results.length === 0 ? (
+                    <p
+                      className="px-[var(--space-2)] py-[var(--space-1)] text-xs"
+                      style={{ color: 'var(--ink-faint)' }}
+                    >
+                      No files match
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col p-[var(--space-1)] text-sm">
+                      {results.map((path, index) => {
+                        const isActive = path === active
+                        const isSelected = index === selectedIndex
+                        return (
+                          <li key={path}>
+                            <button
+                              type="button"
+                              id={`code-pane-result-${index}`}
+                              aria-current={isActive ? 'true' : undefined}
+                              data-selected={isSelected ? 'true' : undefined}
+                              title={path}
+                              className="flex w-full min-w-0 items-center rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-left"
+                              style={{
+                                backgroundColor: isSelected
+                                  ? 'var(--accent-soft)'
+                                  : isActive
+                                    ? 'var(--surface)'
+                                    : 'transparent',
+                                color:
+                                  isSelected || isActive
+                                    ? 'var(--ink)'
+                                    : 'var(--ink-muted)',
+                              }}
+                              onClick={() => openPath(path)}
+                            >
+                              <span className="truncate">{path}</span>
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )
+                ) : (
+                  <FileTree
+                    files={listing.files}
+                    activePath={active}
+                    onOpenFile={openPath}
+                  />
+                )}
+              </div>
+            </>
+          )}
         </aside>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <CodeTabs
@@ -488,16 +663,32 @@ export function CodePane({
             onSelect={selectTab}
             onClose={closeTab}
           />
-          <FileViewer
-            file={file}
-            loading={
-              fileLoading ||
-              (active !== null && file === null && fileError === null)
-            }
-            error={fileError}
-            line={line}
-            onRetry={retryFile}
-          />
+          {active !== null && mode === 'diff' ? (
+            <DiffView
+              path={active}
+              patch={activeDiff?.patch ?? null}
+              loading={
+                diffLoading || (activeDiff === null && diffError === null)
+              }
+              error={diffError}
+              truncated={activeDiff?.truncated ?? false}
+              deleted={activeDiff?.deleted ?? false}
+              canShowFile={!(activeDiff?.deleted ?? false)}
+              onShowFile={() => showFile(active)}
+              onRetry={retryDiff}
+            />
+          ) : (
+            <FileViewer
+              file={file}
+              loading={
+                fileLoading ||
+                (active !== null && file === null && fileError === null)
+              }
+              error={fileError}
+              line={line}
+              onRetry={retryFile}
+            />
+          )}
         </div>
       </div>
     </section>
