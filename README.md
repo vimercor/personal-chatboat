@@ -26,7 +26,9 @@ agents, backed by FastAPI + SQLite and a React 19 + Vite frontend.
   chat: workspace file tree, filename quick-open, tabs, and a line-numbered
   viewer. The pane resizes, can move left or right of the chat, and remembers
   its width, order, open tabs, and open/closed state across reloads. Local
-  chats have no workspace, so they show no Editor button.
+  chats have no workspace, so they show no Editor button. A `⎇` button lists
+  the workspace's git changes and opens a unified diff per file against `HEAD`
+  (read-only; no staging).
 
 ## Install (Ubuntu)
 
