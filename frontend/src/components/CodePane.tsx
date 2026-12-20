@@ -338,6 +338,7 @@ export function CodePane({
       if (event.key.toLowerCase() !== 'p') return
       event.preventDefault()
       onExpandTree()
+      setSidebar('files')
       setFocusFilter((count) => count + 1)
     }
     window.addEventListener('keydown', onKeyDown)

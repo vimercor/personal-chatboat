@@ -279,6 +279,18 @@ describe('CodePane', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('Filter files'))
   })
 
+  it('focuses the filter on Mod+P from the changes tab', async () => {
+    const user = userEvent.setup()
+    renderPane()
+    await user.click(screen.getByRole('button', { name: 'Changes' }))
+    expect(screen.queryByLabelText('Filter files')).toBeNull()
+
+    fireEvent.keyDown(window, { key: 'p', metaKey: true })
+
+    const input = await screen.findByLabelText('Filter files')
+    expect(document.activeElement).toBe(input)
+  })
+
   it('shows a flat result list while filtering', async () => {
     const user = userEvent.setup()
     render(
