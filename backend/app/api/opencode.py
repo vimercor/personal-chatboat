@@ -149,6 +149,25 @@ def _workspace_relative(status_path: str, workspace: Path, repo: Path) -> str | 
         return None
 
 
+def _git_diff_text(
+    workspace: Path, rel: str, *, has_head: bool, untracked: bool
+) -> str:
+    """Return the unified diff of *rel* against HEAD, or against /dev/null."""
+    if untracked or not has_head:
+        result = _run_git(workspace, ["diff", "--no-index", "--", "/dev/null", rel])
+        ok = result.returncode in (0, 1)
+    else:
+        result = _run_git(workspace, ["diff", "HEAD", "--", rel])
+        ok = result.returncode == 0
+    if not ok:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()[-500:]
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=detail or "git diff failed",
+        )
+    return result.stdout.decode("utf-8", errors="replace")
+
+
 class OpenCodeChatRequest(pydantic.BaseModel):
     """Body for one OpenCode-backed chat turn."""
 
@@ -492,6 +511,57 @@ def _is_env_file(name: str) -> bool:
     return name == ".env" or name.startswith(".env.")
 
 
+def _guarded_path(workspace: Path, path: str) -> tuple[str, Path]:
+    """Validate *path* inside *workspace* and return ``(relative, resolved)``.
+
+    Refuses absolute paths, ``..``, skipped directories and ``.env`` files
+    both by name and by resolved target, and anything that escapes the
+    workspace once symlinks are followed.
+    """
+    relative = path.strip()
+    if not relative or Path(relative).is_absolute():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="path must be relative"
+        )
+    parts = Path(relative).parts
+    if ".." in parts or any(part in _SKIP_DIRS for part in parts):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="path is not allowed"
+        )
+    if _is_env_file(Path(relative).name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=".env files are not previewable",
+        )
+    candidate = (workspace / relative).resolve()
+    # Re-check after resolving so a symlink with an innocuous name cannot
+    # expose a .env target.
+    if _is_env_file(candidate.name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=".env files are not previewable",
+        )
+    if not workspaces.is_allowed(candidate, extra=(workspace,)):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="path escapes the workspace",
+        )
+    # Re-check the resolved target so a symlink with an innocuous name cannot
+    # enter a skipped directory (for example notes.txt -> .git/config).
+    try:
+        resolved_parts = candidate.relative_to(workspace).parts
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="path escapes the workspace",
+        ) from exc
+    if any(part in _SKIP_DIRS for part in resolved_parts):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="path is not allowed"
+        )
+    return relative, candidate
+
+
 @router.get("/git/status")
 def git_status(thread_id: int, conn: Conn) -> dict[str, Any]:
     """List a thread workspace's changed files, read-only, against HEAD."""
@@ -543,6 +613,39 @@ def git_status(thread_id: int, conn: Conn) -> dict[str, Any]:
     }
 
 
+@router.get("/git/diff")
+def git_diff(thread_id: int, path: str, conn: Conn) -> dict[str, Any]:
+    """Return one workspace file's unified diff against HEAD, read-only."""
+    row = opencode_threads_service.get_opencode_thread(conn, thread_id)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Thread {thread_id} is not backed by an OpenCode session.",
+        )
+    workspace = Path(str(row["workspace"])).expanduser().resolve()
+    repo_root = _git_toplevel(workspace)
+    if repo_root is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="not a git repository"
+        )
+    rel, resolved = _guarded_path(workspace, path)
+    deleted = not resolved.is_file()
+    has_head = _run_git(workspace, ["rev-parse", "--verify", "HEAD"]).returncode == 0
+    untracked = (
+        _run_git(workspace, ["ls-files", "--error-unmatch", "--", rel]).returncode != 0
+    )
+    patch = _git_diff_text(workspace, rel, has_head=has_head, untracked=untracked)
+    truncated = len(patch) > MAX_PREVIEW_BYTES
+    if truncated:
+        patch = patch[:MAX_PREVIEW_BYTES]
+    return {
+        "path": rel,
+        "patch": patch,
+        "truncated": truncated,
+        "deleted": deleted,
+    }
+
+
 @router.get("/workspace/file", response_model=WorkspaceFileResponse)
 def workspace_file(thread_id: int, path: str, conn: Conn) -> WorkspaceFileResponse:
     """Read one text file from a thread's workspace, with path guards."""
@@ -553,47 +656,7 @@ def workspace_file(thread_id: int, path: str, conn: Conn) -> WorkspaceFileRespon
             detail=f"Thread {thread_id} is not backed by an OpenCode session.",
         )
     workspace = Path(str(row["workspace"])).expanduser().resolve()
-    relative = path.strip()
-    if not relative or Path(relative).is_absolute():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="path must be relative"
-        )
-    parts = Path(relative).parts
-    if ".." in parts or any(part in _SKIP_DIRS for part in parts):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="path is not allowed"
-        )
-    if _is_env_file(Path(relative).name):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=".env files are not previewable",
-        )
-    candidate = (workspace / relative).resolve()
-    # Re-check after resolving so a symlink with an innocuous name cannot
-    # expose a .env target.
-    if _is_env_file(candidate.name):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=".env files are not previewable",
-        )
-    if not workspaces.is_allowed(candidate, extra=(workspace,)):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="path escapes the workspace",
-        )
-    # Re-check the resolved target so a symlink with an innocuous name cannot
-    # enter a skipped directory (for example notes.txt -> .git/config).
-    try:
-        resolved_parts = candidate.relative_to(workspace).parts
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="path escapes the workspace",
-        ) from exc
-    if any(part in _SKIP_DIRS for part in resolved_parts):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="path is not allowed"
-        )
+    relative, candidate = _guarded_path(workspace, path)
     if candidate.is_dir():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="path is a directory"

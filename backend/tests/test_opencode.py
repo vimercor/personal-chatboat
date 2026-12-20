@@ -2050,6 +2050,183 @@ def test_run_git_disables_optional_locks(repo, monkeypatch) -> None:
     assert argv[-2:] == ["status", "--porcelain=v1"]
 
 
+def test_git_diff_modified_file(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "a.txt").write_text("two\n")
+    thread_id = _thread_for_workspace(client, repo)
+
+    response = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "a.txt"}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["path"] == "a.txt"
+    assert body["deleted"] is False
+    assert body["truncated"] is False
+    assert "-one" in body["patch"] and "+two" in body["patch"]
+
+
+def test_git_diff_untracked_file(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "new.txt").write_text("hi\n")
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "new.txt"}
+    ).json()
+    assert "+hi" in body["patch"]
+    assert "new file mode" in body["patch"]
+
+
+def test_git_diff_deleted_file(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "gone.txt").unlink()
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "gone.txt"}
+    ).json()
+    assert body["deleted"] is True
+    assert "-bye" in body["patch"]
+
+
+def test_git_diff_unborn_head(client, calls, tmp_path, monkeypatch) -> None:
+    """A repo with no commits yet shows staged files as new, not a 500."""
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    _git(fresh, "init", "-q")
+    (fresh / "a.txt").write_text("one\n")
+    _git(fresh, "add", "-A")
+    thread_id = _thread_for_workspace(client, fresh)
+
+    response = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "a.txt"}
+    )
+    assert response.status_code == 200, response.text
+    assert "+one" in response.json()["patch"]
+
+
+def test_git_diff_binary_file(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "bin.dat").write_bytes(b"\x00\x01")
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "bin.dat"}
+    ).json()
+    assert "Binary files" in body["patch"]
+
+
+def test_git_diff_from_subfolder_workspace(client, calls, repo, monkeypatch) -> None:
+    """A subfolder workspace asks git with its own relative path."""
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    sub = repo / "sub"
+    sub.mkdir()
+    (sub / "a.txt").write_text("one\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "sub")
+    (sub / "a.txt").write_text("two\n")
+    thread_id = _thread_for_workspace(client, sub)
+
+    body = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "a.txt"}
+    ).json()
+    assert body["patch"]
+    assert "a.txt" in body["patch"]
+    assert "+two" in body["patch"]
+
+
+def test_git_diff_missing_git_reports_503(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    thread_id = _thread_for_workspace(client, repo)
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(opencode_module.subprocess, "run", missing)
+
+    response = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "a.txt"}
+    )
+    assert response.status_code == 503
+    assert "git is not installed" in response.json()["detail"]
+
+
+def test_git_diff_rejects_env_and_escapes(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    thread_id = _thread_for_workspace(client, repo)
+
+    for unsafe in (".env", ".env.local", "../x", "dist/x"):
+        response = client.get(
+            "/api/opencode/git/diff",
+            params={"thread_id": thread_id, "path": unsafe},
+        )
+        assert response.status_code == 400, (unsafe, response.text)
+
+    unknown = client.get(
+        "/api/opencode/git/diff", params={"thread_id": 9999, "path": "a.txt"}
+    )
+    assert unknown.status_code == 404
+
+
+def test_git_diff_not_a_repo_is_400(client, calls, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    (plain / "a.txt").write_text("one\n")
+    thread_id = _thread_for_workspace(client, plain)
+
+    response = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "a.txt"}
+    )
+    assert response.status_code == 400
+    assert "not a git repository" in response.json()["detail"]
+
+
+def test_git_diff_truncates_large_patch(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    monkeypatch.setattr("app.api.opencode.MAX_PREVIEW_BYTES", 40)
+    (repo / "a.txt").write_text("two\n" * 100)
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "a.txt"}
+    ).json()
+    assert body["truncated"] is True
+    assert len(body["patch"]) <= 40
+
+
 def test_workspace_file_reads_text_and_unicode(
     client: TestClient,
     calls: dict,
