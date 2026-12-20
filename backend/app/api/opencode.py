@@ -640,8 +640,8 @@ def git_diff(thread_id: int, path: str, conn: Conn) -> dict[str, Any]:
     rel, resolved = _guarded_path(workspace, path)
     deleted = not resolved.is_file()
     has_head = _run_git(workspace, ["rev-parse", "--verify", "HEAD"]).returncode == 0
-    in_head = has_head and (
-        _run_git(workspace, ["cat-file", "-e", f"HEAD:{rel}"]).returncode == 0
+    in_head = has_head and bool(
+        _run_git(workspace, ["ls-tree", "--name-only", "HEAD", "--", rel]).stdout.strip()
     )
     patch = _git_diff_text(workspace, rel, in_head=in_head, exists=not deleted)
     truncated = len(patch) > MAX_PREVIEW_BYTES

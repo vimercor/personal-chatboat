@@ -2118,6 +2118,78 @@ def test_git_diff_staged_deletion_uses_head(client, calls, repo, monkeypatch) ->
     assert "-bye" in body["patch"]
 
 
+def test_git_diff_staged_deletion_in_subfolder_workspace(
+    client, calls, repo, monkeypatch
+) -> None:
+    """HEAD membership must be probed relative to the subfolder workspace."""
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    sub = repo / "sub"
+    sub.mkdir()
+    (sub / "lost.txt").write_text("bye\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "sub lost")
+    _git(repo, "rm", "-q", "sub/lost.txt")
+    thread_id = _thread_for_workspace(client, sub)
+
+    response = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "lost.txt"}
+    )
+    assert response.status_code == 200, response.text
+    patch = response.json()["patch"]
+    assert "deleted file mode" in patch
+    assert "-bye" in patch
+
+
+def test_git_diff_modified_file_in_subfolder_workspace(
+    client, calls, repo, monkeypatch
+) -> None:
+    """A committed subfolder file must diff as a modification, not a new file."""
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    sub = repo / "sub"
+    sub.mkdir()
+    (sub / "mod.txt").write_text("one\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "sub mod")
+    (sub / "mod.txt").write_text("two\n")
+    thread_id = _thread_for_workspace(client, sub)
+
+    body = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "mod.txt"}
+    ).json()
+    assert "-one" in body["patch"]
+    assert "+two" in body["patch"]
+    assert "new file mode" not in body["patch"]
+
+
+def test_git_diff_untracked_subfolder_file_shadows_root_name(
+    client, calls, repo, monkeypatch
+) -> None:
+    """A tracked root file with the same basename must not hide an untracked one."""
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "foo.txt").write_text("root\n")
+    _git(repo, "add", "foo.txt")
+    _git(repo, "commit", "-qm", "root foo")
+    sub = repo / "sub"
+    sub.mkdir()
+    (sub / "foo.txt").write_text("new\n")
+    thread_id = _thread_for_workspace(client, sub)
+
+    body = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "foo.txt"}
+    ).json()
+    assert "new file mode" in body["patch"]
+    assert "+new" in body["patch"]
+
+
 def test_git_diff_no_index_unreadable_path_is_500(repo, monkeypatch) -> None:
     """Exit 1 with no stdout means the no-index diff could not read the file."""
     calls: list[list[str]] = []
