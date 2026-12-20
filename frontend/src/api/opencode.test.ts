@@ -1,5 +1,8 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
+import { ApiError } from './client'
 import {
+  gitDiff,
+  gitStatus,
   listWorkspaceFiles,
   parseCommandDraft,
   readWorkspaceFile,
@@ -81,5 +84,59 @@ describe('workspace file API', () => {
     expect(fetchMock.mock.calls[1][0]).toBe(
       '/api/opencode/workspace/file?thread_id=7&path=dir+with+space%2Fcaf%C3%A9.py',
     )
+  })
+})
+
+describe('git', () => {
+  it('fetches the changed files for a thread', async () => {
+    const body = {
+      workspace: '/ws',
+      repo: '/ws',
+      is_repo: true,
+      files: [
+        { path: 'a.txt', status: 'M' },
+        { path: 'new.txt', status: 'A' },
+      ],
+      truncated: false,
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(gitStatus(7)).resolves.toEqual(body)
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/api/opencode/git/status?thread_id=7',
+    )
+  })
+
+  it('fetches one file diff and encodes spaces in the path', async () => {
+    const body = {
+      path: 'a b.txt',
+      patch: 'diff --git a/a b.txt b/a b.txt\n',
+      truncated: false,
+      deleted: false,
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(gitDiff(7, 'a b.txt')).resolves.toEqual(body)
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/api/opencode/git/diff?thread_id=7&path=a+b.txt',
+    )
+  })
+
+  it('rejects with ApiError carrying the status and server detail', async () => {
+    const detail = 'Thread 7 is not backed by an OpenCode session.'
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail }), { status: 404 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const error = await gitStatus(7).catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 404, detail })
   })
 })

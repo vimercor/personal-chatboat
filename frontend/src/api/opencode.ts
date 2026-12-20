@@ -196,6 +196,39 @@ export function readWorkspaceFile(
   return getJSON<WorkspaceFile>(`/api/opencode/workspace/file?${params}`)
 }
 
+export type GitLetter = 'M' | 'A' | 'D' | 'U' | 'C'
+
+export interface GitChangedFile {
+  path: string
+  status: GitLetter
+}
+
+export interface GitStatus {
+  workspace: string
+  repo: string | null
+  is_repo: boolean
+  files: GitChangedFile[]
+  truncated: boolean
+}
+
+export interface GitDiff {
+  path: string
+  patch: string
+  truncated: boolean
+  deleted: boolean
+}
+
+/** Changed files in a thread workspace, relative to HEAD (read-only). */
+export function gitStatus(threadId: number): Promise<GitStatus> {
+  return getJSON<GitStatus>(`/api/opencode/git/status?thread_id=${threadId}`)
+}
+
+/** Unified diff of one workspace file against HEAD (read-only). */
+export function gitDiff(threadId: number, path: string): Promise<GitDiff> {
+  const params = new URLSearchParams({ thread_id: String(threadId), path })
+  return getJSON<GitDiff>(`/api/opencode/git/diff?${params}`)
+}
+
 export function getOpenCodeModels(): Promise<{ models: OpenCodeModel[] }> {
   return getJSON<{ models: OpenCodeModel[] }>('/api/opencode/models')
 }
