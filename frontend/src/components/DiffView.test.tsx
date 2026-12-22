@@ -17,14 +17,31 @@ describe('DiffView', () => {
     expect(screen.getByText('dir/a.txt')).toBeTruthy()
   })
 
-  it('marks added and removed rows', () => {
-    render(<DiffView path="a.txt" patch={patch} />)
+  it('renders changed chunks in a CM6 merge view', () => {
+    const { container } = render(<DiffView path="a.txt" patch={patch} />)
+    expect(container.querySelector('.cm-editor')).not.toBeNull()
     expect(
-      screen.getByText('+two').closest('[data-kind]')?.getAttribute('data-kind'),
-    ).toBe('add')
-    expect(
-      screen.getByText('-one').closest('[data-kind]')?.getAttribute('data-kind'),
-    ).toBe('del')
+      container.querySelector('.cm-insertedLine')?.textContent,
+    ).toContain('two')
+    expect(container.querySelector('.cm-deletedLine')?.textContent).toContain(
+      'one',
+    )
+  })
+
+  it('keeps the row renderer when the patch is truncated', () => {
+    const { container } = render(
+      <DiffView path="a.txt" patch={patch} truncated />,
+    )
+    expect(container.querySelector('.cm-editor')).toBeNull()
+    expect(container.querySelector('[data-kind="add"]')).not.toBeNull()
+  })
+
+  it('keeps the row renderer for a patch that cannot be reconstructed', () => {
+    const { container } = render(
+      <DiffView path="a.txt" patch={'@@ -1,3 +1,3 @@\n one\n'} />,
+    )
+    expect(container.querySelector('.cm-editor')).toBeNull()
+    expect(container.querySelector('[data-kind="hunk"]')).not.toBeNull()
   })
 
   it('reports a patch with no textual changes', () => {

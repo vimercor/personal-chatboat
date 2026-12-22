@@ -491,8 +491,12 @@ describe('CodePane', () => {
     await user.click(screen.getByRole('button', { name: 'Git changes' }))
     await user.click(await screen.findByRole('button', { name: /a\.py/ }))
     await waitFor(() => expect(gitDiff).toHaveBeenCalledWith(1, 'a.py'))
-    expect(await screen.findByText('-x')).toBeTruthy()
-    expect(screen.getByText('+y')).toBeTruthy()
+    await waitFor(() =>
+      expect(
+        document.querySelector('.cm-insertedLine')?.textContent,
+      ).toContain('y'),
+    )
+    expect(document.querySelector('.cm-deletedLine')?.textContent).toContain('x')
     expect(screen.getByRole('tab', { name: 'a.py' })).toBeTruthy()
   })
 
@@ -501,7 +505,11 @@ describe('CodePane', () => {
     renderPane()
     await user.click(screen.getByRole('button', { name: 'Git changes' }))
     await user.click(await screen.findByRole('button', { name: /a\.py/ }))
-    await screen.findByText('-x')
+    await waitFor(() =>
+      expect(
+        document.querySelector('.cm-insertedLine')?.textContent,
+      ).toContain('y'),
+    )
     await user.click(screen.getByRole('button', { name: 'File' }))
     await waitFor(() =>
       expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'a.py'),
@@ -511,7 +519,7 @@ describe('CodePane', () => {
         'print(1)',
       ),
     )
-    expect(screen.queryByText('-x')).toBeNull()
+    expect(document.querySelector('.cm-insertedLine')).toBeNull()
   })
 
   it('diff toggle returns from the file to the patch', async () => {
@@ -519,7 +527,11 @@ describe('CodePane', () => {
     renderPane()
     await user.click(screen.getByRole('button', { name: 'Git changes' }))
     await user.click(await screen.findByRole('button', { name: /a\.py/ }))
-    await screen.findByText('-x')
+    await waitFor(() =>
+      expect(
+        document.querySelector('.cm-insertedLine')?.textContent,
+      ).toContain('y'),
+    )
 
     await user.click(screen.getByRole('button', { name: 'File' }))
     await waitFor(() =>
@@ -530,8 +542,11 @@ describe('CodePane', () => {
     expect(screen.queryByRole('button', { name: 'File' })).toBeNull()
 
     await user.click(screen.getByRole('button', { name: 'Diff' }))
-    expect(await screen.findByText('-x')).toBeTruthy()
-    expect(screen.getByText('+y')).toBeTruthy()
+    await waitFor(() =>
+      expect(
+        document.querySelector('.cm-deletedLine')?.textContent,
+      ).toContain('x'),
+    )
   })
 
   it('refresh keeps a deleted diff tab', async () => {
@@ -549,7 +564,11 @@ describe('CodePane', () => {
     renderPane()
     await user.click(screen.getByRole('button', { name: 'Git changes' }))
     await user.click(await screen.findByRole('button', { name: /a\.py/ }))
-    await screen.findByText('-print(1)')
+    await waitFor(() =>
+      expect(
+        document.querySelector('.cm-deletedLine')?.textContent,
+      ).toContain('print(1)'),
+    )
     vi.mocked(listWorkspaceFiles).mockResolvedValue({
       ...listing,
       files: ['b.py'],
@@ -558,7 +577,9 @@ describe('CodePane', () => {
     await waitFor(() =>
       expect(screen.getByRole('tab', { name: 'a.py' })).toBeTruthy(),
     )
-    expect(await screen.findByText('-print(1)')).toBeTruthy()
+    expect(document.querySelector('.cm-deletedLine')?.textContent).toContain(
+      'print(1)',
+    )
   })
 
   it('hides the git button outside a repo', async () => {

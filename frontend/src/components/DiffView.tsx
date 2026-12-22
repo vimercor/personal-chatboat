@@ -1,6 +1,17 @@
 /** Unified diff of one changed file, with a File/Diff header toggle. */
-import { type ReactNode } from 'react'
-import { parsePatch, type DiffLine, type DiffKind } from '../lib/diff'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { EditorState } from '@codemirror/state'
+import { EditorView, lineNumbers } from '@codemirror/view'
+import { syntaxHighlighting } from '@codemirror/language'
+import { unifiedMergeView } from '@codemirror/merge'
+import {
+  buildSides,
+  parsePatch,
+  type DiffLine,
+  type DiffKind,
+} from '../lib/diff'
+import { languageForPath } from '../lib/cmLanguage'
+import { cmHighlight, cmTheme } from '../lib/cmTheme'
 
 interface DiffViewProps {
   path: string
@@ -115,6 +126,52 @@ function DiffBody({ patch }: { patch: string }) {
   )
 }
 
+/** CM6 merge view over the two documents rebuilt from the patch. */
+function MergeBody({
+  path,
+  sides,
+}: {
+  path: string
+  sides: { original: string; current: string }
+}) {
+  const host = useRef<HTMLDivElement>(null)
+  const { original, current } = sides
+
+  useEffect(() => {
+    const parent = host.current
+    if (parent === null) return
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: current,
+        extensions: [
+          lineNumbers(),
+          EditorState.readOnly.of(true),
+          EditorView.editable.of(false),
+          syntaxHighlighting(cmHighlight),
+          cmTheme,
+          languageForPath(path),
+          unifiedMergeView({
+            original,
+            mergeControls: false,
+            gutter: true,
+            highlightChanges: true,
+          }),
+        ],
+      }),
+    })
+    return () => view.destroy()
+  }, [path, original, current])
+
+  return (
+    <div
+      ref={host}
+      data-testid="diff-scroll"
+      className="min-h-0 flex-1 overflow-auto font-mono text-xs"
+    />
+  )
+}
+
 export function DiffView({
   path,
   patch,
@@ -126,6 +183,13 @@ export function DiffView({
   onShowFile,
   onRetry,
 }: DiffViewProps) {
+  // A truncated patch cannot be rebuilt into two documents, so it keeps the
+  // row renderer along with any patch `buildSides` refuses.
+  const sides = useMemo(
+    () => (patch === null || truncated ? null : buildSides(patch)),
+    [patch, truncated],
+  )
+
   return (
     <section
       role="region"
@@ -188,7 +252,9 @@ export function DiffView({
             )}
           </span>
         </Message>
-      ) : patch === null ? null : (
+      ) : patch === null ? null : sides !== null ? (
+        <MergeBody path={path} sides={sides} />
+      ) : (
         <DiffBody patch={patch} />
       )}
     </section>
