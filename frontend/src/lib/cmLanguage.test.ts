@@ -23,6 +23,12 @@ it('returns no language for unknown extensions and dotless names', () => {
   expect(languageForPath('out.something')).toEqual([])
 })
 
+it('does not resolve prototype property names as languages', () => {
+  expect(languageForPath('constructor')).toEqual([])
+  expect(languageForPath('a.constructor')).toEqual([])
+  expect(languageForPath('a.toString')).toEqual([])
+})
+
 it('defines syntax colours as theme variables', () => {
   const rules = (cmHighlight as unknown as { module: { getRules(): string } })
     .module.getRules()

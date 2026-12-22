@@ -183,12 +183,19 @@ export function DiffView({
   onShowFile,
   onRetry,
 }: DiffViewProps) {
-  // A truncated patch cannot be rebuilt into two documents, so it keeps the
-  // row renderer along with any patch `buildSides` refuses.
-  const sides = useMemo(
-    () => (patch === null || truncated ? null : buildSides(patch)),
-    [patch, truncated],
-  )
+  // The merge view compares one reconstructed window, so it is only honest for
+  // a single-hunk patch with no file-mode rows — those carry no text and would
+  // vanish — and only when the text really differs: a CRLF or final-newline
+  // change strips to identical sides, which belongs to the row renderer.
+  const sides = useMemo(() => {
+    if (patch === null || truncated) return null
+    const rows = parsePatch(patch)
+    if (rows.some((row) => row.kind === 'meta')) return null
+    if (rows.filter((row) => row.kind === 'hunk').length !== 1) return null
+    const built = buildSides(patch)
+    if (built === null || built.original === built.current) return null
+    return built
+  }, [patch, truncated])
 
   return (
     <section

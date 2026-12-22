@@ -54,11 +54,13 @@ const BY_NAME: Record<string, () => Extension> = {
 /** Language extension for *path*; unknown files stay plain text. */
 export function languageForPath(path: string): Extension {
   const name = path.split('/').pop() ?? path
-  const byName = BY_NAME[name]
+  const byName = Object.hasOwn(BY_NAME, name) ? BY_NAME[name] : undefined
   if (byName !== undefined) return byName()
   const extension = name.includes('.')
     ? name.split('.').pop()!.toLowerCase()
     : ''
-  const factory = BY_EXTENSION[extension]
+  const factory = Object.hasOwn(BY_EXTENSION, extension)
+    ? BY_EXTENSION[extension]
+    : undefined
   return factory === undefined ? [] : factory()
 }

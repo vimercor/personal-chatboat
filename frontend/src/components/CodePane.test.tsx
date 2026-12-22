@@ -564,11 +564,7 @@ describe('CodePane', () => {
     renderPane()
     await user.click(screen.getByRole('button', { name: 'Git changes' }))
     await user.click(await screen.findByRole('button', { name: /a\.py/ }))
-    await waitFor(() =>
-      expect(
-        document.querySelector('.cm-deletedLine')?.textContent,
-      ).toContain('print(1)'),
-    )
+    await screen.findByText('-print(1)')
     vi.mocked(listWorkspaceFiles).mockResolvedValue({
       ...listing,
       files: ['b.py'],
@@ -577,9 +573,7 @@ describe('CodePane', () => {
     await waitFor(() =>
       expect(screen.getByRole('tab', { name: 'a.py' })).toBeTruthy(),
     )
-    expect(document.querySelector('.cm-deletedLine')?.textContent).toContain(
-      'print(1)',
-    )
+    expect(await screen.findByText('-print(1)')).toBeTruthy()
   })
 
   it('hides the git button outside a repo', async () => {

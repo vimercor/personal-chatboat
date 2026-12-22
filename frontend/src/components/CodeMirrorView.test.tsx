@@ -23,6 +23,13 @@ it('renders a single line for empty content', () => {
   expect(docLines(container)).toBe(1)
 })
 
+it('does not add a line for a CRLF terminated file', () => {
+  const { container } = render(
+    <CodeMirrorView path="a.txt" content={'a\r\nb\r\n'} />,
+  )
+  expect(docLines(container)).toBe(2)
+})
+
 it('marks the anchor line and ignores an out-of-range line', () => {
   const { container, rerender } = render(
     <CodeMirrorView path="a.txt" content={'a\nb'} line={2} />,

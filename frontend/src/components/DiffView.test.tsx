@@ -44,6 +44,37 @@ describe('DiffView', () => {
     expect(container.querySelector('[data-kind="hunk"]')).not.toBeNull()
   })
 
+  it('keeps the row renderer for a patch with more than one hunk', () => {
+    const multi =
+      '@@ -1 +1 @@\n-a\n+b\n@@ -10 +10 @@\n-c\n+d\n'
+    const { container } = render(<DiffView path="a.txt" patch={multi} />)
+    expect(container.querySelector('.cm-editor')).toBeNull()
+    expect(container.querySelectorAll('[data-kind="hunk"]')).toHaveLength(2)
+  })
+
+  it('keeps the row renderer when only line endings changed', () => {
+    const crlf = '@@ -1 +1 @@\n-a\r\n+a\n'
+    const { container } = render(<DiffView path="a.txt" patch={crlf} />)
+    expect(container.querySelector('.cm-editor')).toBeNull()
+    expect(container.querySelector('[data-kind="del"]')).not.toBeNull()
+  })
+
+  it('keeps the row renderer when only the final newline changed', () => {
+    const patchNoEol =
+      '@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+a\n'
+    const { container } = render(<DiffView path="a.txt" patch={patchNoEol} />)
+    expect(container.querySelector('.cm-editor')).toBeNull()
+    expect(container.querySelector('[data-kind="note"]')).not.toBeNull()
+  })
+
+  it('keeps meta rows visible when a mode change carries an edit', () => {
+    const modeEdit =
+      'diff --git a/a.sh b/a.sh\nold mode 100644\nnew mode 100755\n@@ -1 +1 @@\n-a\n+b\n'
+    const { container } = render(<DiffView path="a.sh" patch={modeEdit} />)
+    expect(container.querySelector('.cm-editor')).toBeNull()
+    expect(screen.getByText('new mode 100755')).toBeTruthy()
+  })
+
   it('reports a patch with no textual changes', () => {
     render(
       <DiffView

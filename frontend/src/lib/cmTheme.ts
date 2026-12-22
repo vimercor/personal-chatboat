@@ -18,6 +18,10 @@ export const cmTheme: Extension = EditorView.theme({
     fontFamily: 'inherit',
     lineHeight: '1.5',
   },
+  '.cm-editor': {
+    height: '100%',
+    width: '100%',
+  },
   '.cm-content': {
     caretColor: 'var(--accent)',
   },
@@ -36,21 +40,24 @@ export const cmTheme: Extension = EditorView.theme({
   '.cm-anchorLine': {
     backgroundColor: 'var(--accent-soft)',
   },
+  // The merge package ships `&light.cm-merge-b …` rules that outrank a plain
+  // class selector, so these carry `!important` to keep the palette on tokens.
   '.cm-insertedLine, .cm-changedLine': {
-    backgroundColor: 'var(--diff-add-soft)',
+    backgroundColor: 'var(--diff-add-soft) !important',
   },
-  '.cm-deletedLine': {
-    backgroundColor: 'var(--diff-del-soft)',
+  '.cm-deletedLine, .cm-deletedChunk': {
+    backgroundColor: 'var(--diff-del-soft) !important',
   },
   '.cm-changedText': {
-    backgroundColor: 'var(--diff-add-soft)',
-    color: 'var(--diff-add)',
+    background: 'var(--diff-add-soft) !important',
+    color: 'var(--diff-add) !important',
   },
   '.cm-deletedText': {
-    color: 'var(--diff-del)',
+    background: 'var(--diff-del-soft) !important',
+    color: 'var(--diff-del) !important',
   },
-  '.cm-changedLineGutter': {
-    color: 'var(--diff-add)',
+  '.cm-changedLineGutter, .cm-deletedLineGutter': {
+    background: 'var(--diff-add-soft) !important',
   },
 })
 

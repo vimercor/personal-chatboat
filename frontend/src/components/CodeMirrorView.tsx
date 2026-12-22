@@ -69,9 +69,10 @@ function extensionsFor(path: string): Extension[] {
 }
 
 /** A single trailing newline terminates the last line rather than starting a
- * new one — the same rule the old `splitLines` viewer used. */
+ * new one — the same rule the old `splitLines` viewer used. CRLF endings are
+ * handled too: CodeMirror would otherwise read the leftover `\r` as a break. */
 function viewerDoc(content: string): string {
-  return content.endsWith('\n') ? content.slice(0, -1) : content
+  return content.replace(/\r?\n$/, '')
 }
 
 function stateFor(path: string, content: string): EditorState {
@@ -104,12 +105,11 @@ export function CodeMirrorView({ path, content, line }: CodeMirrorViewProps) {
     if (parent === null) return
     const created = new EditorView({ parent, state: stateFor(path, content) })
     view.current = created
-    applyAnchor(created, line)
     return () => {
       created.destroy()
       view.current = null
     }
-    // `line` is applied by the effect below; a file swap re-anchors there too.
+    // The anchor is applied by the effect below, which also runs after this one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, content])
 
@@ -122,7 +122,7 @@ export function CodeMirrorView({ path, content, line }: CodeMirrorViewProps) {
     <div
       ref={host}
       data-testid="file-viewer-scroll"
-      className="flex min-h-0 flex-1 overflow-auto font-mono text-xs"
+      className="min-h-0 flex-1 overflow-hidden font-mono text-xs"
     />
   )
 }
