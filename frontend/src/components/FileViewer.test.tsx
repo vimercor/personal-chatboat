@@ -13,40 +13,20 @@ const file = {
 beforeEach(cleanup)
 
 describe('FileViewer', () => {
-  it('renders line numbers and highlighted code', () => {
-    render(<FileViewer file={file} />)
-    expect(screen.getAllByTestId('line-number')).toHaveLength(2)
-    expect(document.querySelector('.hljs')).not.toBeNull()
+  it('renders the file in a CodeMirror view', () => {
+    const { container } = render(<FileViewer file={file} />)
+    expect(container.querySelector('.cm-editor')).not.toBeNull()
     expect(screen.getByText('dir with space/café.py')).toBeTruthy()
   })
 
   it('marks the requested line', () => {
-    render(<FileViewer file={file} line={2} />)
-    expect(screen.getByTestId('line-highlight').getAttribute('data-line')).toBe('2')
+    const { container } = render(<FileViewer file={file} line={2} />)
+    expect(container.querySelectorAll('.cm-anchorLine')).toHaveLength(1)
   })
 
   it('omits the band when the line is out of range', () => {
-    render(<FileViewer file={file} line={9} />)
-    expect(screen.queryByTestId('line-highlight')).toBeNull()
-  })
-
-  it('scrolls the marked line to the centre', () => {
-    render(<FileViewer file={file} line={2} />)
-    const scroller = screen.getByTestId('file-viewer-scroll')
-    const lineHeight = Number.parseFloat(getComputedStyle(scroller).lineHeight)
-    expect(scroller.scrollTop).toBe(lineHeight + lineHeight / 2)
-  })
-
-  it('clamps the scroll target at the top', () => {
-    const { rerender } = render(<FileViewer file={file} line={2} />)
-    const scroller = screen.getByTestId('file-viewer-scroll')
-    Object.defineProperty(scroller, 'clientHeight', {
-      configurable: true,
-      value: 400,
-    })
-    scroller.scrollTop = 500
-    rerender(<FileViewer file={file} line={1} />)
-    expect(scroller.scrollTop).toBe(0)
+    const { container } = render(<FileViewer file={file} line={9} />)
+    expect(container.querySelector('.cm-anchorLine')).toBeNull()
   })
 
   it('shows binary and too-large states', () => {

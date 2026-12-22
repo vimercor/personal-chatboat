@@ -91,7 +91,7 @@ describe('CodePane', () => {
     await user.click(screen.getByRole('button', { name: 'a.py' }))
     await waitFor(() => expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'a.py'))
     expect(await screen.findByRole('tab', { name: 'a.py' })).toBeTruthy()
-    expect(document.querySelector('.hljs')).not.toBeNull()
+    expect(document.querySelector('.cm-editor')).not.toBeNull()
   })
 
   it('opens an openRequest in a tab and reports it handled', async () => {
@@ -163,7 +163,7 @@ describe('CodePane', () => {
     )
     expect(screen.getByRole('tab', { name: 'new.py' })).toBeTruthy()
     expect(screen.queryByText('Select a file')).toBeNull()
-    expect(document.querySelector('.hljs')).not.toBeNull()
+    expect(document.querySelector('.cm-editor')).not.toBeNull()
   })
 
   it('keeps tabs when the listing is truncated', async () => {
@@ -444,7 +444,7 @@ describe('CodePane', () => {
     await user.click(await screen.findByRole('button', { name: 'a.py' }))
     expect(await screen.findByText('path escapes the workspace')).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(document.querySelector('.hljs')).not.toBeNull())
+    await waitFor(() => expect(document.querySelector('.cm-editor')).not.toBeNull())
   })
 
   it('restores persisted tabs and persists changes', async () => {
@@ -507,7 +507,7 @@ describe('CodePane', () => {
       expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'a.py'),
     )
     await waitFor(() =>
-      expect(document.querySelector('.hljs')?.textContent).toContain(
+      expect(document.querySelector('.cm-content')?.textContent).toContain(
         'print(1)',
       ),
     )
@@ -523,7 +523,7 @@ describe('CodePane', () => {
 
     await user.click(screen.getByRole('button', { name: 'File' }))
     await waitFor(() =>
-      expect(document.querySelector('.hljs')?.textContent).toContain(
+      expect(document.querySelector('.cm-content')?.textContent).toContain(
         'print(1)',
       ),
     )
