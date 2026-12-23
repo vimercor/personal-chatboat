@@ -149,6 +149,42 @@ def _workspace_relative(status_path: str, workspace: Path, repo: Path) -> str | 
         return None
 
 
+def _sides_text(
+    workspace: Path, rel: str, resolved: Path, *, in_head: bool, deleted: bool
+) -> tuple[str | None, str | None, bool, bool]:
+    """Return ``(head, worktree, binary, sides_truncated)`` for one path.
+
+    A missing side is ``None`` on its own: a deleted file still carries its
+    ``HEAD`` text, and the caller falls back to rows because the worktree side
+    is absent. Content failures — a NUL in the first bytes, more than
+    ``MAX_PREVIEW_BYTES``, or text that is not UTF-8 — null *both* sides, so a
+    caller can never compare half a file with a whole one.
+    """
+    head_raw: bytes | None = None
+    work_raw: bytes | None = None
+    if in_head:
+        shown = _run_git(workspace, ["show", f"HEAD:{rel}"])
+        if shown.returncode == 0:
+            head_raw = shown.stdout
+    if not deleted:
+        try:
+            work_raw = resolved.read_bytes()
+        except OSError:
+            work_raw = None
+
+    sides = [side for side in (head_raw, work_raw) if side is not None]
+    binary = any(b"\x00" in side[:BINARY_SNIFF_BYTES] for side in sides)
+    oversized = any(len(side) > MAX_PREVIEW_BYTES for side in sides)
+    if binary or oversized:
+        return None, None, binary, oversized
+    try:
+        head = None if head_raw is None else head_raw.decode("utf-8")
+        worktree = None if work_raw is None else work_raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None, None, False, False
+    return head, worktree, False, False
+
+
 def _git_diff_text(
     workspace: Path, rel: str, *, in_head: bool, exists: bool
 ) -> str:
@@ -647,11 +683,18 @@ def git_diff(thread_id: int, path: str, conn: Conn) -> dict[str, Any]:
     truncated = len(patch) > MAX_PREVIEW_BYTES
     if truncated:
         patch = patch[:MAX_PREVIEW_BYTES]
+    head, worktree, binary, sides_truncated = _sides_text(
+        workspace, rel, resolved, in_head=in_head, deleted=deleted
+    )
     return {
         "path": rel,
         "patch": patch,
         "truncated": truncated,
         "deleted": deleted,
+        "head": head,
+        "worktree": worktree,
+        "binary": binary,
+        "sides_truncated": sides_truncated,
     }
 
 

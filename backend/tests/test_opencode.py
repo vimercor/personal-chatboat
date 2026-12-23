@@ -2069,6 +2069,84 @@ def test_git_diff_modified_file(client, calls, repo, monkeypatch) -> None:
     assert "-one" in body["patch"] and "+two" in body["patch"]
 
 
+def test_git_diff_returns_both_sides(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "a.txt").write_text("two\n")
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "a.txt"}
+    ).json()
+    assert body["head"] == "one\n"
+    assert body["worktree"] == "two\n"
+    assert body["binary"] is False
+    assert body["sides_truncated"] is False
+
+
+def test_git_diff_deleted_file_has_no_worktree(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "gone.txt").unlink()
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "gone.txt"}
+    ).json()
+    assert body["head"] == "bye\n"
+    assert body["worktree"] is None
+
+
+def test_git_diff_binary_file_nulls_both_sides(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "blob.bin").write_bytes(b"\x00\x01")
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "blob.bin"}
+    ).json()
+    assert body["binary"] is True
+    assert body["head"] is None
+    assert body["worktree"] is None
+
+
+def test_git_diff_oversized_file_nulls_both_sides(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "big.txt").write_text("x" * (opencode_module.MAX_PREVIEW_BYTES + 1))
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": "big.txt"}
+    ).json()
+    assert body["sides_truncated"] is True
+    assert body["head"] is None
+    assert body["worktree"] is None
+
+
+def test_git_diff_still_refuses_env_files(client, calls, repo, monkeypatch) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / ".env").write_text("SECRET=1\n")
+    thread_id = _thread_for_workspace(client, repo)
+
+    response = client.get(
+        "/api/opencode/git/diff", params={"thread_id": thread_id, "path": ".env"}
+    )
+    assert response.status_code in (400, 404)
+
+
 def test_git_diff_untracked_file(client, calls, repo, monkeypatch) -> None:
     monkeypatch.setattr(
         opencode_threads_service.workspaces, "resolve_allowed",
