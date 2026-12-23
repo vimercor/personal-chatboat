@@ -6,6 +6,7 @@ import { beforeEach } from 'vitest'
 import { StrictMode } from 'react'
 import App from './App'
 import { ApiError } from './api/client'
+import { clearBuffers } from './lib/editBuffers'
 import { readDrafts } from './lib/drafts'
 import { STARTERS } from './lib/starters'
 import type { Agent, ChatEvent, Message, Thread } from './types'
@@ -183,6 +184,8 @@ describe('App', () => {
   beforeEach(() => {
     cleanup()
     localStorage.clear()
+    // Unsaved editor text is memory-only and outlives a test's unmount.
+    clearBuffers()
     // jsdom defaults to 1024px, which is below the code pane's overlay
     // breakpoint. Keep the suite on the wide layout unless a test opts in.
     Object.defineProperty(window, 'innerWidth', {
@@ -1802,6 +1805,66 @@ describe('App', () => {
       }),
     )
     expect(screen.queryByRole('button', { name: 'Rail menu' })).toBeNull()
+  })
+
+  it('warns before unload only while the active thread has unsaved text', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listWorkspaceFiles, readWorkspaceFile } = await import(
+      './api/opencode'
+    )
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(listWorkspaceFiles).mockResolvedValue({
+      workspace: '/sandbox',
+      files: ['a.py'],
+      truncated: false,
+    })
+    vi.mocked(readWorkspaceFile).mockResolvedValue({
+      path: 'a.py',
+      content: 'print(1)\n',
+      size: 9,
+      binary: false,
+      too_large: false,
+      revision: 'r1',
+      writable: true,
+      read_only_reason: null,
+    })
+
+    const user = userEvent.setup()
+    const { container } = render(<App />)
+    await user.click(await screen.findByText('Code session'))
+    await user.click(await screen.findByRole('button', { name: 'Editor' }))
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()?.textContent).toContain('print(1)'))
+
+    // Nothing typed yet: leaving the page loses nothing.
+    const clean = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(clean)
+    expect(clean.defaultPrevented).toBe(false)
+
+    // Typed after mount: App does not re-render on a keystroke, so the guard
+    // has to ask the buffer store when the event fires, not when it was made.
+    await user.click(content() as HTMLElement)
+    await user.keyboard('X')
+    await waitFor(() =>
+      expect(
+        screen.getByRole('tab', { name: 'a.py' }).textContent,
+      ).toContain('●'),
+    )
+    const dirty = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirty)
+    expect(dirty.defaultPrevented).toBe(true)
   })
 })
 

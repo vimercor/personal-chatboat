@@ -25,6 +25,7 @@ import {
   bufferFromServer,
   bufferKey,
   dirtyPaths,
+  dropBuffer,
   isDirty,
   readBuffer,
   savePayload,
@@ -274,15 +275,18 @@ export function CodePane({
         // A truncated listing cannot prove an open tab is gone, and a file
         // just delivered by an open request may predate the cached listing.
         if (result.truncated) return
+        // Unsaved text keeps its tab alive even when the listing stops
+        // naming the file: only the tab can still show that text.
+        const keep = new Set([
+          ...requestedPaths.current,
+          ...diffPaths.current,
+          ...dirtyPaths(threadId),
+        ])
         setTabs((current) =>
           current.threadId === threadId
             ? {
                 threadId,
-                ...reconcileTabs(
-                  current,
-                  result.files,
-                  new Set([...requestedPaths.current, ...diffPaths.current]),
-                ),
+                ...reconcileTabs(current, result.files, keep),
               }
             : current,
         )
@@ -564,6 +568,14 @@ export function CodePane({
   }
 
   function closeTab(path: string) {
+    // Unsaved text dies with its tab: only a dirty close asks first, and a
+    // declined close changes nothing at all.
+    if (
+      isDirty(readBuffer(threadId, path)) &&
+      !window.confirm(`Discard unsaved changes to ${path}?`)
+    ) {
+      return
+    }
     diffPaths.current.delete(path)
     setModes((current) => {
       if (!(path in current)) return current
@@ -581,6 +593,12 @@ export function CodePane({
           : current.active
       return { ...current, open, active: nextActive }
     })
+    dropBuffer(threadId, path)
+    // A conflict or save failure belongs to a tab that no longer exists, and
+    // would otherwise wait for a fetch or save of this path to clear it.
+    setConflict((held) => clearHeld(held, threadId, path))
+    setSaveError((held) => clearHeld(held, threadId, path))
+    setBufferTick((tick) => tick + 1)
     if (path === active) setAnchor(null)
   }
 

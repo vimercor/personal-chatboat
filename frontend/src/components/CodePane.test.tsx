@@ -1423,4 +1423,199 @@ describe('CodePane', () => {
     )
     expect(content()?.textContent).toBe('x')
   })
+
+  it('asks before closing a dirty tab', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    try {
+      const user = userEvent.setup()
+      const { container } = renderPane()
+      await user.click(await screen.findByRole('button', { name: 'a.py' }))
+      await screen.findByRole('tab', { name: 'a.py' })
+      const content = () => container.querySelector('.cm-content')
+      await waitFor(() => expect(content()).not.toBeNull())
+      await user.click(content() as HTMLElement)
+      await user.keyboard('X')
+      expect(screen.getByRole('tab', { name: 'a.py' }).textContent).toContain(
+        '●',
+      )
+
+      // Declined: the tab and the typed text stay, dot and all.
+      await user.click(screen.getByRole('button', { name: 'Close a.py' }))
+      expect(confirm).toHaveBeenCalledWith('Discard unsaved changes to a.py?')
+      expect(screen.getByRole('tab', { name: 'a.py' })).toBeTruthy()
+      expect(screen.getByRole('tab', { name: 'a.py' }).textContent).toContain(
+        '●',
+      )
+
+      // Accepted: the tab goes and so does its buffer.
+      confirm.mockReturnValue(true)
+      await user.click(screen.getByRole('button', { name: 'Close a.py' }))
+      expect(screen.queryByRole('tab', { name: 'a.py' })).toBeNull()
+
+      // Reopening reads the server's text again: the buffer is gone.
+      await user.click(await screen.findByRole('button', { name: 'a.py' }))
+      await screen.findByRole('tab', { name: 'a.py' })
+      await waitFor(() =>
+        expect(content()?.textContent).toContain('print(1)'),
+      )
+      expect(content()?.textContent).not.toContain('X')
+      expect(
+        screen.getByRole('tab', { name: 'a.py' }).textContent,
+      ).not.toContain('●')
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('closes a clean tab without asking', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    try {
+      const user = userEvent.setup()
+      const { container } = renderPane()
+      await user.click(await screen.findByRole('button', { name: 'a.py' }))
+      await screen.findByRole('tab', { name: 'a.py' })
+      await waitFor(() =>
+        expect(container.querySelector('.cm-content')?.textContent).toContain(
+          'print(1)',
+        ),
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Close a.py' }))
+
+      expect(confirm).not.toHaveBeenCalled()
+      expect(screen.queryByRole('tab', { name: 'a.py' })).toBeNull()
+      expect(screen.getByText('Select a file')).toBeTruthy()
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('closing a dirty tab drops the conflict it held', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    try {
+      vi.mocked(writeWorkspaceFile).mockRejectedValueOnce(conflictError())
+      const user = userEvent.setup()
+      const { container } = renderPane()
+      await user.click(await screen.findByRole('button', { name: 'a.py' }))
+      await screen.findByRole('tab', { name: 'a.py' })
+      const content = () => container.querySelector('.cm-content')
+      await waitFor(() => expect(content()).not.toBeNull())
+      await user.click(content() as HTMLElement)
+      await user.keyboard('{Control>}a{/Control}x{Control>}s{/Control}')
+      await screen.findByRole('status')
+
+      await user.click(screen.getByRole('button', { name: 'Close a.py' }))
+
+      // The conflict belonged to a tab that no longer exists: it must not
+      // survive into a fresh open of the same path.
+      expect(screen.queryByRole('status')).toBeNull()
+      expect(screen.queryByRole('tab', { name: 'a.py' })).toBeNull()
+      await user.click(await screen.findByRole('button', { name: 'a.py' }))
+      await screen.findByRole('tab', { name: 'a.py' })
+      await waitFor(() =>
+        expect(content()?.textContent).toContain('print(1)'),
+      )
+      expect(screen.queryByRole('status')).toBeNull()
+      expect(writeWorkspaceFile).toHaveBeenCalledTimes(1)
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('closing a dirty tab drops the save error it held', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    try {
+      vi.mocked(writeWorkspaceFile).mockRejectedValueOnce(
+        new ApiError(500, 'disk is on fire'),
+      )
+      const user = userEvent.setup()
+      const { container } = renderPane()
+      await user.click(await screen.findByRole('button', { name: 'a.py' }))
+      await screen.findByRole('tab', { name: 'a.py' })
+      const content = () => container.querySelector('.cm-content')
+      await waitFor(() => expect(content()).not.toBeNull())
+      await user.click(content() as HTMLElement)
+      await user.keyboard('{Control>}a{/Control}x{Control>}s{/Control}')
+      expect((await screen.findByRole('alert')).textContent).toContain(
+        'disk is on fire',
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Close a.py' }))
+      expect(screen.queryByRole('alert')).toBeNull()
+
+      // A fresh open of the path is not carrying the closed tab's failure.
+      await user.click(await screen.findByRole('button', { name: 'a.py' }))
+      await screen.findByRole('tab', { name: 'a.py' })
+      await waitFor(() =>
+        expect(content()?.textContent).toContain('print(1)'),
+      )
+      expect(screen.queryByRole('alert')).toBeNull()
+    } finally {
+      confirm.mockRestore()
+    }
+  })
+
+  it('keeps a dirty path that vanished from the listing', async () => {
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('X')
+    expect(screen.getByRole('tab', { name: 'a.py' }).textContent).toContain('●')
+
+    vi.mocked(listWorkspaceFiles).mockResolvedValue({
+      ...listing,
+      files: ['b.py'],
+    })
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+
+    // The tree has reconciled without a.py, but its unsaved text keeps its tab.
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'a.py' })).toBeNull(),
+    )
+    expect(screen.getByRole('tab', { name: 'a.py' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'a.py' }).textContent).toContain('●')
+  })
+
+  it('keeps the same path in two threads apart', async () => {
+    const user = userEvent.setup()
+    const view = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => view.container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('X')
+    expect(screen.getByRole('tab', { name: 'a.py' }).textContent).toContain('●')
+
+    // Thread 2 has the same relative path open; its own buffer is untouched.
+    localStorage.setItem(
+      'chatbot.codeTabs.2',
+      JSON.stringify({ open: ['a.py'], active: 'a.py' }),
+    )
+    view.rerender(
+      <CodePane
+        threadId={2}
+        treeCollapsed={false}
+        onToggleTree={noop}
+        onExpandTree={noop}
+        paneMenu={null}
+        openRequest={null}
+        onOpenRequestHandled={noop}
+      />,
+    )
+    await waitFor(() =>
+      expect(readWorkspaceFile).toHaveBeenCalledWith(2, 'a.py'),
+    )
+    await waitFor(() =>
+      expect(content()?.textContent).toContain('print(1)'),
+    )
+    expect(content()?.textContent).not.toContain('X')
+    expect(
+      screen.getByRole('tab', { name: 'a.py' }).textContent,
+    ).not.toContain('●')
+  })
 })

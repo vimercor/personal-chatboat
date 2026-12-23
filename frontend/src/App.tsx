@@ -31,6 +31,7 @@ import {
   type ThemeId,
 } from './lib/themes'
 import { deleteMessage } from './api/chat'
+import { dirtyPaths } from './lib/editBuffers'
 import { readDrafts, setDraft, writeDrafts, type DraftMap } from './lib/drafts'
 import {
   applyFontSize,
@@ -355,6 +356,21 @@ export default function App() {
     writeRecent(next)
     setRecentThreadIds(next)
   }, [view, recentThreadIds])
+
+  // Unsaved editor text lives only in memory, so leaving the page is the one
+  // way it is truly lost. The buffer store is not reactive and a keystroke
+  // re-renders the pane, not this shell, so the store is read when the event
+  // fires: a listener armed from a render-time count would be stale.
+  const guardThreadId = activeThreadId ?? 0
+  useEffect(() => {
+    function onBeforeUnload(event: BeforeUnloadEvent) {
+      if (dirtyPaths(guardThreadId).length === 0) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [guardThreadId])
 
   const handleFontSizeChange = useCallback((next: FontSize) => {
     applyFontSize(next)
