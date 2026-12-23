@@ -6,7 +6,7 @@ import { beforeEach } from 'vitest'
 import { StrictMode } from 'react'
 import App from './App'
 import { ApiError } from './api/client'
-import { clearBuffers } from './lib/editBuffers'
+import { bufferFromServer, clearBuffers, writeBuffer } from './lib/editBuffers'
 import { readDrafts } from './lib/drafts'
 import { STARTERS } from './lib/starters'
 import type { Agent, ChatEvent, Message, Thread } from './types'
@@ -1807,7 +1807,7 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: 'Rail menu' })).toBeNull()
   })
 
-  it('warns before unload only while the active thread has unsaved text', async () => {
+  it('warns before unload while unsaved text exists, reading the store at event time', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads, getMessages } = await import('./api/threads')
     const { listWorkspaceFiles, readWorkspaceFile } = await import(
@@ -1865,6 +1865,80 @@ describe('App', () => {
     const dirty = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(dirty)
     expect(dirty.defaultPrevented).toBe(true)
+  })
+
+  it('warns before unload for another thread while the active one is clean', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    vi.mocked(getMessages).mockResolvedValue([])
+
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByText('Code session'))
+    await screen.findByRole('button', { name: 'Editor' })
+
+    // The thread on screen holds only loaded text, so leaving loses nothing yet.
+    writeBuffer(20, 'a.py', bufferFromServer('print(1)\n', 'r1'))
+    const clean = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(clean)
+    expect(clean.defaultPrevented).toBe(false)
+
+    // A reload would still lose the text typed in a thread that is not shown.
+    writeBuffer(21, 'b.py', {
+      ...bufferFromServer('print(2)\n', 'r2'),
+      text: 'print(2)!',
+    })
+    const dirty = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirty)
+    expect(dirty.defaultPrevented).toBe(true)
+  })
+
+  it('warns before unload on Home while a thread holds unsaved text', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([])
+
+    render(<App />)
+    await screen.findByText('Explain a snippet')
+
+    const clean = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(clean)
+    expect(clean.defaultPrevented).toBe(false)
+
+    // No thread is on screen, so the guard cannot read it from the view.
+    writeBuffer(20, 'a.py', {
+      ...bufferFromServer('print(1)\n', 'r1'),
+      text: 'print(1)!',
+    })
+    const dirty = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(dirty)
+    expect(dirty.defaultPrevented).toBe(true)
+  })
+
+  it('does not warn before unload when every thread is clean', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([])
+
+    render(<App />)
+    await screen.findByText('Explain a snippet')
+
+    writeBuffer(20, 'a.py', bufferFromServer('print(1)\n', 'r1'))
+    writeBuffer(21, 'b.py', bufferFromServer('print(2)\n', 'r2'))
+    const clean = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(clean)
+    expect(clean.defaultPrevented).toBe(false)
   })
 })
 

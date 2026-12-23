@@ -94,6 +94,15 @@ export function dirtyPaths(threadId: number): string[] {
   return paths
 }
 
+/** True when any thread holds unsaved text. The reload guard spans threads:
+ * the text a reload would lose is not only the active thread's. */
+export function hasDirtyBuffers(): boolean {
+  for (const buffer of buffers.values()) {
+    if (isDirty(buffer)) return true
+  }
+  return false
+}
+
 /** Test-only reset. */
 export function clearBuffers(): void {
   buffers.clear()

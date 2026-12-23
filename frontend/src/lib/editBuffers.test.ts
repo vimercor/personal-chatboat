@@ -6,6 +6,7 @@ import {
   detectEol,
   dirtyPaths,
   dropBuffer,
+  hasDirtyBuffers,
   isDirty,
   readBuffer,
   savePayload,
@@ -158,5 +159,43 @@ describe('buffer store', () => {
     clearBuffers()
     expect(readBuffer(1, 'a.py')).toBeUndefined()
     expect(readBuffer(2, 'b.py')).toBeUndefined()
+  })
+})
+
+describe('hasDirtyBuffers', () => {
+  beforeEach(() => {
+    clearBuffers()
+  })
+
+  it('is false with no buffers and with only clean ones', () => {
+    expect(hasDirtyBuffers()).toBe(false)
+
+    writeBuffer(1, 'a.py', bufferFromServer('a\n', 'r'))
+    writeBuffer(2, 'b.py', bufferFromServer('b\n', 'r'))
+    expect(hasDirtyBuffers()).toBe(false)
+  })
+
+  it('is true when one buffer is dirty', () => {
+    const buffer = bufferFromServer('a\n', 'r')
+    writeBuffer(1, 'a.py', buffer)
+    writeBuffer(1, 'b.py', { ...buffer, text: 'edited' })
+    expect(hasDirtyBuffers()).toBe(true)
+  })
+
+  it('sees a dirty buffer that belongs to another thread', () => {
+    writeBuffer(1, 'a.py', bufferFromServer('a\n', 'r'))
+    writeBuffer(2, 'b.py', { ...bufferFromServer('b\n', 'r'), text: 'edited' })
+    expect(hasDirtyBuffers()).toBe(true)
+  })
+
+  it('forgets a dropped or cleared buffer', () => {
+    const buffer = bufferFromServer('a\n', 'r')
+    writeBuffer(1, 'a.py', { ...buffer, text: 'edited' })
+    dropBuffer(1, 'a.py')
+    expect(hasDirtyBuffers()).toBe(false)
+
+    writeBuffer(2, 'b.py', { ...buffer, text: 'edited' })
+    clearBuffers()
+    expect(hasDirtyBuffers()).toBe(false)
   })
 })
