@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 
 import pydantic
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.api.sse import sse_event
 from app.db import get_db
@@ -329,6 +329,16 @@ class WorkspaceFileResponse(pydantic.BaseModel):
     revision: str | None = None
     writable: bool = True
     read_only_reason: Literal["binary", "too_large", "symlink"] | None = None
+
+
+class WorkspaceWriteRequest(pydantic.BaseModel):
+    """Save one workspace file over the revision its text was built on."""
+
+    thread_id: int
+    path: str
+    content: str
+    # ``None`` means "expect the file to be absent".
+    revision: str | None
 
 
 def _split_model(model: str) -> tuple[str, str, str | None]:
@@ -708,9 +718,74 @@ def _revision(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _revision_of(raw: bytes | None) -> str | None:
+    """Hash an optional disk state; ``None`` means the file is absent."""
+    return None if raw is None else _revision(raw)
+
+
+def _current_bytes(resolved: Path) -> bytes | None:
+    """Return the file's raw bytes, or ``None`` when nothing is there to save over."""
+    if not resolved.is_file():
+        return None
+    return resolved.read_bytes()
+
+
+def _conflict_payload(raw: bytes | None) -> dict[str, Any]:
+    """Describe the disk's current state so the client can offer a choice.
+
+    The revision is always reported — a hash costs nothing — but the content
+    is withheld whenever it could not be shown in the editor.
+    """
+    if raw is None:
+        return {
+            "detail": "file changed on disk",
+            "revision": None,
+            "size": 0,
+            "content": None,
+            "binary": False,
+            "too_large": False,
+            "deleted": True,
+        }
+    binary = b"\x00" in raw[:BINARY_SNIFF_BYTES]
+    too_large = len(raw) > MAX_PREVIEW_BYTES
+    content: str | None = None
+    if not binary and not too_large:
+        try:
+            content = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            # Undecodable bytes are as uneditable as a null byte.
+            binary = True
+    return {
+        "detail": "file changed on disk",
+        "revision": _revision(raw),
+        "size": len(raw),
+        "content": content,
+        "binary": binary,
+        "too_large": too_large,
+        "deleted": False,
+    }
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Replace *path* with *data* through a sibling temp file.
+
+    Readers never see a partial file, and a failed write leaves the original
+    untouched with no temp file behind.
+    """
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        tmp.write_bytes(data)
+        if path.exists():
+            os.chmod(tmp, path.stat().st_mode)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 def _read_only_reason(
     workspace: Path, relative: str, data: bytes, size: int
-) -> str | None:
+) -> Literal["binary", "too_large", "symlink"] | None:
     """Say why *relative* must not be saved, or ``None`` when it is writable.
 
     Symlinks are checked first: a symlink to a binary is still a symlink.
@@ -797,6 +872,65 @@ def workspace_file(thread_id: int, path: str, conn: Conn) -> WorkspaceFileRespon
         size=size,
         binary=False,
         too_large=False,
+        revision=_revision(data),
+        writable=reason is None,
+        read_only_reason=reason,
+    )
+
+
+@router.put("/workspace/file", response_model=None)
+def write_workspace_file(
+    body: WorkspaceWriteRequest, conn: Conn
+) -> WorkspaceFileResponse | JSONResponse:
+    """Save a file only while the disk still matches the client's revision.
+
+    A file that became binary, oversized or deleted on disk is a ``409`` with
+    the disk's state, never a ``400``: the user deserves the choice.
+    """
+    row = opencode_threads_service.get_opencode_thread(conn, body.thread_id)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Thread {body.thread_id} is not backed by an OpenCode session.",
+        )
+    workspace = Path(str(row["workspace"])).expanduser().resolve()
+    relative, candidate = _guarded_path(workspace, body.path)
+    if candidate.is_dir():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="path is a directory"
+        )
+    # The guard resolves symlinks, so ask the unresolved path. The client's
+    # ``writable`` flag is not the guard: a save must refuse this on its own.
+    if (workspace / relative).is_symlink():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="path is a symlink"
+        )
+
+    raw = _current_bytes(candidate)
+    if _revision_of(raw) != body.revision:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT, content=_conflict_payload(raw)
+        )
+
+    # Adopt the client's text verbatim: no newline or encoding rewriting.
+    data = body.content.encode("utf-8")
+    # Re-hash immediately before the rename so the window a concurrent writer
+    # can slip through stays microseconds. Best-effort CAS, not a true one:
+    # there is no lock shared with the assistant.
+    raw = _current_bytes(candidate)
+    if _revision_of(raw) != body.revision:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT, content=_conflict_payload(raw)
+        )
+    _atomic_write_bytes(candidate, data)
+
+    reason = _read_only_reason(workspace, relative, data, len(data))
+    return WorkspaceFileResponse(
+        path=relative,
+        content=body.content,
+        size=len(data),
+        binary=reason == "binary",
+        too_large=reason == "too_large",
         revision=_revision(data),
         writable=reason is None,
         read_only_reason=reason,

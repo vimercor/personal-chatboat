@@ -2577,6 +2577,45 @@ def test_workspace_file_rejects_symlink_to_env(
     assert response.status_code == 400, response.text
 
 
+def test_workspace_file_symlink_to_env_names_the_editor(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A code-looking name must not smuggle a `.env` in, for read or write."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / ".env").write_text("SECRET=1")
+    (workspace / "notes.py").symlink_to(workspace / ".env")
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    response = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "notes.py"},
+    )
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == ".env files are not available in the editor"
+
+    put = client.put(
+        "/api/opencode/workspace/file",
+        json={
+            "thread_id": thread_id,
+            "path": "notes.py",
+            "content": "X = 1\n",
+            "revision": None,
+        },
+    )
+    assert put.status_code == 400, put.text
+    assert put.json()["detail"] == ".env files are not available in the editor"
+    assert (workspace / ".env").read_text() == "SECRET=1"
+
+
 def test_workspace_file_rejects_symlink_into_skipped_dir(
     client: TestClient,
     calls: dict,
@@ -2746,6 +2785,235 @@ def test_workspace_file_marks_symlink_unwritable(
     assert body["content"] == "a\n"
     # Readable content still hashes; the frontend never offers to save it.
     assert body["revision"] == hashlib.sha256(b"a\n").hexdigest()
+
+
+def _put_file(
+    client: TestClient,
+    thread_id: int,
+    path: str,
+    content: str,
+    revision: str | None,
+):
+    return client.put(
+        "/api/opencode/workspace/file",
+        json={
+            "thread_id": thread_id,
+            "path": path,
+            "content": content,
+            "revision": revision,
+        },
+    )
+
+
+def _workspace_thread(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, int]:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    return workspace, _thread_for_workspace(client, workspace)
+
+
+def _read_revision(client: TestClient, thread_id: int, path: str) -> str | None:
+    response = client.get(
+        "/api/opencode/workspace/file", params={"thread_id": thread_id, "path": path}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["revision"]
+
+
+def test_workspace_file_put_writes_and_returns_new_revision(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, thread_id = _workspace_thread(client, tmp_path, monkeypatch)
+    (workspace / "a.txt").write_text("a\n")
+    before = _read_revision(client, thread_id, "a.txt")
+    assert before == hashlib.sha256(b"a\n").hexdigest()
+
+    response = _put_file(client, thread_id, "a.txt", "b\n", before)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (workspace / "a.txt").read_text() == "b\n"
+    assert body["path"] == "a.txt"
+    assert body["content"] == "b\n"
+    assert body["size"] == 2
+    assert body["revision"] == hashlib.sha256(b"b\n").hexdigest()
+    assert body["binary"] is False
+    assert body["too_large"] is False
+    assert body["writable"] is True
+    assert body["read_only_reason"] is None
+    # The returned revision is the one a following save must send.
+    assert _read_revision(client, thread_id, "a.txt") == body["revision"]
+
+
+def test_workspace_file_put_refuses_a_stale_revision(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, thread_id = _workspace_thread(client, tmp_path, monkeypatch)
+    (workspace / "a.txt").write_text("a\n")
+    stale = _read_revision(client, thread_id, "a.txt")
+    assert stale is not None
+    (workspace / "a.txt").write_text("other\n")
+
+    response = _put_file(client, thread_id, "a.txt", "mine\n", stale)
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["detail"] == "file changed on disk"
+    assert body["content"] == "other\n"
+    assert body["revision"] == hashlib.sha256(b"other\n").hexdigest()
+    assert body["size"] == len(b"other\n")
+    assert body["deleted"] is False
+    assert body["binary"] is False
+    assert body["too_large"] is False
+    assert (workspace / "a.txt").read_text() == "other\n"
+
+
+def test_workspace_file_put_conflict_reports_deleted_binary_and_too_large(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A save against a file that became uneditable is a conflict, not a 400."""
+    workspace, thread_id = _workspace_thread(client, tmp_path, monkeypatch)
+    target = workspace / "a.txt"
+    target.write_text("a\n")
+    stale = _read_revision(client, thread_id, "a.txt")
+    assert stale is not None
+
+    target.unlink()
+    deleted = _put_file(client, thread_id, "a.txt", "mine\n", stale)
+    assert deleted.status_code == 409, deleted.text
+    body = deleted.json()
+    assert body["deleted"] is True
+    assert body["content"] is None
+    assert body["revision"] is None
+    assert body["size"] == 0
+    assert not target.exists()
+
+    binary_bytes = b"\x00" * 8
+    target.write_bytes(binary_bytes)
+    binary = _put_file(client, thread_id, "a.txt", "mine\n", stale)
+    assert binary.status_code == 409, binary.text
+    body = binary.json()
+    assert body["binary"] is True
+    assert body["deleted"] is False
+    assert body["content"] is None
+    # The hash is always computable, so "Keep mine" stays possible.
+    assert body["revision"] == hashlib.sha256(binary_bytes).hexdigest()
+    assert body["size"] == len(binary_bytes)
+    assert target.read_bytes() == binary_bytes
+
+    big = b"x" * (opencode_module.MAX_PREVIEW_BYTES + 1)
+    target.write_bytes(big)
+    large = _put_file(client, thread_id, "a.txt", "mine\n", stale)
+    assert large.status_code == 409, large.text
+    body = large.json()
+    assert body["too_large"] is True
+    assert body["content"] is None
+    assert body["revision"] == hashlib.sha256(big).hexdigest()
+    assert body["size"] == len(big)
+    assert target.read_bytes() == big
+
+
+def test_workspace_file_put_revision_null_recreates_only_when_absent(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, thread_id = _workspace_thread(client, tmp_path, monkeypatch)
+    target = workspace / "a.txt"
+    target.write_text("a\n")
+    target.unlink()
+
+    first = _put_file(client, thread_id, "a.txt", "back\n", None)
+    assert first.status_code == 200, first.text
+    assert target.read_text() == "back\n"
+    assert first.json()["revision"] == hashlib.sha256(b"back\n").hexdigest()
+
+    # Now the file exists again, so "expected absent" no longer holds.
+    second = _put_file(client, thread_id, "a.txt", "again\n", None)
+    assert second.status_code == 409, second.text
+    assert second.json()["content"] == "back\n"
+    assert second.json()["revision"] == hashlib.sha256(b"back\n").hexdigest()
+    assert target.read_text() == "back\n"
+
+
+def test_workspace_file_put_is_atomic_and_keeps_mode(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, thread_id = _workspace_thread(client, tmp_path, monkeypatch)
+    target = workspace / "a.txt"
+    target.write_text("a\n")
+    target.chmod(0o640)
+    revision = _read_revision(client, thread_id, "a.txt")
+
+    saved = _put_file(client, thread_id, "a.txt", "b\n", revision)
+    assert saved.status_code == 200, saved.text
+    assert target.read_text() == "b\n"
+    assert target.stat().st_mode & 0o777 == 0o640
+
+    def failed_replace(src, dst):
+        raise OSError("disk full")
+
+    revision = saved.json()["revision"]
+    monkeypatch.setattr(opencode_module.os, "replace", failed_replace)
+    with pytest.raises(OSError, match="disk full"):
+        _put_file(client, thread_id, "a.txt", "c\n", revision)
+    monkeypatch.undo()
+
+    # The rename never happened, so the previous bytes survive and the temp
+    # file is cleaned up rather than left beside the target.
+    assert target.read_text() == "b\n"
+    assert not (workspace / ".a.txt.tmp").exists()
+    assert sorted(p.name for p in workspace.iterdir()) == ["a.txt"]
+
+
+def test_workspace_file_put_rejects_directory_symlink_env_and_unknown_thread(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace, thread_id = _workspace_thread(client, tmp_path, monkeypatch)
+    (workspace / "src").mkdir()
+    (workspace / "a.txt").write_text("a\n")
+    (workspace / ".env").write_text("SECRET=1")
+    (workspace / "link.py").symlink_to(workspace / "a.txt")
+
+    directory = _put_file(client, thread_id, "src", "x\n", None)
+    assert directory.status_code == 400, directory.text
+    assert directory.json()["detail"] == "path is a directory"
+
+    symlink = _put_file(client, thread_id, "link.py", "x\n", None)
+    assert symlink.status_code == 400, symlink.text
+    assert symlink.json()["detail"] == "path is a symlink"
+    assert (workspace / "a.txt").read_text() == "a\n"
+
+    env = _put_file(client, thread_id, ".env", "SECRET=2\n", None)
+    assert env.status_code == 400, env.text
+    assert env.json()["detail"] == ".env files are not available in the editor"
+
+    guard = _put_file(client, thread_id, "../escape.txt", "x\n", None)
+    assert guard.status_code == 400, guard.text
+
+    unknown = _put_file(client, 9999, "a.txt", "x\n", None)
+    assert unknown.status_code == 404, unknown.text
+    assert (workspace / "a.txt").read_text() == "a\n"
 
 
 def _compact_events(text: str = "## Summary") -> list[dict]:
