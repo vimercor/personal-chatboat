@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { EditorView } from '@codemirror/view'
 import { DiffView } from './DiffView'
 
 const patch =
   'diff --git a/a.txt b/a.txt\nindex 1..2 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n'
+
+const head =
+  Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join('\n') + '\n'
+const worktree = head.replace('line 2', 'line two')
 
 beforeEach(cleanup)
 
@@ -15,17 +20,6 @@ describe('DiffView', () => {
       screen.getByRole('region', { name: 'Diff of dir/a.txt' }),
     ).toBeTruthy()
     expect(screen.getByText('dir/a.txt')).toBeTruthy()
-  })
-
-  it('renders changed chunks in a CM6 merge view', () => {
-    const { container } = render(<DiffView path="a.txt" patch={patch} />)
-    expect(container.querySelector('.cm-editor')).not.toBeNull()
-    expect(
-      container.querySelector('.cm-insertedLine')?.textContent,
-    ).toContain('two')
-    expect(container.querySelector('.cm-deletedLine')?.textContent).toContain(
-      'one',
-    )
   })
 
   it('keeps the row renderer when the patch is truncated', () => {
@@ -73,6 +67,48 @@ describe('DiffView', () => {
     const { container } = render(<DiffView path="a.sh" patch={modeEdit} />)
     expect(container.querySelector('.cm-editor')).toBeNull()
     expect(screen.getByText('new mode 100755')).toBeTruthy()
+  })
+
+  it('renders the whole file in one merge view', () => {
+    const { container } = render(
+      <DiffView path="a.txt" patch={patch} head={head} worktree={worktree} />,
+    )
+    const content = container.querySelector('.cm-content')
+    expect(content).not.toBeNull()
+    expect(EditorView.findFromDOM(content as HTMLElement)!.state.doc.lines).toBe(12)
+    // A one-word change renders inline (allowInlineDiffs), not as a deleted
+    // plus an inserted line.
+    expect(
+      container.querySelector('.cm-inlineChangedLine')?.textContent,
+    ).toContain('line 2two')
+    expect(container.querySelector('.cm-changedText')?.textContent).toContain(
+      'two',
+    )
+  })
+
+  it('falls back to rows when one side is missing', () => {
+    const { container } = render(
+      <DiffView path="a.txt" patch={patch} head={null} worktree={worktree} />,
+    )
+    expect(container.querySelector('.cm-editor')).toBeNull()
+    expect(container.querySelector('[data-kind="add"]')).not.toBeNull()
+  })
+
+  it('falls back to rows for binary or oversized sides', () => {
+    const { container, rerender } = render(
+      <DiffView path="a.txt" patch={patch} head={null} worktree={null} binary />,
+    )
+    expect(container.querySelector('.cm-editor')).toBeNull()
+    rerender(
+      <DiffView
+        path="a.txt"
+        patch={patch}
+        head={null}
+        worktree={null}
+        sidesTruncated
+      />,
+    )
+    expect(container.querySelector('.cm-editor')).toBeNull()
   })
 
   it('reports a patch with no textual changes', () => {

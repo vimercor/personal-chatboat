@@ -1,11 +1,10 @@
 /** Unified diff of one changed file, with a File/Diff header toggle. */
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { EditorState } from '@codemirror/state'
 import { EditorView, lineNumbers } from '@codemirror/view'
 import { syntaxHighlighting } from '@codemirror/language'
 import { unifiedMergeView } from '@codemirror/merge'
 import {
-  buildSides,
   parsePatch,
   type DiffLine,
   type DiffKind,
@@ -20,6 +19,12 @@ interface DiffViewProps {
   error?: string | null
   truncated?: boolean
   deleted?: boolean
+  /** The file's text at HEAD, when the backend could read it whole. */
+  head?: string | null
+  /** The file's text on disk, when the backend could read it whole. */
+  worktree?: string | null
+  binary?: boolean
+  sidesTruncated?: boolean
   canShowFile?: boolean
   onShowFile?: () => void
   onRetry?: () => void
@@ -126,16 +131,23 @@ function DiffBody({ patch }: { patch: string }) {
   )
 }
 
-/** CM6 merge view over the two documents rebuilt from the patch. */
+/** A single trailing newline ends the last line instead of opening an empty
+ * one, so the gutter counts the same lines the file viewer shows. */
+function withoutFinalNewline(text: string): string {
+  return text.replace(/\r?\n$/, '')
+}
+
+/** One merge view over the file's two whole documents. */
 function MergeBody({
   path,
-  sides,
+  head,
+  worktree,
 }: {
   path: string
-  sides: { original: string; current: string }
+  head: string
+  worktree: string
 }) {
   const host = useRef<HTMLDivElement>(null)
-  const { original, current } = sides
 
   useEffect(() => {
     const parent = host.current
@@ -143,7 +155,7 @@ function MergeBody({
     const view = new EditorView({
       parent,
       state: EditorState.create({
-        doc: current,
+        doc: withoutFinalNewline(worktree),
         extensions: [
           lineNumbers(),
           EditorState.readOnly.of(true),
@@ -152,16 +164,18 @@ function MergeBody({
           cmTheme,
           languageForPath(path),
           unifiedMergeView({
-            original,
+            original: withoutFinalNewline(head),
             mergeControls: false,
             gutter: true,
             highlightChanges: true,
+            allowInlineDiffs: true,
+            collapseUnchanged: { margin: 3, minSize: 4 },
           }),
         ],
       }),
     })
     return () => view.destroy()
-  }, [path, original, current])
+  }, [path, head, worktree])
 
   return (
     <div
@@ -179,23 +193,24 @@ export function DiffView({
   error = null,
   truncated = false,
   deleted = false,
+  head = null,
+  worktree = null,
+  binary = false,
+  sidesTruncated = false,
   canShowFile = true,
   onShowFile,
   onRetry,
 }: DiffViewProps) {
-  // The merge view compares one reconstructed window, so it is only honest for
-  // a single-hunk patch with no file-mode rows — those carry no text and would
-  // vanish — and only when the text really differs: a CRLF or final-newline
-  // change strips to identical sides, which belongs to the row renderer.
-  const sides = useMemo(() => {
-    if (patch === null || truncated) return null
-    const rows = parsePatch(patch)
-    if (rows.some((row) => row.kind === 'meta')) return null
-    if (rows.filter((row) => row.kind === 'hunk').length !== 1) return null
-    const built = buildSides(patch)
-    if (built === null || built.original === built.current) return null
-    return built
-  }, [patch, truncated])
+  // Whole-file comparison needs both sides intact: a missing side (deleted,
+  // untracked), a binary file or an over-cap file keeps the row renderer, whose
+  // patch already says what changed.
+  const comparable =
+    patch !== null &&
+    !truncated &&
+    !binary &&
+    !sidesTruncated &&
+    head !== null &&
+    worktree !== null
 
   return (
     <section
@@ -259,8 +274,8 @@ export function DiffView({
             )}
           </span>
         </Message>
-      ) : patch === null ? null : sides !== null ? (
-        <MergeBody path={path} sides={sides} />
+      ) : patch === null ? null : comparable ? (
+        <MergeBody path={path} head={head} worktree={worktree} />
       ) : (
         <DiffBody patch={patch} />
       )}

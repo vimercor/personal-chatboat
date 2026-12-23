@@ -674,6 +674,10 @@ export function CodePane({
               error={diffError}
               truncated={activeDiff?.truncated ?? false}
               deleted={activeDiff?.deleted ?? false}
+              head={activeDiff?.head ?? null}
+              worktree={activeDiff?.worktree ?? null}
+              binary={activeDiff?.binary ?? false}
+              sidesTruncated={activeDiff?.sides_truncated ?? false}
               canShowFile={!(activeDiff?.deleted ?? false)}
               onShowFile={() => showFile(active)}
               onRetry={retryDiff}

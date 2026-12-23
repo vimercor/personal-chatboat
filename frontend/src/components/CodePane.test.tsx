@@ -42,8 +42,8 @@ const gitPatch = {
   patch: '@@ -1 +1 @@\n-x\n+y\n',
   truncated: false,
   deleted: false,
-  head: null,
-  worktree: null,
+  head: 'x\n',
+  worktree: 'y\n',
   binary: false,
   sides_truncated: false,
 }
@@ -496,11 +496,8 @@ describe('CodePane', () => {
     await user.click(await screen.findByRole('button', { name: /a\.py/ }))
     await waitFor(() => expect(gitDiff).toHaveBeenCalledWith(1, 'a.py'))
     await waitFor(() =>
-      expect(
-        document.querySelector('.cm-insertedLine')?.textContent,
-      ).toContain('y'),
+      expect(document.querySelector('.cm-content')?.textContent).toContain('y'),
     )
-    expect(document.querySelector('.cm-deletedLine')?.textContent).toContain('x')
     expect(screen.getByRole('tab', { name: 'a.py' })).toBeTruthy()
   })
 
@@ -510,9 +507,7 @@ describe('CodePane', () => {
     await user.click(screen.getByRole('button', { name: 'Git changes' }))
     await user.click(await screen.findByRole('button', { name: /a\.py/ }))
     await waitFor(() =>
-      expect(
-        document.querySelector('.cm-insertedLine')?.textContent,
-      ).toContain('y'),
+      expect(document.querySelector('.cm-content')?.textContent).toContain('y'),
     )
     await user.click(screen.getByRole('button', { name: 'File' }))
     await waitFor(() =>
@@ -523,7 +518,7 @@ describe('CodePane', () => {
         'print(1)',
       ),
     )
-    expect(document.querySelector('.cm-insertedLine')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Diff' })).toBeTruthy()
   })
 
   it('diff toggle returns from the file to the patch', async () => {
@@ -532,9 +527,7 @@ describe('CodePane', () => {
     await user.click(screen.getByRole('button', { name: 'Git changes' }))
     await user.click(await screen.findByRole('button', { name: /a\.py/ }))
     await waitFor(() =>
-      expect(
-        document.querySelector('.cm-insertedLine')?.textContent,
-      ).toContain('y'),
+      expect(document.querySelector('.cm-content')?.textContent).toContain('y'),
     )
 
     await user.click(screen.getByRole('button', { name: 'File' }))
@@ -547,9 +540,7 @@ describe('CodePane', () => {
 
     await user.click(screen.getByRole('button', { name: 'Diff' }))
     await waitFor(() =>
-      expect(
-        document.querySelector('.cm-deletedLine')?.textContent,
-      ).toContain('x'),
+      expect(document.querySelector('.cm-content')?.textContent).toContain('y'),
     )
   })
 
