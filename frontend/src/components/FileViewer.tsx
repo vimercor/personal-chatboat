@@ -1,6 +1,8 @@
-/** Read-only file viewer with a header and a CodeMirror body. */
+/** File viewer with a header and a CodeMirror body, read-only by default and
+ * editable on request; the header names a read-only file and mixed endings. */
 import { type ReactNode } from 'react'
 import { CodeMirrorView } from './CodeMirrorView'
+import type { Eol } from '../lib/editBuffers'
 
 export interface FileViewerFile {
   path: string
@@ -8,6 +10,9 @@ export interface FileViewerFile {
   size: number
   binary: boolean
   too_large: boolean
+  writable: boolean
+  /** Why a save is refused: "binary", "too_large" or "symlink"; else null. */
+  read_only_reason: string | null
 }
 
 interface FileViewerProps {
@@ -18,6 +23,16 @@ interface FileViewerProps {
   canShowDiff?: boolean
   onShowDiff?: () => void
   onRetry?: () => void
+  /** Mounts the body editable; false keeps the read-only viewer. */
+  editable?: boolean
+  /** Bump to replace an editable body without reporting it as an edit. */
+  reloadToken?: number
+  /** The file's endings as read before normalisation. */
+  eol?: Eol
+  /** The ending a `mixed` file saves with; absent means LF, as in the store. */
+  dominantEol?: 'lf' | 'crlf'
+  onChange?: (text: string) => void
+  onSave?: () => void
 }
 
 /** Human-readable byte count for the header and the too-large notice. */
@@ -25,6 +40,11 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/** The read-only hint's tooltip: the server's reason, or a plain "read only". */
+function readOnlyTitle(reason: string | null): string {
+  return reason !== null && reason !== '' ? reason : 'read only'
 }
 
 function Message({ children }: { children: ReactNode }) {
@@ -46,6 +66,12 @@ export function FileViewer({
   canShowDiff = false,
   onShowDiff,
   onRetry,
+  editable = false,
+  reloadToken,
+  eol,
+  dominantEol,
+  onChange,
+  onSave,
 }: FileViewerProps) {
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -67,6 +93,24 @@ export function FileViewer({
           >
             {formatBytes(file.size)}
           </span>
+          {!editable && !file.writable && (
+            <span
+              title={readOnlyTitle(file.read_only_reason)}
+              style={{ color: 'var(--ink-faint)' }}
+              className="flex-none text-[0.7rem]"
+            >
+              read-only
+            </span>
+          )}
+          {eol === 'mixed' && (
+            <span
+              className="flex-none text-[0.7rem]"
+              style={{ color: 'var(--ink-faint)' }}
+            >
+              mixed line endings — saving will use{' '}
+              {dominantEol === 'crlf' ? 'CRLF' : 'LF'}
+            </span>
+          )}
           {canShowDiff && (
             <button
               type="button"
@@ -104,7 +148,15 @@ export function FileViewer({
       ) : file.too_large ? (
         <Message>File is too large to preview: {formatBytes(file.size)}</Message>
       ) : (
-        <CodeMirrorView path={file.path} content={file.content} line={line} />
+        <CodeMirrorView
+          path={file.path}
+          content={file.content}
+          line={line}
+          editable={editable}
+          reloadToken={reloadToken}
+          onChange={onChange}
+          onSave={onSave}
+        />
       )}
     </div>
   )
