@@ -107,6 +107,22 @@ function clearHeld<T extends { threadId: number; path: string }>(
     : held
 }
 
+/** Why the live file cannot take the typed text, or null when it can. */
+function keepMineBlocked(
+  conflict: ConflictState,
+  file: WorkspaceFile | null,
+): string | null {
+  // The backend's PUT does not refuse binary content, so an enabled Keep mine
+  // would silently overwrite a file the user never saw. Refusing is the safe
+  // choice, and the banner states the reason so it is not a dead end.
+  if (conflict.binary) return 'binary'
+  if (conflict.too_large) return 'too_large'
+  if (!conflict.deleted && file !== null && !file.writable) {
+    return file.read_only_reason ?? 'read_only'
+  }
+  return null
+}
+
 /** Last path segment of the workspace, shown beside the title. */
 function workspaceName(workspace: string): string {
   const trimmed = workspace.replace(/[\\/]+$/, '')
@@ -595,14 +611,19 @@ export function CodePane({
 
   // The banner and the save error belong to one file of one thread, and are
   // shown only while that file is the one on screen: another tab, another
-  // thread's pane, or the diff view never carries them.
+  // thread's pane, or the diff view never carries them. A conflict is not
+  // actionable before its file is loaded either, so a tab-return refetch never
+  // flashes a button that could do nothing.
   const shownConflict =
     conflict !== null &&
     conflict.threadId === threadId &&
     conflict.path === active &&
-    mode === 'file'
+    mode === 'file' &&
+    file !== null
       ? conflict
       : null
+  const keepMineBlock =
+    shownConflict === null ? null : keepMineBlocked(shownConflict, file)
   const shownSaveError =
     saveError !== null &&
     saveError.threadId === threadId &&
@@ -660,6 +681,11 @@ export function CodePane({
       })
       .catch((error: unknown) => {
         if (error instanceof WorkspaceConflictError) {
+          // A save can outlive the text it was sent for: if the user reloaded
+          // the disk's version meanwhile, the buffer is clean and there is
+          // nothing left to choose, so a late 409 is dropped rather than
+          // raising a conflict for text that no longer exists.
+          if (!isDirty(readBuffer(threadId, path))) return
           // Held for its own file even when another tab is on screen: Task 8
           // shows it when that file is active again, matching thread and path.
           setConflict({
@@ -691,6 +717,9 @@ export function CodePane({
     const held = shownConflict
     if (held === null || active === null) return
     if (held.deleted || held.content === null) return
+    // Not offered for these, and never adopt an empty body if it were: a
+    // binary or oversized conflict carries no text to reload.
+    if (held.binary || held.too_large) return
     if (!window.confirm('Discard your unsaved changes?')) return
     const path = active
     writeBuffer(threadId, path, bufferFromServer(held.content, held.revision))
@@ -700,6 +729,8 @@ export function CodePane({
     // Reseed the editable document, which drops its undo history.
     setReloadToken((token) => token + 1)
     setConflict((current) => clearHeld(current, threadId, path))
+    // Freshly reloaded text is not the failure of an earlier save attempt.
+    setSaveError((held) => clearHeld(held, threadId, path))
   }
 
   return (
@@ -940,6 +971,8 @@ export function CodePane({
           {shownConflict !== null && (
             <ConflictBanner
               conflict={shownConflict}
+              canKeepMine={keepMineBlock === null}
+              keepMineReason={keepMineBlock}
               onKeepMine={() => save(shownConflict.revision)}
               onReloadTheir={reloadTheirVersion}
             />
