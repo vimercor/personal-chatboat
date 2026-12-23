@@ -93,7 +93,7 @@ export function FileViewer({
           >
             {formatBytes(file.size)}
           </span>
-          {!editable && !file.writable && (
+          {!editable && !file.writable && !file.binary && !file.too_large && (
             <span
               title={readOnlyTitle(file.read_only_reason)}
               style={{ color: 'var(--ink-faint)' }}

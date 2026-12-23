@@ -142,6 +142,16 @@ describe('FileViewer', () => {
     expect(screen.queryByText('read-only')).toBeNull()
   })
 
+  it('shows no read-only hint on a file that cannot be previewed', () => {
+    render(
+      <FileViewer
+        file={{ ...file, binary: true, writable: false, read_only_reason: 'binary' }}
+      />,
+    )
+    expect(screen.getByText('Preview not available')).toBeTruthy()
+    expect(screen.queryByText('read-only')).toBeNull()
+  })
+
   it('warns about mixed line endings before saving', () => {
     render(<FileViewer file={file} editable eol="mixed" />)
     expect(
