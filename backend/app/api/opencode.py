@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sqlite3
 import subprocess
@@ -324,6 +325,10 @@ class WorkspaceFileResponse(pydantic.BaseModel):
     size: int
     binary: bool
     too_large: bool
+    # Content hash of what was returned; absent when there is no content.
+    revision: str | None = None
+    writable: bool = True
+    read_only_reason: Literal["binary", "too_large", "symlink"] | None = None
 
 
 def _split_model(model: str) -> tuple[str, str, str | None]:
@@ -576,7 +581,7 @@ def _guarded_path(workspace: Path, path: str) -> tuple[str, Path]:
     if _is_env_file(Path(relative).name):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=".env files are not previewable",
+            detail=".env files are not available in the editor",
         )
     candidate = (workspace / relative).resolve()
     # Re-check after resolving so a symlink with an innocuous name cannot
@@ -584,7 +589,7 @@ def _guarded_path(workspace: Path, path: str) -> tuple[str, Path]:
     if _is_env_file(candidate.name):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=".env files are not previewable",
+            detail=".env files are not available in the editor",
         )
     if not workspaces.is_allowed(candidate, extra=(workspace,)):
         raise HTTPException(
@@ -698,6 +703,27 @@ def git_diff(thread_id: int, path: str, conn: Conn) -> dict[str, Any]:
     }
 
 
+def _revision(data: bytes) -> str:
+    """Hash the bytes a read returned, so a save can detect stale content."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _read_only_reason(
+    workspace: Path, relative: str, data: bytes, size: int
+) -> str | None:
+    """Say why *relative* must not be saved, or ``None`` when it is writable.
+
+    Symlinks are checked first: a symlink to a binary is still a symlink.
+    """
+    if (workspace / relative).is_symlink():
+        return "symlink"
+    if b"\x00" in data[:BINARY_SNIFF_BYTES]:
+        return "binary"
+    if size > MAX_PREVIEW_BYTES:
+        return "too_large"
+    return None
+
+
 @router.get("/workspace/file", response_model=WorkspaceFileResponse)
 def workspace_file(thread_id: int, path: str, conn: Conn) -> WorkspaceFileResponse:
     """Read one text file from a thread's workspace, with path guards."""
@@ -725,7 +751,13 @@ def workspace_file(thread_id: int, path: str, conn: Conn) -> WorkspaceFileRespon
         ) from exc
     if size > MAX_PREVIEW_BYTES:
         return WorkspaceFileResponse(
-            path=relative, content="", size=size, binary=False, too_large=True
+            path=relative,
+            content="",
+            size=size,
+            binary=False,
+            too_large=True,
+            writable=False,
+            read_only_reason=_read_only_reason(workspace, relative, b"", size),
         )
     try:
         data = candidate.read_bytes()
@@ -735,16 +767,39 @@ def workspace_file(thread_id: int, path: str, conn: Conn) -> WorkspaceFileRespon
         ) from exc
     if b"\x00" in data[:BINARY_SNIFF_BYTES]:
         return WorkspaceFileResponse(
-            path=relative, content="", size=size, binary=True, too_large=False
+            path=relative,
+            content="",
+            size=size,
+            binary=True,
+            too_large=False,
+            writable=False,
+            read_only_reason=_read_only_reason(workspace, relative, data, size),
         )
     try:
         content = data.decode("utf-8")
     except UnicodeDecodeError:
+        # Undecodable bytes are as uneditable as a null byte; keep the
+        # response's reason honest so the pane never offers to save "".
         return WorkspaceFileResponse(
-            path=relative, content="", size=size, binary=True, too_large=False
+            path=relative,
+            content="",
+            size=size,
+            binary=True,
+            too_large=False,
+            writable=False,
+            read_only_reason=_read_only_reason(workspace, relative, data, size)
+            or "binary",
         )
+    reason = _read_only_reason(workspace, relative, data, size)
     return WorkspaceFileResponse(
-        path=relative, content=content, size=size, binary=False, too_large=False
+        path=relative,
+        content=content,
+        size=size,
+        binary=False,
+        too_large=False,
+        revision=_revision(data),
+        writable=reason is None,
+        read_only_reason=reason,
     )
 
 

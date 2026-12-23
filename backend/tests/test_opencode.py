@@ -1,6 +1,7 @@
 """OpenCode-backed thread creation, streaming, permissions, and cleanup."""
 
 import asyncio
+import hashlib
 import sqlite3
 import subprocess
 from datetime import datetime
@@ -2470,6 +2471,31 @@ def test_workspace_file_rejects_unsafe_paths(
     assert response.status_code == 400, response.text
 
 
+def test_workspace_file_env_detail_mentions_the_editor(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The refusal wording is shared by GET and the future PUT of this route."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / ".env").write_text("SECRET=1")
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    response = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": ".env"},
+    )
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == ".env files are not available in the editor"
+
+
 def test_workspace_file_rejects_directory_and_missing(
     client: TestClient,
     calls: dict,
@@ -2617,6 +2643,109 @@ def test_workspace_file_binary_and_too_large(
     assert large.status_code == 200
     assert large.json()["too_large"] is True
     assert large.json()["content"] == ""
+
+
+def test_workspace_file_reports_revision_and_writable(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "a.py").write_bytes(b"a\n")
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    response = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "a.py"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["revision"] == hashlib.sha256(b"a\n").hexdigest()
+    assert body["writable"] is True
+    assert body["read_only_reason"] is None
+
+
+def test_workspace_file_marks_binary_and_oversized_unwritable(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "bin.dat").write_bytes(b"\x00" * 8)
+    (workspace / "latin1.txt").write_bytes(b"caf\xe9\n")
+    (workspace / "big.txt").write_bytes(
+        b"x" * (opencode_module.MAX_PREVIEW_BYTES + 1)
+    )
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    def fetch(path: str) -> dict:
+        response = client.get(
+            "/api/opencode/workspace/file",
+            params={"thread_id": thread_id, "path": path},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    binary = fetch("bin.dat")
+    assert binary["writable"] is False
+    assert binary["read_only_reason"] == "binary"
+    assert binary["revision"] is None
+
+    # Not UTF-8 is not editable either, even without a null byte.
+    undecodable = fetch("latin1.txt")
+    assert undecodable["writable"] is False
+    assert undecodable["read_only_reason"] == "binary"
+    assert undecodable["revision"] is None
+
+    large = fetch("big.txt")
+    assert large["writable"] is False
+    assert large["read_only_reason"] == "too_large"
+    assert large["revision"] is None
+
+
+def test_workspace_file_marks_symlink_unwritable(
+    client: TestClient,
+    calls: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A symlink inside the workspace reads, but never offers to save."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "a.py").write_text("a\n")
+    (workspace / "link.py").symlink_to(workspace / "a.py")
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces,
+        "resolve_allowed",
+        lambda value, extra=(): Path(value),
+    )
+    thread_id = _thread_for_workspace(client, workspace)
+
+    response = client.get(
+        "/api/opencode/workspace/file",
+        params={"thread_id": thread_id, "path": "link.py"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["writable"] is False
+    assert body["read_only_reason"] == "symlink"
+    assert body["content"] == "a\n"
+    # Readable content still hashes; the frontend never offers to save it.
+    assert body["revision"] == hashlib.sha256(b"a\n").hexdigest()
 
 
 def _compact_events(text: str = "## Summary") -> list[dict]:
