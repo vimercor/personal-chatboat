@@ -4,13 +4,21 @@ interface CodeTabsProps {
   active: string | null
   onSelect: (path: string) => void
   onClose: (path: string) => void
+  /** Paths with unsaved edits; their tab shows a dot after the name. */
+  dirty?: ReadonlySet<string>
 }
 
 function basename(path: string): string {
   return path.split('/').pop() ?? path
 }
 
-export function CodeTabs({ open, active, onSelect, onClose }: CodeTabsProps) {
+export function CodeTabs({
+  open,
+  active,
+  onSelect,
+  onClose,
+  dirty,
+}: CodeTabsProps) {
   return (
     <div
       role="tablist"
@@ -41,6 +49,7 @@ export function CodeTabs({ open, active, onSelect, onClose }: CodeTabsProps) {
               onClick={() => onSelect(path)}
             >
               {basename(path)}
+              {dirty?.has(path) === true && <span aria-hidden="true">●</span>}
             </button>
             <button
               type="button"

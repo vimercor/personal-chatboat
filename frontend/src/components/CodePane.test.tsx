@@ -13,14 +13,21 @@ import {
   gitStatus,
   listWorkspaceFiles,
   readWorkspaceFile,
+  writeWorkspaceFile,
 } from '../api/opencode'
+import { clearBuffers } from '../lib/editBuffers'
 
-vi.mock('../api/opencode', () => ({
-  listWorkspaceFiles: vi.fn(),
-  readWorkspaceFile: vi.fn(),
-  gitStatus: vi.fn(),
-  gitDiff: vi.fn(),
-}))
+vi.mock('../api/opencode', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/opencode')>()
+  return {
+    ...actual,
+    listWorkspaceFiles: vi.fn(),
+    readWorkspaceFile: vi.fn(),
+    gitStatus: vi.fn(),
+    gitDiff: vi.fn(),
+    writeWorkspaceFile: vi.fn(),
+  }
+})
 
 const listing = { workspace: '/ws', files: ['a.py', 'b.py'], truncated: false }
 const fileA = {
@@ -73,6 +80,7 @@ function renderPane(
 beforeEach(() => {
   cleanup()
   localStorage.clear()
+  clearBuffers()
   vi.resetAllMocks()
   vi.mocked(listWorkspaceFiles).mockResolvedValue(listing)
   vi.mocked(readWorkspaceFile).mockResolvedValue(fileA)
@@ -598,5 +606,173 @@ describe('CodePane', () => {
     await user.click(screen.getByRole('button', { name: 'Git changes' }))
     const errorLine = await screen.findByRole('alert')
     expect(errorLine.textContent).toContain('git is not installed')
+  })
+
+  it('keeps typed text when switching tabs and back', async () => {
+    // b.py is read-only: the editor must toggle back to editable for a.py and
+    // still show the typed text, not the refetched server text.
+    vi.mocked(readWorkspaceFile).mockImplementation(async (_threadId, path) =>
+      path === 'b.py'
+        ? {
+            ...fileA,
+            path: 'b.py',
+            content: 'b\n',
+            revision: 'rb',
+            writable: false,
+            read_only_reason: 'symlink',
+          }
+        : fileA,
+    )
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}X')
+    expect(content()?.textContent).toContain('X')
+
+    await user.click(screen.getByRole('button', { name: 'b.py' }))
+    await screen.findByRole('tab', { name: 'b.py' })
+    await waitFor(() =>
+      expect(container.querySelector('[contenteditable="true"]')).toBeNull(),
+    )
+    await user.click(screen.getByRole('tab', { name: 'a.py' }))
+
+    await waitFor(() => expect(readWorkspaceFile).toHaveBeenCalledTimes(3))
+    expect(content()?.textContent).toContain('X')
+  })
+
+  it('reseeds a clean file when a refresh reports a new revision', async () => {
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await waitFor(() =>
+      expect(container.querySelector('.cm-content')?.textContent).toContain(
+        'print(1)',
+      ),
+    )
+    vi.mocked(readWorkspaceFile).mockResolvedValue({
+      ...fileA,
+      content: 'print(2)\n',
+      revision: 'r2',
+    })
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+    await waitFor(() =>
+      expect(container.querySelector('.cm-content')?.textContent).toContain(
+        'print(2)',
+      ),
+    )
+  })
+
+  it('saves on Mod-s with the loaded revision', async () => {
+    vi.mocked(writeWorkspaceFile).mockResolvedValue({
+      ...fileA,
+      content: 'x\n',
+      revision: 'r2',
+    })
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}x')
+    expect(screen.getByRole('tab', { name: 'a.py' }).textContent).toContain('●')
+
+    await user.keyboard('{Control>}s{/Control}')
+
+    await waitFor(() =>
+      expect(writeWorkspaceFile).toHaveBeenCalledWith(1, 'a.py', 'x\n', 'r1'),
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('tab', { name: 'a.py' }).textContent,
+      ).not.toContain('●'),
+    )
+  })
+
+  it('saves a CRLF file back with CRLF', async () => {
+    vi.mocked(readWorkspaceFile).mockResolvedValue({
+      ...fileA,
+      content: 'x\r\n',
+      size: 3,
+    })
+    vi.mocked(writeWorkspaceFile).mockResolvedValue({
+      ...fileA,
+      content: 'y\r\n',
+      size: 3,
+      revision: 'r2',
+    })
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    await waitFor(() =>
+      expect(container.querySelector('.cm-content')).not.toBeNull(),
+    )
+    await user.click(container.querySelector('.cm-content') as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}y{Control>}s{/Control}')
+    await waitFor(() =>
+      expect(writeWorkspaceFile).toHaveBeenCalledWith(1, 'a.py', 'y\r\n', 'r1'),
+    )
+  })
+
+  it('tells the header when the file has mixed endings', async () => {
+    vi.mocked(readWorkspaceFile).mockResolvedValue({
+      ...fileA,
+      content: 'a\r\nb\n',
+      size: 6,
+    })
+    const user = userEvent.setup()
+    renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    expect(
+      await screen.findByText('mixed line endings — saving will use LF'),
+    ).toBeTruthy()
+  })
+
+  it('keeps the typed text when a refresh reports another revision', async () => {
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('X')
+
+    vi.mocked(readWorkspaceFile).mockResolvedValue({
+      ...fileA,
+      content: 'other\n',
+      revision: 'r2',
+    })
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+    await waitFor(() => expect(readWorkspaceFile).toHaveBeenCalledTimes(2))
+
+    expect(content()?.textContent).toContain('X')
+    expect(content()?.textContent).not.toContain('other')
+    expect(writeWorkspaceFile).not.toHaveBeenCalled()
+  })
+
+  it('does not save a read-only file on Mod-s', async () => {
+    vi.mocked(readWorkspaceFile).mockResolvedValue({
+      ...fileA,
+      writable: false,
+      read_only_reason: 'symlink',
+    })
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    await waitFor(() =>
+      expect(container.querySelector('.cm-content')).not.toBeNull(),
+    )
+    expect(container.querySelector('[contenteditable="true"]')).toBeNull()
+    await user.click(container.querySelector('.cm-content') as HTMLElement)
+    await user.keyboard('{Control>}s{/Control}')
+    expect(writeWorkspaceFile).not.toHaveBeenCalled()
   })
 })

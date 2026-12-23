@@ -12,11 +12,22 @@ import {
   gitStatus,
   listWorkspaceFiles,
   readWorkspaceFile,
+  writeWorkspaceFile,
+  WorkspaceConflictError,
+  type ConflictState,
   type GitDiff,
   type GitStatus,
   type WorkspaceFile,
   type WorkspaceListing,
 } from '../api/opencode'
+import {
+  bufferFromServer,
+  dirtyPaths,
+  isDirty,
+  readBuffer,
+  savePayload,
+  writeBuffer,
+} from '../lib/editBuffers'
 import {
   readCodeTabs,
   writeCodeTabs,
@@ -128,11 +139,16 @@ export function CodePane({
   const [diffLoading, setDiffLoading] = useState(false)
   const [diffError, setDiffError] = useState<string | null>(null)
   const [diffKey, setDiffKey] = useState(0)
+  const [bufferTick, setBufferTick] = useState(0)
+  const [reloadToken, setReloadToken] = useState(0)
+  const [conflict, setConflict] = useState<ConflictState | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const filterRef = useRef<HTMLInputElement>(null)
   const lastOpenSeq = useRef<number | null>(null)
   const requestedPaths = useRef<Set<string>>(new Set())
   const diffPaths = useRef<Set<string>>(new Set())
   const previousThread = useRef(threadId)
+  const saving = useRef(false)
 
   const listing =
     loadedListing !== null && loadedListing.threadId === threadId
@@ -146,6 +162,20 @@ export function CodePane({
     loadedFile.path === active
       ? loadedFile.file
       : null
+  // The buffer store is not reactive: `bufferTick` re-derives these after the
+  // pane writes a buffer, adopts server text or finishes a save.
+  const buffer = useMemo(
+    () => (active === null ? undefined : readBuffer(threadId, active)),
+    [threadId, active, bufferTick],
+  )
+  const dirty = useMemo(
+    () => new Set(dirtyPaths(threadId)),
+    [threadId, bufferTick],
+  )
+  // Unsaved text wins over the last fetched content; the header keeps the
+  // server's size and flags.
+  const viewerFile =
+    file === null ? null : { ...file, content: buffer?.text ?? file.content }
   const line =
     anchor !== null && anchor.path === active ? anchor.line : undefined
   const mode = active !== null ? (modes[active] ?? 'file') : 'file'
@@ -256,6 +286,44 @@ export function CodePane({
         if (cancelled) return
         setLoadedFile({ threadId, path: active, file: result })
         setFileLoading(false)
+        // Adopt the server text, unless the user has unsaved edits: those are
+        // never replaced. A clean buffer follows the disk only when its
+        // revision moved, and a reseed keeps the editor on the adopted text.
+        const current = readBuffer(threadId, active)
+        if (current === undefined) {
+          writeBuffer(
+            threadId,
+            active,
+            bufferFromServer(result.content, result.revision),
+          )
+          setBufferTick((tick) => tick + 1)
+          setReloadToken((token) => token + 1)
+          return
+        }
+        if (isDirty(current)) {
+          if (current.revision !== result.revision) {
+            // Task 8 renders the conflict banner; until then it is held only.
+            setConflict({
+              path: active,
+              revision: result.revision,
+              content: result.content,
+              size: result.size,
+              binary: result.binary,
+              too_large: result.too_large,
+              deleted: false,
+            })
+          }
+          return
+        }
+        if (current.revision !== result.revision) {
+          writeBuffer(
+            threadId,
+            active,
+            bufferFromServer(result.content, result.revision),
+          )
+          setBufferTick((tick) => tick + 1)
+          setReloadToken((token) => token + 1)
+        }
       })
       .catch((error) => {
         if (cancelled) return
@@ -267,6 +335,15 @@ export function CodePane({
       cancelled = true
     }
   }, [threadId, active, fileKey])
+
+  // Held save state belongs to the active file. Task 8 renders the conflict
+  // banner and the error; until then they are only cleared on leaving the file.
+  useEffect(() => {
+    setConflict((current) =>
+      current !== null && current.path !== active ? null : current,
+    )
+    setSaveError(null)
+  }, [active])
 
   // Read the active diff; only a diff-mode tab fetches a patch.
   useEffect(() => {
@@ -428,6 +505,65 @@ export function CodePane({
 
   function retryFile() {
     setFileKey((key) => key + 1)
+  }
+
+  // Task 8 renders the conflict banner and the save error; until then they are
+  // held here, and `void` keeps `noUnusedLocals` quiet about them.
+  void conflict
+  void saveError
+
+  function handleChange(text: string) {
+    if (active === null) return
+    // The first keystroke creates the buffer, carrying the revision the text
+    // was built on so a save can prove the disk has not moved since.
+    const current =
+      readBuffer(threadId, active) ??
+      bufferFromServer(file?.content ?? '', file?.revision ?? null)
+    writeBuffer(threadId, active, { ...current, text })
+    setBufferTick((tick) => tick + 1)
+  }
+
+  function save() {
+    // Read the buffer at call time: a keystroke and Mod-s may share a tick.
+    if (active === null) return
+    if (file === null || !file.writable) return
+    if (saving.current) return
+    const current = readBuffer(threadId, active)
+    if (current === undefined) return
+    const path = active
+    saving.current = true
+    writeWorkspaceFile(threadId, path, savePayload(current), current.revision)
+      .then((result) => {
+        // The typed text is already the buffer; only the revision moves.
+        writeBuffer(
+          threadId,
+          path,
+          bufferFromServer(result.content, result.revision),
+        )
+        setBufferTick((tick) => tick + 1)
+        setGitKey((key) => key + 1)
+        setDiffKey((key) => key + 1)
+        setConflict(null)
+        setSaveError(null)
+      })
+      .catch((error: unknown) => {
+        if (error instanceof WorkspaceConflictError) {
+          setConflict({
+            path,
+            revision: error.revision,
+            content: error.content,
+            size: error.size,
+            binary: error.binary,
+            too_large: error.too_large,
+            deleted: error.deleted,
+          })
+        } else {
+          setSaveError(errorText(error, 'Could not save file'))
+        }
+      })
+      .finally(() => {
+        saving.current = false
+      })
   }
 
   return (
@@ -663,6 +799,7 @@ export function CodePane({
             active={active}
             onSelect={selectTab}
             onClose={closeTab}
+            dirty={dirty}
           />
           {active !== null && mode === 'diff' ? (
             <DiffView
@@ -684,7 +821,7 @@ export function CodePane({
             />
           ) : (
             <FileViewer
-              file={file}
+              file={viewerFile}
               loading={
                 fileLoading ||
                 (active !== null && file === null && fileError === null)
@@ -698,6 +835,12 @@ export function CodePane({
               onShowDiff={() => {
                 if (active !== null) openDiff(active)
               }}
+              editable={file !== null && file.writable}
+              reloadToken={reloadToken}
+              eol={buffer?.eol}
+              dominantEol={buffer?.dominantEol}
+              onChange={handleChange}
+              onSave={save}
               onRetry={retryFile}
             />
           )}
