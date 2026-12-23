@@ -8,7 +8,6 @@
  */
 import { useEffect, useRef, type RefObject } from 'react'
 import {
-  Annotation,
   EditorState,
   StateEffect,
   StateField,
@@ -41,9 +40,6 @@ export interface CodeMirrorViewProps {
 
 /** Marks the line a chat message pointed at. */
 export const setAnchor = StateEffect.define<number | null>()
-
-/** Marks the `reloadToken` document swap, which is not the user's edit. */
-const externalReload = Annotation.define<boolean>()
 
 const anchorField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -89,7 +85,6 @@ function editExtensions(callbacks: RefObject<EditCallbacks>): Extension[] {
     ]),
     EditorView.updateListener.of((update) => {
       if (!update.docChanged) return
-      if (update.transactions.some((tr) => tr.annotation(externalReload))) return
       callbacks.current.onChange?.(update.state.doc.toString())
     }),
   ]
@@ -199,20 +194,24 @@ export function CodeMirrorView({
   }, [path, editable])
 
   // A reload swaps the whole document without looking like the user's edit, so
-  // a freshly reloaded file does not read as dirty. Identical text is skipped,
-  // so the effect is silent on mount.
+  // a freshly reloaded file does not read as dirty. It rebuilds the state
+  // rather than dispatching, which drops the undo history at this base change:
+  // otherwise one Mod-z would restore the text the user chose to discard, and
+  // that undo would report itself as an edit. `setState` is not a transaction,
+  // so the update listener stays silent. Identical text is skipped, so the
+  // effect is silent on mount and a same-text reload keeps edits and history.
+  // Read-only is left exactly as it was: it already recreates on `content`.
   useEffect(() => {
     const current = view.current
-    if (current === null) return
-    const next = viewerDoc(content)
-    if (next === current.state.doc.toString()) return
-    current.dispatch({
-      changes: { from: 0, to: current.state.doc.length, insert: next },
-      annotations: externalReload.of(true),
-    })
+    if (current === null || !editable) return
+    if (viewerDoc(content) === current.state.doc.toString()) return
+    current.setState(stateFor(path, content, true, callbacks))
+    // The rebuild recreates `anchorField`; re-apply the line the caller asked for.
+    applyAnchor(current, line)
     // Only `reloadToken` reseeds the document; `content` changes are not reloads.
+    // `line` is read at the moment of the swap, not a reseed trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reloadToken])
+  }, [reloadToken, editable])
 
   // The anchor is applied by the effect below, which also runs after the mount.
   useEffect(() => {
