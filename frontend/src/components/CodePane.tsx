@@ -23,6 +23,7 @@ import {
 } from '../api/opencode'
 import {
   bufferFromServer,
+  bufferKey,
   dirtyPaths,
   isDirty,
   readBuffer,
@@ -74,11 +75,16 @@ interface LoadedFile {
   file: WorkspaceFile
 }
 
-/** A save failure that belongs to one path; Task 8 renders it beside it. */
+/** A save failure that belongs to one file of one thread; Task 8 renders it
+ * beside it, and must match on both fields. */
 interface SaveError {
+  threadId: number
   path: string
   message: string
 }
+
+/** A save conflict, pinned to the thread whose file it belongs to. */
+type HeldConflict = ConflictState & { threadId: number }
 
 function readThreadTabs(threadId: number): ThreadTabs {
   return { threadId, ...readCodeTabs(threadId) }
@@ -88,13 +94,16 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback
 }
 
-/** Held save state is scoped to its file: only an event about that same path
- * may settle it, never a tab switch or another file's save. */
-function clearHeld<T extends { path: string }>(
+/** Held save state is scoped to its file: only an event about that same thread
+ * and path may settle it, never a tab switch or another file's save. */
+function clearHeld<T extends { threadId: number; path: string }>(
   held: T | null,
+  threadId: number,
   path: string,
 ): T | null {
-  return held !== null && held.path === path ? null : held
+  return held !== null && held.threadId === threadId && held.path === path
+    ? null
+    : held
 }
 
 /** Last path segment of the workspace, shown beside the title. */
@@ -157,7 +166,7 @@ export function CodePane({
   const [diffKey, setDiffKey] = useState(0)
   const [bufferTick, setBufferTick] = useState(0)
   const [reloadToken, setReloadToken] = useState(0)
-  const [conflict, setConflict] = useState<ConflictState | null>(null)
+  const [conflict, setConflict] = useState<HeldConflict | null>(null)
   const [saveError, setSaveError] = useState<SaveError | null>(null)
   const filterRef = useRef<HTMLInputElement>(null)
   const lastOpenSeq = useRef<number | null>(null)
@@ -165,6 +174,10 @@ export function CodePane({
   const diffPaths = useRef<Set<string>>(new Set())
   const previousThread = useRef(threadId)
   const saving = useRef(false)
+  // Buffer mutations this pane performed, per thread+path. A fetch records the
+  // count it started under and drops its result if a save for that same file
+  // landed meanwhile: the fetched revision is older than the saved text.
+  const mutated = useRef(new Map<string, number>())
 
   const listing =
     loadedListing !== null && loadedListing.threadId === threadId
@@ -286,6 +299,14 @@ export function CodePane({
     }
   }, [threadId, gitKey])
 
+  // Record that this pane wrote a buffer for one file, so an older fetch of it
+  // is ignored. Keyed like the buffer store: thread id and path, never across
+  // threads or paths.
+  function noteMutation(path: string) {
+    const key = bufferKey(threadId, path)
+    mutated.current.set(key, (mutated.current.get(key) ?? 0) + 1)
+  }
+
   // Read the active tab; a cancelled read never overwrites a newer one.
   useEffect(() => {
     if (active === null) {
@@ -294,6 +315,8 @@ export function CodePane({
       setFileError(null)
       return
     }
+    const key = bufferKey(threadId, active)
+    const mutations = mutated.current.get(key) ?? 0
     let cancelled = false
     setFileLoading(true)
     setFileError(null)
@@ -302,6 +325,9 @@ export function CodePane({
         if (cancelled) return
         setLoadedFile({ threadId, path: active, file: result })
         setFileLoading(false)
+        // A save of this same file landed while the read was in flight, so the
+        // result predates the text the user just saved: never adopt it back.
+        if ((mutated.current.get(key) ?? 0) !== mutations) return
         const current = readBuffer(threadId, active)
         // Adopt the server text, unless the user has unsaved edits: those are
         // never replaced. A clean buffer follows the disk only when its
@@ -314,7 +340,7 @@ export function CodePane({
         // text's base again — a fetch settles its own path, not the tab that
         // happens to be on screen.
         if (!contested) {
-          setConflict((held) => clearHeld(held, active))
+          setConflict((held) => clearHeld(held, threadId, active))
         }
         if (current === undefined) {
           writeBuffer(
@@ -330,6 +356,7 @@ export function CodePane({
           if (current.revision !== result.revision) {
             // Task 8 renders the conflict banner; until then it is held only.
             setConflict({
+              threadId,
               path: active,
               revision: result.revision,
               content: result.content,
@@ -365,6 +392,7 @@ export function CodePane({
           // sends `revision: null` and the server recreates it only while it
           // is still gone.
           writeBuffer(threadId, active, { ...current, revision: null })
+          noteMutation(active)
           setBufferTick((tick) => tick + 1)
           setLoadedFile({
             threadId,
@@ -382,6 +410,7 @@ export function CodePane({
           })
           setFileLoading(false)
           setConflict({
+            threadId,
             path: active,
             revision: null,
             content: null,
@@ -591,7 +620,7 @@ export function CodePane({
     const path = active
     // A retry supersedes the last failure of the same file; another file's
     // failure is not this attempt's to clear.
-    setSaveError((held) => clearHeld(held, path))
+    setSaveError((held) => clearHeld(held, threadId, path))
     saving.current = true
     writeWorkspaceFile(threadId, path, savePayload(current), current.revision)
       .then((result) => {
@@ -601,18 +630,21 @@ export function CodePane({
           path,
           bufferFromServer(result.content, result.revision),
         )
+        // Any read of this file still on the wire predates this save.
+        noteMutation(path)
         setBufferTick((tick) => tick + 1)
         setGitKey((key) => key + 1)
         setDiffKey((key) => key + 1)
         // This save is the event that settles its own path, and only it.
-        setConflict((held) => clearHeld(held, path))
-        setSaveError((held) => clearHeld(held, path))
+        setConflict((held) => clearHeld(held, threadId, path))
+        setSaveError((held) => clearHeld(held, threadId, path))
       })
       .catch((error: unknown) => {
         if (error instanceof WorkspaceConflictError) {
-          // Held for its own path even when another tab is on screen: Task 8
-          // shows it when that path becomes active again.
+          // Held for its own file even when another tab is on screen: Task 8
+          // shows it when that file is active again, matching thread and path.
           setConflict({
+            threadId,
             path,
             revision: error.revision,
             content: error.content,
@@ -622,7 +654,11 @@ export function CodePane({
             deleted: error.deleted,
           })
         } else {
-          setSaveError({ path, message: errorText(error, 'Could not save file') })
+          setSaveError({
+            threadId,
+            path,
+            message: errorText(error, 'Could not save file'),
+          })
         }
       })
       .finally(() => {

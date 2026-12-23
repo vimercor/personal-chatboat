@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -60,6 +61,17 @@ const gitPatch = {
 }
 
 const noop = () => {}
+
+/** A promise a test settles by hand, to interleave two in-flight requests. */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
 
 function renderPane(
   overrides: Partial<Parameters<typeof CodePane>[0]> = {},
@@ -815,5 +827,93 @@ describe('CodePane', () => {
       .calls[0]
     expect([threadId, path, revision]).toEqual([1, 'a.py', null])
     expect(payload).toContain('X')
+  })
+
+  it('ignores a fetch that started before a save', async () => {
+    const save = deferred<typeof fileA>()
+    const read = deferred<typeof fileA>()
+    vi.mocked(writeWorkspaceFile).mockReturnValueOnce(save.promise)
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}x')
+
+    // The save is on the wire and a refresh starts a GET behind it.
+    await user.keyboard('{Control>}s{/Control}')
+    await waitFor(() =>
+      expect(writeWorkspaceFile).toHaveBeenCalledWith(1, 'a.py', 'x\n', 'r1'),
+    )
+    vi.mocked(readWorkspaceFile).mockReturnValueOnce(read.promise)
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+    await waitFor(() => expect(readWorkspaceFile).toHaveBeenCalledTimes(2))
+
+    // The save lands first, then the GET reports the text from before it.
+    await act(async () => {
+      save.resolve({ ...fileA, content: 'x\n', revision: 'r2' })
+    })
+    await act(async () => {
+      read.resolve(fileA)
+    })
+
+    expect(content()?.textContent).toBe('x')
+    expect(
+      screen.getByRole('tab', { name: 'a.py' }).textContent,
+    ).not.toContain('●')
+
+    // The next save builds on the saved revision, not the stale fetch's.
+    vi.mocked(writeWorkspaceFile).mockResolvedValue({
+      ...fileA,
+      content: 'x\n',
+      revision: 'r3',
+    })
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}s{/Control}')
+    await waitFor(() =>
+      expect(writeWorkspaceFile).toHaveBeenCalledWith(1, 'a.py', 'x\n', 'r2'),
+    )
+  })
+
+  it('shows a missing file when the buffer is clean', async () => {
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await waitFor(() =>
+      expect(container.querySelector('.cm-content')?.textContent).toContain(
+        'print(1)',
+      ),
+    )
+
+    vi.mocked(readWorkspaceFile).mockRejectedValue(
+      new ApiError(404, 'file not found'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+
+    // Nothing to keep, so the vanished file is reported as before.
+    expect(await screen.findByText(/file not found/)).toBeTruthy()
+    expect(container.querySelector('.cm-editor')).toBeNull()
+  })
+
+  it('shows a read error other than 404 even with unsaved text', async () => {
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('X')
+
+    vi.mocked(readWorkspaceFile).mockRejectedValue(
+      new ApiError(500, 'disk is on fire'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+
+    // Only a 404 means "deleted"; any other failure is an error to show.
+    expect(await screen.findByText(/disk is on fire/)).toBeTruthy()
+    expect(container.querySelector('.cm-editor')).toBeNull()
   })
 })
