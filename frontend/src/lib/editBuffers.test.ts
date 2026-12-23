@@ -6,6 +6,7 @@ import {
   detectEol,
   dirtyPaths,
   dropBuffer,
+  dropThreadBuffers,
   hasDirtyBuffers,
   isDirty,
   readBuffer,
@@ -159,6 +160,55 @@ describe('buffer store', () => {
     clearBuffers()
     expect(readBuffer(1, 'a.py')).toBeUndefined()
     expect(readBuffer(2, 'b.py')).toBeUndefined()
+  })
+})
+
+describe('dropThreadBuffers', () => {
+  beforeEach(() => {
+    clearBuffers()
+  })
+
+  it('drops every path of one thread and leaves the other thread alone', () => {
+    writeBuffer(1, 'a.py', bufferFromServer('one-a\n', 'r'))
+    writeBuffer(1, 'b.py', bufferFromServer('one-b\n', 'r'))
+    writeBuffer(2, 'a.py', bufferFromServer('two-a\n', 'r'))
+
+    dropThreadBuffers(1)
+
+    expect(readBuffer(1, 'a.py')).toBeUndefined()
+    expect(readBuffer(1, 'b.py')).toBeUndefined()
+    expect(readBuffer(2, 'a.py')?.text).toBe('two-a')
+  })
+
+  it('turns hasDirtyBuffers false only when no other thread is dirty', () => {
+    writeBuffer(1, 'a.py', {
+      ...bufferFromServer('one\n', 'r'),
+      text: 'one!',
+    })
+    writeBuffer(2, 'b.py', {
+      ...bufferFromServer('two\n', 'r'),
+      text: 'two!',
+    })
+
+    dropThreadBuffers(1)
+    expect(hasDirtyBuffers()).toBe(true)
+
+    dropThreadBuffers(2)
+    expect(hasDirtyBuffers()).toBe(false)
+  })
+
+  it('cannot clip a thread whose id starts with the deleted id', () => {
+    writeBuffer(1, 'a.py', bufferFromServer('short\n', 'r'))
+    writeBuffer(12, 'a.py', bufferFromServer('long\n', 'r'))
+
+    dropThreadBuffers(1)
+    expect(readBuffer(1, 'a.py')).toBeUndefined()
+    expect(readBuffer(12, 'a.py')?.text).toBe('long')
+
+    writeBuffer(1, 'b.py', bufferFromServer('short again\n', 'r'))
+    dropThreadBuffers(12)
+    expect(readBuffer(12, 'a.py')).toBeUndefined()
+    expect(readBuffer(1, 'b.py')?.text).toBe('short again')
   })
 })
 

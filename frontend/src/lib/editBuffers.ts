@@ -85,6 +85,16 @@ export function dropBuffer(threadId: number, path: string): void {
   buffers.delete(bufferKey(threadId, path))
 }
 
+/** Forgets every buffer of a deleted thread, so its unsaved text cannot keep
+ * the reload prompt alive for a thread the user can no longer reach. The NUL
+ * separator keeps thread 1 from sweeping thread 12's buffers. */
+export function dropThreadBuffers(threadId: number): void {
+  const prefix = `${threadId}\u0000`
+  for (const key of [...buffers.keys()]) {
+    if (key.startsWith(prefix)) buffers.delete(key)
+  }
+}
+
 export function dirtyPaths(threadId: number): string[] {
   const prefix = `${threadId}\u0000`
   const paths: string[] = []

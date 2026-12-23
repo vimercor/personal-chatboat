@@ -31,7 +31,7 @@ import {
   type ThemeId,
 } from './lib/themes'
 import { deleteMessage } from './api/chat'
-import { hasDirtyBuffers } from './lib/editBuffers'
+import { dropThreadBuffers, hasDirtyBuffers } from './lib/editBuffers'
 import { readDrafts, setDraft, writeDrafts, type DraftMap } from './lib/drafts'
 import {
   applyFontSize,
@@ -646,6 +646,9 @@ export default function App() {
   const handleDeleteThread = useCallback(
     async (threadId: number) => {
       await deleteThread(threadId)
+      // The thread cannot be reopened, so its unsaved text would only keep
+      // the reload prompt alive with no way to review or clear it.
+      dropThreadBuffers(threadId)
       setThreads(await listThreads())
       if (activeThreadId === threadId) {
         setView({ kind: 'home' })

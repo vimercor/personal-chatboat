@@ -43,6 +43,7 @@ vi.mock('./api/agents', () => ({
 vi.mock('./api/threads', () => ({
   listThreads: vi.fn(),
   createThread: vi.fn(),
+  deleteThread: vi.fn(),
   moveThread: vi.fn(),
   getMessages: vi.fn(),
   renameThread: vi.fn(),
@@ -1878,7 +1879,15 @@ describe('App', () => {
       engine: 'opencode',
       created_at: '2026-01-01T00:00:00Z',
     }
-    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    // Thread 21 exists in the list: the test pins the text a reload would
+    // actually lose, not merely that the guard scans the whole store.
+    const otherThread: Thread = {
+      id: 21,
+      agent_id: 1,
+      title: 'Local chat',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread, otherThread])
     vi.mocked(getMessages).mockResolvedValue([])
 
     const user = userEvent.setup()
@@ -1900,6 +1909,66 @@ describe('App', () => {
     const dirty = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(dirty)
     expect(dirty.defaultPrevented).toBe(true)
+  })
+
+  it('lets a reload through once the dirty thread is deleted, not before', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, deleteThread } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    const otherThread: Thread = {
+      id: 21,
+      agent_id: 1,
+      title: 'Local chat',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listThreads)
+      .mockResolvedValueOnce([opencodeThread, otherThread])
+      .mockResolvedValue([otherThread])
+    vi.mocked(deleteThread).mockResolvedValue(undefined)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('Code session')
+
+    // Thread 20 holds the only unsaved text; thread 21 only has loaded text.
+    writeBuffer(20, 'a.py', {
+      ...bufferFromServer('print(1)\n', 'r1'),
+      text: 'print(1)!',
+    })
+    writeBuffer(21, 'b.py', bufferFromServer('print(2)\n', 'r2'))
+
+    const beforeDelete = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(beforeDelete)
+    expect(beforeDelete.defaultPrevented).toBe(true)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Session actions for Code session' }),
+    )
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    await waitFor(() => expect(deleteThread).toHaveBeenCalledWith(20))
+    await waitFor(() => expect(screen.queryByText('Code session')).toBeNull())
+
+    // The thread is gone, so its buffers must not keep the prompt alive.
+    const afterDelete = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(afterDelete)
+    expect(afterDelete.defaultPrevented).toBe(false)
+
+    // A different thread's unsaved text still blocks the reload.
+    writeBuffer(21, 'b.py', {
+      ...bufferFromServer('print(2)\n', 'r2'),
+      text: 'print(2)!',
+    })
+    const otherDirty = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(otherDirty)
+    expect(otherDirty.defaultPrevented).toBe(true)
   })
 
   it('warns before unload on Home while a thread holds unsaved text', async () => {
