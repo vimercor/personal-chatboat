@@ -15,6 +15,8 @@ import {
   listWorkspaceFiles,
   readWorkspaceFile,
   writeWorkspaceFile,
+  WorkspaceConflictError,
+  type ConflictState,
 } from '../api/opencode'
 import { clearBuffers } from '../lib/editBuffers'
 import { ApiError } from '../api/client'
@@ -42,6 +44,30 @@ const fileA = {
   writable: true,
   read_only_reason: null,
 }
+const fileB = {
+  path: 'b.py',
+  content: 'b\n',
+  size: 2,
+  binary: false,
+  too_large: false,
+  revision: 'rb',
+  writable: true,
+  read_only_reason: null,
+}
+
+/** The disk state behind a 409, shaped as the API reports it. */
+function conflictError(overrides: Partial<Omit<ConflictState, 'path'>> = {}) {
+  return new WorkspaceConflictError({
+    revision: 'r2',
+    content: 'other\n',
+    size: 6,
+    binary: false,
+    too_large: false,
+    deleted: false,
+    ...overrides,
+  })
+}
+
 const git = {
   workspace: '/ws',
   repo: '/ws',
@@ -915,5 +941,279 @@ describe('CodePane', () => {
     // Only a 404 means "deleted"; any other failure is an error to show.
     expect(await screen.findByText(/disk is on fire/)).toBeTruthy()
     expect(container.querySelector('.cm-editor')).toBeNull()
+  })
+
+  it('shows the banner when a save conflicts and keeps the typed text', async () => {
+    vi.mocked(writeWorkspaceFile).mockRejectedValueOnce(conflictError())
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}x{Control>}s{/Control}')
+
+    const banner = await screen.findByRole('status')
+    expect(banner.textContent).toContain('a.py')
+    expect(banner.textContent).toContain('changed on disk')
+    // The typed text is never replaced by the disk's version on a conflict.
+    expect(content()?.textContent).toBe('x')
+    expect(screen.getByRole('tab', { name: 'a.py' }).textContent).toContain(
+      '●',
+    )
+  })
+
+  it('keep mine re-sends the typed text with the conflict revision', async () => {
+    vi.mocked(writeWorkspaceFile)
+      .mockRejectedValueOnce(conflictError())
+      .mockResolvedValueOnce({ ...fileA, content: 'x\n', revision: 'r3' })
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}x{Control>}s{/Control}')
+    await screen.findByRole('status')
+
+    await user.click(screen.getByRole('button', { name: 'Keep mine' }))
+
+    await waitFor(() => expect(writeWorkspaceFile).toHaveBeenCalledTimes(2))
+    // Re-sent against the disk's revision, with the text the user typed.
+    expect(vi.mocked(writeWorkspaceFile).mock.calls[1]).toEqual([
+      1,
+      'a.py',
+      'x\n',
+      'r2',
+    ])
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+    expect(content()?.textContent).toBe('x')
+    expect(
+      screen.getByRole('tab', { name: 'a.py' }).textContent,
+    ).not.toContain('●')
+  })
+
+  it('reload their version replaces the buffer with the disk text', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(writeWorkspaceFile).mockRejectedValueOnce(conflictError())
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}x{Control>}s{/Control}')
+    await screen.findByRole('status')
+
+    await user.click(
+      screen.getByRole('button', { name: 'Reload their version' }),
+    )
+
+    expect(confirm).toHaveBeenCalledWith('Discard your unsaved changes?')
+    await waitFor(() => expect(content()?.textContent).toBe('other'))
+    expect(screen.queryByRole('status')).toBeNull()
+    // Nothing was written: reloading only adopts the disk's text.
+    expect(writeWorkspaceFile).toHaveBeenCalledTimes(1)
+    expect(
+      screen.getByRole('tab', { name: 'a.py' }).textContent,
+    ).not.toContain('●')
+    confirm.mockRestore()
+  })
+
+  it('does not reload their version when the confirm is declined', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    vi.mocked(writeWorkspaceFile).mockRejectedValueOnce(conflictError())
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}x{Control>}s{/Control}')
+    await screen.findByRole('status')
+
+    await user.click(
+      screen.getByRole('button', { name: 'Reload their version' }),
+    )
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(content()?.textContent).toBe('x')
+    expect(screen.getByRole('status')).toBeTruthy()
+    confirm.mockRestore()
+  })
+
+  it('a save for one file does not clear a conflict held for another', async () => {
+    const laterB = deferred<typeof fileB>()
+    let bReads = 0
+    vi.mocked(readWorkspaceFile).mockImplementation(async (_threadId, path) => {
+      if (path === 'a.py') return fileA
+      bReads++
+      return bReads === 1 ? fileB : laterB.promise
+    })
+    vi.mocked(writeWorkspaceFile)
+      .mockRejectedValueOnce(conflictError())
+      .mockResolvedValueOnce({ ...fileA, content: 'y\n', revision: 'r2' })
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'b.py' }))
+    await screen.findByRole('tab', { name: 'b.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()?.textContent).toContain('b'))
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}x{Control>}s{/Control}')
+    await waitFor(() =>
+      expect(writeWorkspaceFile).toHaveBeenCalledWith(1, 'b.py', 'x\n', 'rb'),
+    )
+    expect((await screen.findByRole('status')).textContent).toContain('b.py')
+
+    // Another file saves successfully: its own held state only.
+    await user.click(screen.getByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    await waitFor(() => expect(content()?.textContent).toContain('print(1)'))
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}y{Control>}s{/Control}')
+    await waitFor(() =>
+      expect(writeWorkspaceFile).toHaveBeenCalledWith(1, 'a.py', 'y\n', 'r1'),
+    )
+    expect(screen.queryByRole('status')).toBeNull()
+
+    // Back on b.py the conflict is still held, before any refetch settles.
+    await user.click(screen.getByRole('tab', { name: 'b.py' }))
+    expect((await screen.findByRole('status')).textContent).toContain('b.py')
+
+    await act(async () => {
+      laterB.resolve({ ...fileB, content: 'other\n', revision: 'r2' })
+    })
+    expect(screen.getByRole('status').textContent).toContain('b.py')
+    expect(content()?.textContent).toBe('x')
+  })
+
+  it('does not show a conflict that arrives for a file no longer active', async () => {
+    const laterA = deferred<typeof fileA>()
+    let aReads = 0
+    vi.mocked(readWorkspaceFile).mockImplementation(async (_threadId, path) => {
+      if (path === 'b.py') return fileB
+      aReads++
+      return aReads === 1 ? fileA : laterA.promise
+    })
+    const save = deferred<typeof fileA>()
+    vi.mocked(writeWorkspaceFile).mockReturnValueOnce(save.promise)
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}x{Control>}s{/Control}')
+    await waitFor(() =>
+      expect(writeWorkspaceFile).toHaveBeenCalledWith(1, 'a.py', 'x\n', 'r1'),
+    )
+
+    // Leave a.py while its save is still on the wire, then reject it.
+    await user.click(screen.getByRole('button', { name: 'b.py' }))
+    await screen.findByRole('tab', { name: 'b.py' })
+    await waitFor(() =>
+      expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'b.py'),
+    )
+    await act(async () => {
+      save.reject(conflictError())
+    })
+    expect(screen.queryByRole('status')).toBeNull()
+
+    // Its own tab still shows it, even before that file's refetch settles.
+    await user.click(screen.getByRole('tab', { name: 'a.py' }))
+    const banner = await screen.findByRole('status')
+    expect(banner.textContent).toContain('a.py')
+
+    await act(async () => {
+      laterA.resolve({ ...fileA, content: 'other\n', revision: 'r2' })
+    })
+    expect(content()?.textContent).toBe('x')
+  })
+
+  it('hides the banner while the diff view is open', async () => {
+    vi.mocked(writeWorkspaceFile).mockRejectedValueOnce(conflictError())
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}x{Control>}s{/Control}')
+    await screen.findByRole('status')
+
+    await user.click(screen.getByRole('button', { name: 'Diff' }))
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+
+    await user.click(screen.getByRole('button', { name: 'File' }))
+    expect(await screen.findByRole('status')).toBeTruthy()
+  })
+
+  it('adopts a response that is no longer writable without another write', async () => {
+    vi.mocked(writeWorkspaceFile)
+      .mockRejectedValueOnce(conflictError())
+      .mockResolvedValueOnce({
+        ...fileA,
+        content: 'x\n',
+        revision: 'r3',
+        writable: false,
+        read_only_reason: 'binary',
+      })
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}x{Control>}s{/Control}')
+    await screen.findByRole('status')
+
+    await user.click(screen.getByRole('button', { name: 'Keep mine' }))
+    await waitFor(() => expect(writeWorkspaceFile).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
+
+    // One attempt, one write: a read-only answer never starts another save.
+    await act(async () => {})
+    expect(writeWorkspaceFile).toHaveBeenCalledTimes(2)
+    expect(content()?.textContent).toBe('x')
+  })
+
+  it('shows a save error for its own file only', async () => {
+    vi.mocked(readWorkspaceFile).mockImplementation(async (_threadId, path) =>
+      path === 'b.py' ? fileB : fileA,
+    )
+    vi.mocked(writeWorkspaceFile).mockRejectedValueOnce(
+      new ApiError(500, 'disk is on fire'),
+    )
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}a{/Control}x{Control>}s{/Control}')
+
+    const notice = await screen.findByRole('alert')
+    expect(notice.textContent).toContain('disk is on fire')
+    expect(content()?.textContent).toBe('x')
+
+    await user.click(screen.getByRole('button', { name: 'b.py' }))
+    await screen.findByRole('tab', { name: 'b.py' })
+    await waitFor(() => expect(content()?.textContent).toContain('b'))
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await user.click(screen.getByRole('tab', { name: 'a.py' }))
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'disk is on fire',
+    )
+    expect(content()?.textContent).toBe('x')
   })
 })

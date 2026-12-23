@@ -38,6 +38,7 @@ import {
 import { filterFiles } from '../lib/codeTree'
 import { ChangesList } from './ChangesList'
 import { CodeTabs } from './CodeTabs'
+import { ConflictBanner } from './ConflictBanner'
 import { DiffView } from './DiffView'
 import { FileTree } from './FileTree'
 import { FileViewer } from './FileViewer'
@@ -592,11 +593,22 @@ export function CodePane({
     setFileKey((key) => key + 1)
   }
 
-  // Task 8 renders the conflict banner and the save error, each only when it
-  // belongs to the active path; until then they are held here, and `void` keeps
-  // `noUnusedLocals` quiet about them.
-  void conflict
-  void saveError
+  // The banner and the save error belong to one file of one thread, and are
+  // shown only while that file is the one on screen: another tab, another
+  // thread's pane, or the diff view never carries them.
+  const shownConflict =
+    conflict !== null &&
+    conflict.threadId === threadId &&
+    conflict.path === active &&
+    mode === 'file'
+      ? conflict
+      : null
+  const shownSaveError =
+    saveError !== null &&
+    saveError.threadId === threadId &&
+    saveError.path === active
+      ? saveError
+      : null
 
   function handleChange(text: string) {
     if (active === null) return
@@ -610,7 +622,7 @@ export function CodePane({
     setBufferTick((tick) => tick + 1)
   }
 
-  function save() {
+  function save(revisionOverride?: string | null) {
     // Read the buffer at call time: a keystroke and Mod-s may share a tick.
     if (active === null) return
     if (file === null || !file.writable) return
@@ -618,13 +630,20 @@ export function CodePane({
     const current = readBuffer(threadId, active)
     if (current === undefined) return
     const path = active
+    // "Keep mine" re-sends this same text against the revision the disk had at
+    // the conflict; an ordinary save proves the revision it was built on. Only
+    // an explicit override replaces it — the text itself is always the buffer's.
+    const revision =
+      revisionOverride === undefined ? current.revision : revisionOverride
     // A retry supersedes the last failure of the same file; another file's
     // failure is not this attempt's to clear.
     setSaveError((held) => clearHeld(held, threadId, path))
     saving.current = true
-    writeWorkspaceFile(threadId, path, savePayload(current), current.revision)
+    writeWorkspaceFile(threadId, path, savePayload(current), revision)
       .then((result) => {
-        // The typed text is already the buffer; only the revision moves.
+        // The typed text is already the buffer; only the revision moves. One
+        // attempt, one write: this never re-sends the text, even when the
+        // response says the file is not writable — it is adopted and that's it.
         writeBuffer(
           threadId,
           path,
@@ -664,6 +683,23 @@ export function CodePane({
       .finally(() => {
         saving.current = false
       })
+  }
+
+  // "Reload their version" replaces the typed text with the disk's, at the
+  // revision it had when the conflict was raised. Only on a confirmed discard.
+  function reloadTheirVersion() {
+    const held = shownConflict
+    if (held === null || active === null) return
+    if (held.deleted || held.content === null) return
+    if (!window.confirm('Discard your unsaved changes?')) return
+    const path = active
+    writeBuffer(threadId, path, bufferFromServer(held.content, held.revision))
+    // Any read still on the wire predates this adoption.
+    noteMutation(path)
+    setBufferTick((tick) => tick + 1)
+    // Reseed the editable document, which drops its undo history.
+    setReloadToken((token) => token + 1)
+    setConflict((current) => clearHeld(current, threadId, path))
   }
 
   return (
@@ -901,6 +937,26 @@ export function CodePane({
             onClose={closeTab}
             dirty={dirty}
           />
+          {shownConflict !== null && (
+            <ConflictBanner
+              conflict={shownConflict}
+              onKeepMine={() => save(shownConflict.revision)}
+              onReloadTheir={reloadTheirVersion}
+            />
+          )}
+          {shownSaveError !== null && (
+            <p
+              role="alert"
+              className="flex-none truncate border-b px-[var(--space-3)] py-[var(--space-1)] text-xs"
+              style={{
+                backgroundColor: 'var(--danger-soft)',
+                color: 'var(--danger)',
+                borderColor: 'var(--danger)',
+              }}
+            >
+              Could not save {shownSaveError.path}: {shownSaveError.message}
+            </p>
+          )}
           {active !== null && mode === 'diff' ? (
             <DiffView
               path={active}
