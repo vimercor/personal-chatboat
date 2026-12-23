@@ -42,6 +42,10 @@ const gitPatch = {
   patch: '@@ -1 +1 @@\n-x\n+y\n',
   truncated: false,
   deleted: false,
+  head: null,
+  worktree: null,
+  binary: false,
+  sides_truncated: false,
 }
 
 const noop = () => {}
@@ -559,6 +563,10 @@ describe('CodePane', () => {
       patch: 'deleted file mode 100644\n@@ -1 +0,0 @@\n-print(1)\n',
       truncated: false,
       deleted: true,
+      head: 'print(1)\n',
+      worktree: null,
+      binary: false,
+      sides_truncated: false,
     })
     const user = userEvent.setup()
     renderPane()

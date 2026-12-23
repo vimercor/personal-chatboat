@@ -216,6 +216,12 @@ export interface GitDiff {
   patch: string
   truncated: boolean
   deleted: boolean
+  /** The file's text at HEAD; null when untracked, binary or too large. */
+  head: string | null
+  /** The file's text on disk; null when deleted, binary or too large. */
+  worktree: string | null
+  binary: boolean
+  sides_truncated: boolean
 }
 
 /** Changed files in a thread workspace, relative to HEAD (read-only). */

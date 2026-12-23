@@ -6,6 +6,7 @@ import {
   listWorkspaceFiles,
   parseCommandDraft,
   readWorkspaceFile,
+  type GitDiff,
 } from './opencode'
 
 const commands = [{ name: 'deja' }, { name: 'deja:deja' }, { name: 'goal' }]
@@ -108,6 +109,29 @@ describe('git', () => {
     expect(fetchMock.mock.calls[0][0]).toBe(
       '/api/opencode/git/status?thread_id=7',
     )
+  })
+
+  it('passes both diff sides through, leaving them nullable', async () => {
+    const body = {
+      path: 'a.txt',
+      patch: '+two\n',
+      truncated: false,
+      deleted: false,
+      head: 'one\n',
+      worktree: 'two\n',
+      binary: false,
+      sides_truncated: false,
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const diff: GitDiff = await gitDiff(7, 'a.txt')
+    expect(diff.head).toBe('one\n')
+    expect(diff.worktree).toBe('two\n')
+    expect(diff.binary).toBe(false)
+    expect(diff.sides_truncated).toBe(false)
   })
 
   it('fetches one file diff and encodes spaces in the path', async () => {
