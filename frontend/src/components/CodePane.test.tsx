@@ -16,6 +16,7 @@ import {
   writeWorkspaceFile,
 } from '../api/opencode'
 import { clearBuffers } from '../lib/editBuffers'
+import { ApiError } from '../api/client'
 
 vi.mock('../api/opencode', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/opencode')>()
@@ -79,6 +80,8 @@ function renderPane(
 
 beforeEach(() => {
   cleanup()
+  // Clears the tab-persistence mock's store, not the edit buffers: buffers are
+  // memory-only and `clearBuffers()` below is what resets them.
   localStorage.clear()
   clearBuffers()
   vi.resetAllMocks()
@@ -774,5 +777,43 @@ describe('CodePane', () => {
     await user.click(container.querySelector('.cm-content') as HTMLElement)
     await user.keyboard('{Control>}s{/Control}')
     expect(writeWorkspaceFile).not.toHaveBeenCalled()
+  })
+
+  it('keeps a deleted file editable while its text is unsaved', async () => {
+    vi.mocked(writeWorkspaceFile).mockResolvedValue({
+      ...fileA,
+      content: 'print(1)X\n',
+      revision: 'r2',
+    })
+    const user = userEvent.setup()
+    const { container } = renderPane()
+    await user.click(await screen.findByRole('button', { name: 'a.py' }))
+    await screen.findByRole('tab', { name: 'a.py' })
+    const content = () => container.querySelector('.cm-content')
+    await waitFor(() => expect(content()).not.toBeNull())
+    await user.click(content() as HTMLElement)
+    await user.keyboard('X')
+    expect(screen.getByRole('tab', { name: 'a.py' }).textContent).toContain('●')
+
+    // The file is deleted on disk while the typed text is still unsaved.
+    vi.mocked(readWorkspaceFile).mockRejectedValue(
+      new ApiError(404, 'file not found'),
+    )
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+    await waitFor(() => expect(readWorkspaceFile).toHaveBeenCalledTimes(2))
+
+    expect(container.querySelector('.cm-editor')).not.toBeNull()
+    expect(content()?.textContent).toContain('X')
+    expect(screen.queryByText(/file not found/)).toBeNull()
+    expect(screen.getByRole('tab', { name: 'a.py' }).textContent).toContain('●')
+
+    // Saving recreates the file: the buffer's base is "absent" now.
+    await user.click(content() as HTMLElement)
+    await user.keyboard('{Control>}s{/Control}')
+    await waitFor(() => expect(writeWorkspaceFile).toHaveBeenCalledTimes(1))
+    const [threadId, path, payload, revision] = vi.mocked(writeWorkspaceFile).mock
+      .calls[0]
+    expect([threadId, path, revision]).toEqual([1, 'a.py', null])
+    expect(payload).toContain('X')
   })
 })
