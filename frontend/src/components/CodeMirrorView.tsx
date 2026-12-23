@@ -1,12 +1,14 @@
 /**
- * Read-only CodeMirror 6 document view.
+ * CodeMirror 6 document view, read-only by default and editable on request.
  *
- * One `EditorView` for the file's lifetime; a new file replaces the whole
- * state (the one case where dropping history is correct, and it lets the
- * language extension be chosen at construction instead of via a compartment).
+ * Read-only keeps the viewer's rule: one `EditorView` per text, replaced whole
+ * when the file or its content changes. An editable view lives for the file's
+ * lifetime (typing must not remount it), takes its seed text from `content`
+ * once, and swaps the document only when `reloadToken` changes.
  */
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 import {
+  Annotation,
   EditorState,
   StateEffect,
   StateField,
@@ -17,8 +19,10 @@ import {
   type DecorationSet,
   EditorView,
   highlightActiveLineGutter,
+  keymap,
   lineNumbers,
 } from '@codemirror/view'
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { syntaxHighlighting } from '@codemirror/language'
 import { languageForPath } from '../lib/cmLanguage'
 import { cmHighlight, cmTheme } from '../lib/cmTheme'
@@ -27,10 +31,19 @@ export interface CodeMirrorViewProps {
   path: string
   content: string
   line?: number
+  /** Mounts an editable editor with history and Mod-s instead of a viewer. */
+  editable?: boolean
+  /** Bump to replace an editable document without reporting it as an edit. */
+  reloadToken?: number
+  onChange?: (text: string) => void
+  onSave?: () => void
 }
 
 /** Marks the line a chat message pointed at. */
 export const setAnchor = StateEffect.define<number | null>()
+
+/** Marks the `reloadToken` document swap, which is not the user's edit. */
+const externalReload = Annotation.define<boolean>()
 
 const anchorField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
@@ -52,19 +65,54 @@ const anchorField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 })
 
-/** The extension set for one read-only file. No `basicSetup`: it would add
- * autocompletion, a fold gutter and a drawn caret to a viewer. */
-function extensionsFor(path: string): Extension[] {
+/** The callbacks, read through a ref so a new identity never remounts. */
+interface EditCallbacks {
+  onChange?: (text: string) => void
+  onSave?: () => void
+}
+
+/** Editing extras: undo history, the usual keys and Mod-s. No `basicSetup`:
+ * it would add autocompletion, a fold gutter and lint to a text editor. */
+function editExtensions(callbacks: RefObject<EditCallbacks>): Extension[] {
+  return [
+    history(),
+    keymap.of([
+      ...defaultKeymap,
+      ...historyKeymap,
+      {
+        key: 'Mod-s',
+        run: () => {
+          callbacks.current.onSave?.()
+          return true
+        },
+      },
+    ]),
+    EditorView.updateListener.of((update) => {
+      if (!update.docChanged) return
+      if (update.transactions.some((tr) => tr.annotation(externalReload))) return
+      callbacks.current.onChange?.(update.state.doc.toString())
+    }),
+  ]
+}
+
+/** The extension set for one file. The read-only branch is the viewer it has
+ * always been: no keymap, no history. */
+function extensionsFor(
+  path: string,
+  editable: boolean,
+  callbacks: RefObject<EditCallbacks>,
+): Extension[] {
   return [
     lineNumbers(),
     highlightActiveLineGutter(),
-    EditorState.readOnly.of(true),
-    EditorView.editable.of(false),
+    EditorState.readOnly.of(!editable),
+    EditorView.editable.of(editable),
     syntaxHighlighting(cmHighlight),
     cmTheme,
     languageForPath(path),
     anchorField,
     EditorView.contentAttributes.of({ 'aria-label': path }),
+    ...(editable ? editExtensions(callbacks) : []),
   ]
 }
 
@@ -75,8 +123,29 @@ function viewerDoc(content: string): string {
   return content.replace(/\r?\n$/, '')
 }
 
-function stateFor(path: string, content: string): EditorState {
-  return EditorState.create({ doc: viewerDoc(content), extensions: extensionsFor(path) })
+function stateFor(
+  path: string,
+  content: string,
+  editable: boolean,
+  callbacks: RefObject<EditCallbacks>,
+): EditorState {
+  return EditorState.create({
+    doc: viewerDoc(content),
+    extensions: extensionsFor(path, editable, callbacks),
+  })
+}
+
+function mountView(
+  parent: HTMLElement,
+  view: RefObject<EditorView | null>,
+  state: EditorState,
+): () => void {
+  const created = new EditorView({ parent, state })
+  view.current = created
+  return () => {
+    created.destroy()
+    view.current = null
+  }
 }
 
 function applyAnchor(view: EditorView, line: number | undefined): void {
@@ -94,29 +163,68 @@ function applyAnchor(view: EditorView, line: number | undefined): void {
   view.dispatch({ effects: setAnchor.of(null) })
 }
 
-export function CodeMirrorView({ path, content, line }: CodeMirrorViewProps) {
+export function CodeMirrorView({
+  path,
+  content,
+  line,
+  editable = false,
+  reloadToken = 0,
+  onChange,
+  onSave,
+}: CodeMirrorViewProps) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
+  const callbacks = useRef<EditCallbacks>({ onChange, onSave })
 
-  // Recreated only when the file changes; `destroy` removes the DOM, so a
-  // StrictMode double-mount leaves exactly one editor behind.
+  useEffect(() => {
+    callbacks.current = { onChange, onSave }
+  })
+
+  // The viewer is recreated whenever its text changes, as it always was.
+  // `destroy` removes the DOM, so a StrictMode double-mount leaves exactly one
+  // editor behind.
   useEffect(() => {
     const parent = host.current
-    if (parent === null) return
-    const created = new EditorView({ parent, state: stateFor(path, content) })
-    view.current = created
-    return () => {
-      created.destroy()
-      view.current = null
-    }
-    // The anchor is applied by the effect below, which also runs after this one.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, content])
+    if (parent === null || editable) return
+    return mountView(parent, view, stateFor(path, content, false, callbacks))
+  }, [path, content, editable])
 
+  // An editable view is remounted only for a new file or mode; `content` seeds
+  // the document and later edits live in the view, reported through `onChange`.
+  useEffect(() => {
+    const parent = host.current
+    if (parent === null || !editable) return
+    return mountView(parent, view, stateFor(path, content, true, callbacks))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, editable])
+
+  // A reload swaps the whole document without looking like the user's edit, so
+  // a freshly reloaded file does not read as dirty. Identical text is skipped,
+  // so the effect is silent on mount.
   useEffect(() => {
     const current = view.current
-    if (current !== null) applyAnchor(current, line)
-  }, [path, content, line])
+    if (current === null) return
+    const next = viewerDoc(content)
+    if (next === current.state.doc.toString()) return
+    current.dispatch({
+      changes: { from: 0, to: current.state.doc.length, insert: next },
+      annotations: externalReload.of(true),
+    })
+    // Only `reloadToken` reseeds the document; `content` changes are not reloads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reloadToken])
+
+  // The anchor is applied by the effect below, which also runs after the mount.
+  useEffect(() => {
+    const current = view.current
+    if (current !== null && !editable) applyAnchor(current, line)
+  }, [path, content, line, editable])
+
+  // In an editable view a keystroke changes `content`; that must not scroll.
+  useEffect(() => {
+    const current = view.current
+    if (current !== null && editable) applyAnchor(current, line)
+  }, [path, line, editable])
 
   return (
     <div
