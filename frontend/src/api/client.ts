@@ -17,7 +17,7 @@ export class ApiError extends Error {
  * The backend returns FastAPI-style `{"detail": "..."}` envelopes
  * (e.g. status 409 when an agent is in use).
  */
-async function errorDetail(response: Response): Promise<string> {
+export async function errorDetail(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { detail?: unknown }
     if (typeof body?.detail === 'string') return body.detail

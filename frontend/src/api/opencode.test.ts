@@ -6,7 +6,10 @@ import {
   listWorkspaceFiles,
   parseCommandDraft,
   readWorkspaceFile,
+  WorkspaceConflictError,
+  writeWorkspaceFile,
   type GitDiff,
+  type WorkspaceFile,
 } from './opencode'
 
 const commands = [{ name: 'deja' }, { name: 'deja:deja' }, { name: 'goal' }]
@@ -70,6 +73,9 @@ describe('workspace file API', () => {
             size: 9,
             binary: false,
             too_large: false,
+            revision: 'abc123',
+            writable: true,
+            read_only_reason: null,
           }),
           { status: 200 },
         ),
@@ -77,14 +83,139 @@ describe('workspace file API', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     await listWorkspaceFiles(7)
-    await readWorkspaceFile(7, 'dir with space/café.py')
+    const file = await readWorkspaceFile(7, 'dir with space/café.py')
 
+    expect(file).toMatchObject({
+      revision: 'abc123',
+      writable: true,
+      read_only_reason: null,
+    })
     expect(fetchMock.mock.calls[0][0]).toBe(
       '/api/opencode/workspace/listing?thread_id=7',
     )
     expect(fetchMock.mock.calls[1][0]).toBe(
       '/api/opencode/workspace/file?thread_id=7&path=dir+with+space%2Fcaf%C3%A9.py',
     )
+  })
+
+  it('sends a file write with its revision', async () => {
+    const saved: WorkspaceFile = {
+      path: 'a b.txt',
+      content: 'two\n',
+      size: 4,
+      binary: false,
+      too_large: false,
+      revision: 'def456',
+      writable: true,
+      read_only_reason: null,
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(saved), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(writeWorkspaceFile(7, 'a b.txt', 'two\n', 'abc')).resolves.toEqual(
+      saved,
+    )
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/opencode/workspace/file')
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(init.body)).toEqual({
+      thread_id: 7,
+      path: 'a b.txt',
+      content: 'two\n',
+      revision: 'abc',
+    })
+  })
+
+  it('turns a 409 into a typed conflict', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          detail: 'file changed on disk',
+          revision: 'r2',
+          size: 6,
+          content: 'other\n',
+          binary: false,
+          too_large: false,
+          deleted: false,
+        }),
+        { status: 409 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const error = await writeWorkspaceFile(7, 'a.txt', 'mine\n', 'old').catch(
+      (caught: unknown) => caught,
+    )
+    expect(error).toBeInstanceOf(WorkspaceConflictError)
+    expect(error).toMatchObject({
+      revision: 'r2',
+      content: 'other\n',
+      size: 6,
+      binary: false,
+      too_large: false,
+      deleted: false,
+    })
+  })
+
+  it('keeps the nulls of a conflict with a deleted file', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          detail: 'file changed on disk',
+          revision: null,
+          size: 0,
+          content: null,
+          binary: false,
+          too_large: false,
+          deleted: true,
+        }),
+        { status: 409 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const error = await writeWorkspaceFile(7, 'a.txt', 'mine\n', 'old').catch(
+      (caught: unknown) => caught,
+    )
+    expect(error).toBeInstanceOf(WorkspaceConflictError)
+    expect(error).toMatchObject({ revision: null, content: null, deleted: true })
+  })
+
+  it('does not read a 409 without a conflict body as a conflict', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: 'not a conflict' }), { status: 409 }),
+      )
+      .mockResolvedValueOnce(new Response('not json', { status: 409 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const missingRevision = await writeWorkspaceFile(7, 'a.txt', 'x', 'r').catch(
+      (caught: unknown) => caught,
+    )
+    expect(missingRevision).toBeInstanceOf(ApiError)
+    expect(missingRevision).toMatchObject({ status: 409, detail: 'not a conflict' })
+
+    const notJSON = await writeWorkspaceFile(7, 'a.txt', 'x', 'r').catch(
+      (caught: unknown) => caught,
+    )
+    expect(notJSON).toBeInstanceOf(ApiError)
+    expect(notJSON).toMatchObject({ status: 409 })
+  })
+
+  it('rejects a refused save with the server detail', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'path is a symlink' }), { status: 400 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const error = await writeWorkspaceFile(7, 'a.txt', 'x', 'r').catch(
+      (caught: unknown) => caught,
+    )
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status: 400, detail: 'path is a symlink' })
   })
 })
 

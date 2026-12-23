@@ -29,6 +29,9 @@ const fileA = {
   size: 9,
   binary: false,
   too_large: false,
+  revision: 'r1',
+  writable: true,
+  read_only_reason: null,
 }
 const git = {
   workspace: '/ws',

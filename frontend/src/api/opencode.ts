@@ -10,7 +10,7 @@ import type {
   ToolCall,
   Usage,
 } from '../types'
-import { getJSON, postJSON, postVoid, putJSON } from './client'
+import { ApiError, errorDetail, getJSON, postJSON, postVoid, putJSON } from './client'
 import { streamSSE } from './chat'
 
 export interface OpenCodeThreadInput {
@@ -178,6 +178,114 @@ export interface WorkspaceFile {
   size: number
   binary: boolean
   too_large: boolean
+  /** Hash of the stored bytes; null when there is no content to save over. */
+  revision: string | null
+  writable: boolean
+  /** Why a save is refused: "binary", "too_large" or "symlink"; else null. */
+  read_only_reason: string | null
+}
+
+export interface WorkspaceWriteInput {
+  thread_id: number
+  path: string
+  content: string
+  /** The revision the text was built on; null means "expect the file absent". */
+  revision: string | null
+}
+
+/** The disk's state behind a save conflict, plus the path it belongs to. */
+export interface ConflictState {
+  path: string
+  revision: string | null
+  content: string | null
+  size: number
+  binary: boolean
+  too_large: boolean
+  deleted: boolean
+}
+
+/** A save refused because the file changed on disk since it was read. */
+export class WorkspaceConflictError extends Error {
+  readonly revision: string | null
+  readonly content: string | null
+  readonly size: number
+  readonly binary: boolean
+  readonly too_large: boolean
+  readonly deleted: boolean
+
+  constructor(conflict: Omit<ConflictState, 'path'>) {
+    super('file changed on disk')
+    this.name = 'WorkspaceConflictError'
+    this.revision = conflict.revision
+    this.content = conflict.content
+    this.size = conflict.size
+    this.binary = conflict.binary
+    this.too_large = conflict.too_large
+    this.deleted = conflict.deleted
+  }
+}
+
+const optionalText = (value: unknown): value is string | null =>
+  value === null || typeof value === 'string'
+
+/**
+ * Reads a `409` body as a conflict, or null when it is not one. The body is
+ * unvalidated JSON, so anything short of the full shape is not trusted.
+ */
+function conflictFromBody(body: unknown): WorkspaceConflictError | null {
+  if (typeof body !== 'object' || body === null || !('revision' in body)) {
+    return null
+  }
+  const raw = body as Record<string, unknown>
+  if (
+    !optionalText(raw.revision) ||
+    !optionalText(raw.content) ||
+    typeof raw.size !== 'number' ||
+    typeof raw.binary !== 'boolean' ||
+    typeof raw.too_large !== 'boolean' ||
+    typeof raw.deleted !== 'boolean'
+  ) {
+    return null
+  }
+  return new WorkspaceConflictError({
+    revision: raw.revision,
+    content: raw.content,
+    size: raw.size,
+    binary: raw.binary,
+    too_large: raw.too_large,
+    deleted: raw.deleted,
+  })
+}
+
+/**
+ * Save one workspace text file, only while the disk still matches `revision`.
+ * Uses `fetch` directly: `putJSON` keeps just the `detail` string, and the
+ * conflict needs the disk's structured state.
+ */
+export async function writeWorkspaceFile(
+  threadId: number,
+  path: string,
+  content: string,
+  revision: string | null,
+): Promise<WorkspaceFile> {
+  const body: WorkspaceWriteInput = { thread_id: threadId, path, content, revision }
+  const response = await fetch('/api/opencode/workspace/file', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (response.ok) return (await response.json()) as WorkspaceFile
+  if (response.status === 409) {
+    // Clone so a non-conflict body is still readable by `errorDetail` below.
+    const conflict = conflictFromBody(
+      await response
+        .clone()
+        .json()
+        .catch(() => null),
+    )
+    if (conflict) throw conflict
+  }
+  throw new ApiError(response.status, await errorDetail(response))
 }
 
 /** Full flat listing of a thread workspace for the code pane. */
