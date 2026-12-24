@@ -183,7 +183,9 @@ mirroring the existing `TOOL_CALL_START` / `TOOL_CALL_END` handling.
 
 **3. Drawer.** `ActivityDrawer` gains a `subagents` prop (wired from `App.tsx`
 next to `currentRunCalls`). Subagent cards render above the flat tool-call
-list, because `ToolCall` carries no timestamp to interleave by.
+list. `ToolCall.created_at` is optional and absent on live streaming events, so
+chronological interleaving would only be correct after a reload; grouping is
+the consistent choice.
 
 Card header: `general · List valid model IDs · running · 0:42`, with a nested
 list of the child's tool rows. Collapsed by default, expanding on click like
