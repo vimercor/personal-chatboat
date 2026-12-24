@@ -101,6 +101,52 @@ def _compaction_event(event_type: str, data: dict[str, Any]) -> dict[str, Any] |
     return None
 
 
+def _subagent_event(
+    event_type: str,
+    data: dict[str, Any],
+    child_id: str,
+    tool_names: dict[str, str],
+) -> dict[str, Any] | None:
+    """Translate one direct-child event into the app's subagent vocabulary."""
+    if event_type == "session.created":
+        return {
+            "type": "SUBAGENT_START",
+            "subagentId": child_id,
+            "agent": str(data.get("agent") or ""),
+            "title": str(data.get("title") or ""),
+        }
+    if event_type in ("session.tool.called", "session.tool.success", "session.tool.failed"):
+        tool_id = data.get("id")
+        if not tool_id:
+            return None
+        status = {
+            "session.tool.called": "running",
+            "session.tool.success": "success",
+            "session.tool.failed": "failed",
+        }[event_type]
+        translated: dict[str, Any] = {
+            "type": "SUBAGENT_TOOL",
+            "subagentId": child_id,
+            "toolCallId": str(tool_id),
+            "name": tool_names.get(str(tool_id), "tool"),
+            "status": status,
+        }
+        if event_type == "session.tool.called":
+            translated["input"] = data.get("input")
+        elif event_type == "session.tool.success":
+            translated["output"] = data.get("content")
+        else:
+            translated["error"] = data.get("error")
+        return translated
+    if event_type in ("session.idle", "session.execution.succeeded"):
+        return {"type": "SUBAGENT_END", "subagentId": child_id, "status": "success"}
+    if event_type == "session.execution.failed":
+        return {"type": "SUBAGENT_END", "subagentId": child_id, "status": "failed"}
+    if event_type == "session.execution.interrupted":
+        return {"type": "SUBAGENT_END", "subagentId": child_id, "status": "interrupted"}
+    return None
+
+
 def public_compaction(item: dict[str, Any]) -> dict[str, Any]:
     """Normalize a transcript compaction message for the state endpoint."""
     created = (item.get("time") or {}).get("created")
@@ -242,7 +288,26 @@ async def stream_run(
                     form_payload = data.get("form")
                     if isinstance(form_payload, dict):
                         event_session = form_payload.get("sessionID")
+                if not event_session:
+                    continue
+
+                # Record names for parent and child tools alike; the child
+                # branch below needs them to label its rows.
+                if event_type == "session.tool.input.started":
+                    tool_id = data.get("id")
+                    name = data.get("name")
+                    if tool_id and name:
+                        tool_names[str(tool_id)] = str(name)
+                    continue
+
                 if event_session != session_id:
+                    # The bus forwards direct children only. A child's idle or
+                    # execution end must never terminate the parent run.
+                    child_event = _subagent_event(
+                        str(event_type), data, str(event_session), tool_names
+                    )
+                    if child_event is not None:
+                        yield {**base, **child_event}
                     continue
 
                 # Automatic compaction can happen inside a normal turn. Surface
@@ -250,13 +315,6 @@ async def stream_run(
                 compaction_event = _compaction_event(str(event_type), data)
                 if compaction_event is not None:
                     yield {**base, **compaction_event}
-                    continue
-
-                if event_type == "session.tool.input.started":
-                    tool_id = data.get("id")
-                    name = data.get("name")
-                    if tool_id and name:
-                        tool_names[str(tool_id)] = str(name)
                     continue
 
                 if event_type == "session.tool.called":

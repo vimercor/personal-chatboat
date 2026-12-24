@@ -3350,3 +3350,95 @@ def test_event_bus_drops_alias_on_delete_and_subscriber_close(
         assert bus._children == {}
 
     asyncio.run(scenario())
+
+
+def test_subagent_events_stream_and_do_not_end_the_parent_run(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "session.created",
+            "data": {
+                "sessionID": "ses_child",
+                "parentID": "ses_test",
+                "agent": "librarian",
+                "title": "List valid model IDs",
+            },
+        },
+        {
+            "type": "session.tool.input.started",
+            "data": {"sessionID": "ses_child", "id": "c1", "name": "read"},
+        },
+        {
+            "type": "session.tool.called",
+            "data": {"sessionID": "ses_child", "id": "c1", "input": {"path": "a.ts"}},
+        },
+        {
+            "type": "session.tool.success",
+            "data": {"sessionID": "ses_child", "id": "c1", "content": "ok"},
+        },
+        {"type": "session.idle", "data": {"sessionID": "ses_child"}},
+        {
+            "type": "session.text.delta",
+            "data": {"sessionID": "ses_test", "assistantMessageID": "m1", "delta": "Done"},
+        },
+        {"type": "session.idle", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        body = "".join(response.iter_text())
+
+    assert "event: SUBAGENT_START" in body
+    assert "event: SUBAGENT_TOOL" in body
+    assert "event: SUBAGENT_END" in body
+    assert '"subagentId": "ses_child"' in body
+    assert '"agent": "librarian"' in body
+    assert '"name": "read"' in body
+    # The child's idle did not end the run: the parent's reply still arrived.
+    assert "Done" in body
+    assert body.index("SUBAGENT_END") < body.index("Done")
+
+    # Child tool calls are live-only and never persisted.
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["tool_calls"] == []
+
+
+def test_child_usage_and_compaction_never_reach_parent_state(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "session.created",
+            "data": {"sessionID": "ses_child", "parentID": "ses_test"},
+        },
+        {
+            "type": "session.compaction.started",
+            "data": {"sessionID": "ses_child", "reason": "auto"},
+        },
+        {
+            "type": "session.usage.updated",
+            "data": {"sessionID": "ses_child", "cost": 9.5, "tokens": {"input": 1}},
+        },
+        {
+            "type": "session.usage.updated",
+            "data": {"sessionID": "ses_test", "cost": 0.01, "tokens": {"input": 10}},
+        },
+        {"type": "session.idle", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        body = "".join(response.iter_text())
+
+    assert "event: COMPACTION_STARTED" not in body
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["usage"] == {"cost": 0.01, "tokens": {"input": 10}}
