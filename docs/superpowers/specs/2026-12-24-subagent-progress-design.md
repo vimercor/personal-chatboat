@@ -129,6 +129,12 @@ parent from child without extra annotation.
 - `event_session == session_id`: existing parent path, unchanged.
 - otherwise (the bus only delivers children of this session): child path.
 
+The branch goes immediately after `event_session` is resolved and **before**
+compaction handling. Otherwise a subagent's own compaction would be surfaced as
+the parent's compaction block. Child `session.usage.updated` events are ignored
+by the child path: writing a child's cumulative cost through
+`upsert_usage(thread_id, …)` would overwrite the parent's usage row.
+
 Child path emits:
 
 | Event | Payload |
@@ -168,10 +174,12 @@ interface SubagentRun {
 
 and the three events to `ChatEvent`.
 
-**2. Reducer.** `useChat` holds `subagents: SubagentRun[]`. `RUN_STARTED`
-resets it; `RUN_FINISHED` / `RUN_ERROR` close any still-running entries as
-`interrupted`. `SUBAGENT_TOOL` upserts by `(subagentId, toolCallId)`, mirroring
-the existing `TOOL_CALL_START` / `TOOL_CALL_END` handling.
+**2. Reducer.** `useChat` holds `subagents: SubagentRun[]`. It is reset where
+`toolCalls` is reset today — in `send()` and on thread switch — because the
+reducer has no `RUN_STARTED` branch. Running children are closed as
+`interrupted` when the event stream ends (next to `setIsStreaming(false)`) and
+on `RUN_ERROR`. `SUBAGENT_TOOL` upserts by `(subagentId, toolCallId)`,
+mirroring the existing `TOOL_CALL_START` / `TOOL_CALL_END` handling.
 
 **3. Drawer.** `ActivityDrawer` gains a `subagents` prop (wired from `App.tsx`
 next to `currentRunCalls`). Subagent cards render above the flat tool-call
@@ -224,6 +232,18 @@ counter and a static start time.
   but keeps the parent `task` card from persisted state.
 - **Naming** — the fallback path matches both `task` and `subagent`; the live
   path does not depend on the tool name at all.
+- **Child permissions and questions** — a subagent that hits an `ask`
+  permission or calls the `question` tool emits `permission.asked` /
+  `form.created` under its own session. Those are dropped today and stay
+  dropped here, so such a child would appear to stall with no way to answer.
+  The packaged subagents are read-only by prompt, so this is a limit, not a
+  blocker; surfacing child permissions is a follow-up.
+- **Child token usage** — child `session.usage.updated` is ignored, as it is
+  today. Whether the parent session's reported usage already includes subagent
+  tokens is unverified; if it does not, total cost is under-reported.
+- **`session.tool.progress`** — the server can emit progress for long-running
+  child tools. Not used in this round; a natural later addition to the nested
+  rows.
 
 ## What is left to the builder
 
