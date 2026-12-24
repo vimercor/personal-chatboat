@@ -18,6 +18,10 @@ from app.providers import opencode
 
 _CLOSED = object()
 
+# Aliases are only an optimisation: a dropped entry degrades to ignoring the
+# child's events, never to misrouting them.
+_MAX_CHILDREN = 256
+
 
 class _Subscriber:
     """Queue-backed event iterator for one session."""
@@ -53,9 +57,19 @@ class EventBus:
         self._task: asyncio.Task[None] | None = None
         self._generation = 0
         self._subscribers: set[_Subscriber] = set()
+        self._children: dict[str, str] = {}
         self._ready = asyncio.Event()
         self._error: Exception | None = None
         self._lock = asyncio.Lock()
+
+    def _remember_child(self, child_id: str, parent_id: str) -> None:
+        """Alias a direct child of a subscribed session, evicting oldest first."""
+        if not any(s.session_id == parent_id for s in self._subscribers):
+            return
+        self._children.pop(child_id, None)
+        self._children[child_id] = parent_id
+        while len(self._children) > _MAX_CHILDREN:
+            self._children.pop(next(iter(self._children)))
 
     async def _run(self, generation: int) -> None:
         try:
@@ -73,8 +87,16 @@ class EventBus:
                             session_id = form.get("sessionID")
                     if not session_id:
                         continue
+                    if event.get("type") == "session.created":
+                        parent_id = data.get("parentID")
+                        if isinstance(parent_id, str) and parent_id:
+                            self._remember_child(session_id, parent_id)
+                    if event.get("type") == "session.deleted":
+                        self._children.pop(session_id, None)
                     for subscriber in list(self._subscribers):
-                        if subscriber.session_id == session_id:
+                        if subscriber.session_id == session_id or self._children.get(
+                            session_id
+                        ) == subscriber.session_id:
                             subscriber.offer(event)
         except asyncio.CancelledError:
             raise
@@ -113,6 +135,9 @@ class EventBus:
         finally:
             async with self._lock:
                 self._subscribers.discard(subscriber)
+                for child_id, parent_id in list(self._children.items()):
+                    if parent_id == subscriber.session_id:
+                        del self._children[child_id]
                 subscriber.close()
                 if not self._subscribers and self._task is not None:
                     self._generation += 1

@@ -3218,3 +3218,135 @@ def test_write_compaction_model_raises_on_http_error(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(opencode, "_request", fake_request)
     with pytest.raises(opencode.OpenCodeError):
         asyncio.run(opencode.write_compaction_model("openai/gpt-4"))
+
+
+def _install_bus_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> "asyncio.Queue[dict | None]":
+    """Patch the event stream with a queue-driven fake; return its queue."""
+    queue: asyncio.Queue[dict | None] = asyncio.Queue()
+
+    class BlockingStream:
+        async def __aenter__(self):
+            async def gen():
+                yield {"type": "server.connected", "data": {}}
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        return
+                    yield item
+
+            return gen()
+
+        async def __aexit__(self, *args) -> bool:
+            return False
+
+    monkeypatch.setattr(opencode, "event_stream", lambda: BlockingStream())
+    return queue
+
+
+async def _next(subscriber):
+    """Read one event, failing fast instead of hanging when routing is broken."""
+    return await asyncio.wait_for(anext(subscriber), timeout=1)
+
+
+def test_event_bus_routes_direct_child_events_to_parent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.opencode_bus import EventBus
+
+    queue = _install_bus_stream(monkeypatch)
+
+    async def scenario() -> None:
+        bus = EventBus()
+        async with bus.subscribe("ses_parent") as parent:
+            await queue.put(
+                {
+                    "type": "session.created",
+                    "data": {
+                        "sessionID": "ses_child",
+                        "parentID": "ses_parent",
+                        "agent": "librarian",
+                        "title": "Research",
+                    },
+                }
+            )
+            assert (await _next(parent))["data"]["sessionID"] == "ses_child"
+
+            await queue.put(
+                {"type": "session.tool.called", "data": {"sessionID": "ses_child", "id": "c1"}}
+            )
+            assert (await _next(parent))["type"] == "session.tool.called"
+
+            # A grandchild is never routed: the drawer stays one level deep.
+            await queue.put(
+                {
+                    "type": "session.created",
+                    "data": {"sessionID": "ses_grand", "parentID": "ses_child"},
+                }
+            )
+            await queue.put({"type": "session.idle", "data": {"sessionID": "ses_parent"}})
+            assert (await _next(parent))["data"]["sessionID"] == "ses_parent"
+
+    asyncio.run(scenario())
+
+
+def test_event_bus_ignores_events_for_unknown_sessions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.opencode_bus import EventBus
+
+    queue = _install_bus_stream(monkeypatch)
+
+    async def scenario() -> None:
+        bus = EventBus()
+        async with bus.subscribe("ses_parent") as parent:
+            # A child whose creation we never saw, and a stranger's child.
+            await queue.put(
+                {"type": "session.text.delta", "data": {"sessionID": "ses_unknown"}}
+            )
+            await queue.put(
+                {
+                    "type": "session.created",
+                    "data": {"sessionID": "ses_other", "parentID": "ses_nobody"},
+                }
+            )
+            await queue.put({"type": "session.idle", "data": {"sessionID": "ses_parent"}})
+            # The parent's own idle is the very next thing it receives.
+            assert (await _next(parent))["type"] == "session.idle"
+
+    asyncio.run(scenario())
+
+
+def test_event_bus_drops_alias_on_delete_and_subscriber_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.opencode_bus import EventBus
+
+    queue = _install_bus_stream(monkeypatch)
+
+    async def scenario() -> None:
+        bus = EventBus()
+        async with bus.subscribe("ses_parent") as parent:
+            await queue.put(
+                {"type": "session.created", "data": {"sessionID": "ses_child", "parentID": "ses_parent"}}
+            )
+            assert (await _next(parent))["type"] == "session.created"
+
+            # Deleted aliases are dropped before routing, so the parent does
+            # not receive the deletion and later child events are dropped.
+            await queue.put({"type": "session.deleted", "data": {"sessionID": "ses_child"}})
+            await queue.put({"type": "session.text.delta", "data": {"sessionID": "ses_child"}})
+            await queue.put({"type": "session.idle", "data": {"sessionID": "ses_parent"}})
+            assert (await _next(parent))["type"] == "session.idle"
+
+        assert bus._children == {}
+
+        # Closing the parent's subscriber drops the aliases it owned.
+        async with bus.subscribe("ses_parent"):
+            await queue.put(
+                {"type": "session.created", "data": {"sessionID": "ses_child", "parentID": "ses_parent"}}
+            )
+        assert bus._children == {}
+
+    asyncio.run(scenario())
