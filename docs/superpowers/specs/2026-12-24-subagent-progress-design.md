@@ -69,9 +69,11 @@ leaving the conversation.
   subagents.
 - `GET /api/session?parentID=` exists and can backfill children, but is not
   required for the live path.
-- The tool is named `task` on the current server build and `subagent` in the
-  packaged agent prompts. Only the fallback path depends on the name, and it
-  must match both.
+- The runtime tool name differs by build: `subagent` on the current server,
+  `task` on older ones (both observed). Only the fallback path depends on the
+  name, and it must match both. Its input is
+  `{agent | subagent_type, description, prompt}`, plus `sessionID` when the
+  call continues an existing child.
 - `opencode_tool_calls` is keyed by `(thread_id, tool_call_id)` and returned on
   every thread load (`backend/app/services/opencode_state.py`), so child calls
   must not be written there.
@@ -106,17 +108,16 @@ is the whole point.
 `EVENT_TYPES`. `session.idle` is already requested.
 
 **2. Bus routing.** `EventBus` keeps `_children: dict[str, str]` mapping a
-child session id to its parent, plus a bounded cache of child metadata
-(`agent`, `title`).
+child session id to its parent.
 
-- On `session.created`: if `data.parentID` is present and resolves (directly or
-  transitively) to a session with a live subscriber, record the alias and
-  deliver the event to that subscriber. Sessions with no matching subscriber
-  are ignored, so unrelated sessions on the shared server cost nothing.
-- On routing: resolve `data.sessionID` through `_children` (following at most a
-  few hops, with a visited guard) before matching subscribers.
+- On `session.created`: if `data.parentID` names a session with a live
+  subscriber, record the alias. Sessions with no matching subscriber are
+  ignored, so unrelated sessions on the shared server cost nothing.
+- On routing: a subscriber receives an event when its session is the event's
+  session, or the event's **direct** parent. No transitive resolution: a
+  grandchild is never routed, which is what keeps the drawer one level deep.
 - On `session.deleted`, and when a subscriber closes, drop that session's
-  aliases and any descendants' aliases.
+  aliases.
 - The alias map is capped; on overflow the oldest entries are dropped. A
   dropped alias degrades to today's behavior (child events ignored), never to
   misrouting.
@@ -127,13 +128,22 @@ parent from child without extra annotation.
 **3. Translation.** In `stream_run`, branch on `event_session`:
 
 - `event_session == session_id`: existing parent path, unchanged.
-- otherwise (the bus only delivers children of this session): child path.
+- otherwise (the bus only delivers direct children of this session): child
+  path.
 
 The branch goes immediately after `event_session` is resolved and **before**
 compaction handling. Otherwise a subagent's own compaction would be surfaced as
 the parent's compaction block. Child `session.usage.updated` events are ignored
 by the child path: writing a child's cumulative cost through
 `upsert_usage(thread_id, …)` would overwrite the parent's usage row.
+
+`session.tool.input.started` keeps recording tool names before the branch, so
+child tool rows are labelled too.
+
+**3a. Nested subagents.** A grandchild's own events are dropped by the bus.
+Its spawn is still visible: the child's `subagent` tool call arrives as an
+ordinary child tool event and renders as a `SUBAGENT_TOOL` row inside the
+child's card.
 
 Child path emits:
 
@@ -194,15 +204,29 @@ the existing cards. Status colour comes from the existing variables
 
 Summary line becomes `Activity · 2 subagents · 6 tool calls · running`.
 
-**4. Fallback.** When no subagent cards exist for the run, `task`/`subagent`
+**4. Fallback.** When no subagent cards exist for the run, `subagent`/`task`
 tool calls render as a labelled row built from their input
-(`subagent_type · description · status`) instead of raw JSON. When subagent
-cards exist, the corresponding raw cards are hidden to avoid duplicates.
+(`agent ?? subagent_type · description · status`) instead of raw JSON.
 
-**5. Accessibility.** Reuse the existing live-region announcement path in
-`ChatView` to announce each subagent start once (`Started librarian subagent:
-…`). Elapsed time uses `prefersReducedMotion` to decide between a ticking
-counter and a static start time.
+**4a. De-duplication join.** Nothing in `session.created` names the tool call
+that spawned the child, so the frontend joins them itself, in
+`frontend/src/lib/subagentJoin.ts`:
+
+1. Exact: when the tool call's input carries `sessionID` (a continuation call),
+   that is the child's id.
+2. Else match on the child's `title` beginning with the call's `description`,
+   and on `agent` when the session reported one.
+3. No confident match: show both. A wrong hide is worse than a duplicate.
+
+Only calls matched by rule 1 or 2 are hidden while their card is present. The
+join is recomputed from state on render, so it needs no extra bookkeeping.
+
+**5. Accessibility.** The drawer renders its own `sr-only` `role="status"`
+`aria-live="polite"` line and announces each subagent start once (`Started
+librarian subagent: …`). It stays self-contained rather than reaching into
+`ChatView`'s live region. Elapsed time uses `prefersReducedMotion()`
+(`frontend/src/lib/reducedMotion.ts`) to decide between a ticking counter and a
+static start time.
 
 ## Testing
 
@@ -227,9 +251,9 @@ counter and a static start time.
 - **Ordering** — child activity is expected to follow `session.created` on the
   same stream. If a child event arrives before its alias is known, it is
   dropped, which is today's behavior.
-- **Deep nesting** — subagents spawning subagents are resolved transitively;
-  the visited guard prevents cycles. The drawer shows only first-level children
-  as cards; deeper activity appears inside its parent's tool list.
+- **Nested subagents** — a grandchild's own activity is not shown; only its
+  spawn appears as a tool row inside its parent's card. Accepted for this
+  round.
 - **Reconnect** — live-only by design: a reload mid-run loses subagent cards
   but keeps the parent `task` card from persisted state.
 - **Naming** — the fallback path matches both `task` and `subagent`; the live
