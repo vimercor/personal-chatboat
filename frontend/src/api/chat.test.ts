@@ -145,4 +145,25 @@ describe('SSE chunk parser', () => {
       { type: 'COMPACTION_FAILED', message: 'boom' },
     ])
   })
+
+  it('test_parses_subagent_events', () => {
+    const evs = events([
+      'event: SUBAGENT_START\ndata: {"subagentId":"ses_c","agent":"librarian","title":"Research"}\n\n',
+      'event: SUBAGENT_TOOL\ndata: {"subagentId":"ses_c","toolCallId":"c1","name":"read","status":"running","input":{"path":"a.ts"}}\n\n',
+      'event: SUBAGENT_END\ndata: {"subagentId":"ses_c","status":"success"}\n\n',
+    ])
+
+    expect(evs).toEqual([
+      { type: 'SUBAGENT_START', subagentId: 'ses_c', agent: 'librarian', title: 'Research' },
+      {
+        type: 'SUBAGENT_TOOL',
+        subagentId: 'ses_c',
+        toolCallId: 'c1',
+        name: 'read',
+        status: 'running',
+        input: { path: 'a.ts' },
+      },
+      { type: 'SUBAGENT_END', subagentId: 'ses_c', status: 'success' },
+    ])
+  })
 })

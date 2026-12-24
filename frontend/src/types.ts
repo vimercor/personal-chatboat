@@ -70,6 +70,20 @@ export interface ToolCall {
   created_at?: string
 }
 
+export type SubagentStatus = 'running' | 'success' | 'failed' | 'interrupted'
+
+/** One subagent child session, live for the duration of the run. */
+export interface SubagentRun {
+  id: string
+  agent: string
+  title: string
+  status: SubagentStatus
+  /** Epoch milliseconds, for the elapsed counter. */
+  startedAt: number
+  endedAt?: number
+  calls: ToolCall[]
+}
+
 export type PermissionDecision = 'once' | 'always' | 'reject'
 
 export interface Usage {
@@ -174,6 +188,22 @@ export type ChatEvent =
       status: 'success' | 'failed'
       output?: unknown
       error?: unknown
+    }
+  | { type: 'SUBAGENT_START'; subagentId: string; agent: string; title: string }
+  | {
+      type: 'SUBAGENT_TOOL'
+      subagentId: string
+      toolCallId: string
+      name: string
+      status: ToolCallStatus
+      input?: unknown
+      output?: unknown
+      error?: unknown
+    }
+  | {
+      type: 'SUBAGENT_END'
+      subagentId: string
+      status: 'success' | 'failed' | 'interrupted'
     }
   | {
       type: 'PERMISSION_REQUEST'
