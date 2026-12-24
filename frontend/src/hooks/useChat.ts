@@ -16,6 +16,7 @@ import {
 } from '../api/opencode'
 import { getMessages } from '../api/threads'
 import { mergeCompaction } from '../lib/compaction'
+import { closeRunning, endRun, startRun, upsertTool } from '../lib/subagentView'
 import type {
   ChatEvent,
   Compaction,
@@ -25,6 +26,7 @@ import type {
   Message,
   PermissionDecision,
   PermissionRequest,
+  SubagentRun,
   ToolCall,
   Usage,
 } from '../types'
@@ -32,6 +34,7 @@ import type {
 export interface UseChatResult {
   messages: Message[]
   toolCalls: ToolCall[]
+  subagents: SubagentRun[]
   reasoning: string
   permissions: PermissionRequest[]
   forms: FormRequest[]
@@ -71,6 +74,7 @@ export function useChat(
 ): UseChatResult {
   const [messages, setMessages] = useState<Message[]>([])
   const [toolCalls, setToolCalls] = useState<ToolCall[]>([])
+  const [subagents, setSubagents] = useState<SubagentRun[]>([])
   const [reasoning, setReasoning] = useState('')
   const [permissions, setPermissions] = useState<PermissionRequest[]>([])
   const [forms, setForms] = useState<FormRequest[]>([])
@@ -92,6 +96,7 @@ export function useChat(
     setIsStreaming(false)
     setError(null)
     setToolCalls([])
+    setSubagents([])
     setReasoning('')
     setPermissions([])
     setForms([])
@@ -211,6 +216,12 @@ export function useChat(
                   : call,
               ),
             )
+          } else if (event.type === 'SUBAGENT_START') {
+            setSubagents((prev) => startRun(prev, event, Date.now()))
+          } else if (event.type === 'SUBAGENT_TOOL') {
+            setSubagents((prev) => upsertTool(prev, event))
+          } else if (event.type === 'SUBAGENT_END') {
+            setSubagents((prev) => endRun(prev, event, Date.now()))
           } else if (event.type === 'PERMISSION_REQUEST') {
             setPermissions((prev) =>
               prev.some((request) => request.id === event.requestId)
@@ -316,6 +327,12 @@ export function useChat(
         } else {
           setError(err instanceof Error ? err.message : 'Chat stream failed')
         }
+      } finally {
+        // The run is over however it ended (finished, errored, aborted, or the
+        // thread switched): no child card may be left reading `running`.
+        if (threadIdRef.current === streamThreadId) {
+          setSubagents((prev) => closeRunning(prev, Date.now()))
+        }
       }
     },
     [threadId],
@@ -338,6 +355,7 @@ export function useChat(
       setError(null)
       setReasoning('')
       setToolCalls([])
+      setSubagents([])
       setPermissions([])
       setForms([])
       setIsStreaming(true)
@@ -554,6 +572,7 @@ export function useChat(
   return {
     messages,
     toolCalls,
+    subagents,
     reasoning,
     permissions,
     forms,

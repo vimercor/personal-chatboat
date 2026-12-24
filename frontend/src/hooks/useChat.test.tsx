@@ -673,4 +673,76 @@ describe('useChat', () => {
     const { result } = renderHook(() => useChat(1, 'opencode'))
     await waitFor(() => expect(result.current.compaction?.summary).toBe('from server'))
   })
+
+  it('test_subagent_events_build_runs', async () => {
+    vi.mocked(streamChat).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        { type: 'SUBAGENT_START', subagentId: 'ses_c', agent: 'librarian', title: 'Research' },
+        { type: 'SUBAGENT_TOOL', subagentId: 'ses_c', toolCallId: 'c1', name: 'read', status: 'running' },
+        { type: 'SUBAGENT_TOOL', subagentId: 'ses_c', toolCallId: 'c1', name: 'read', status: 'success', output: 'ok' },
+        { type: 'SUBAGENT_END', subagentId: 'ses_c', status: 'success' },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await result.current.send('hi there')
+    })
+
+    expect(result.current.subagents).toHaveLength(1)
+    const [subagent] = result.current.subagents
+    expect(subagent.id).toBe('ses_c')
+    expect(subagent.status).toBe('success')
+    expect(subagent.endedAt).toBeTypeOf('number')
+    expect(subagent.calls).toEqual([
+      expect.objectContaining({ id: 'c1', name: 'read', status: 'success', output: 'ok' }),
+    ])
+  })
+
+  it('test_stream_end_marks_running_subagents_interrupted', async () => {
+    vi.mocked(streamChat).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        { type: 'SUBAGENT_START', subagentId: 'ses_c', agent: 'librarian', title: 'Research' },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await result.current.send('hi there')
+    })
+
+    expect(result.current.subagents[0].status).toBe('interrupted')
+  })
+
+  it('test_send_resets_previous_subagents', async () => {
+    vi.mocked(streamChat).mockImplementationOnce(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        { type: 'SUBAGENT_START', subagentId: 'ses_c', agent: 'librarian', title: 'Research' },
+        { type: 'SUBAGENT_END', subagentId: 'ses_c', status: 'success' },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+    vi.mocked(streamChat).mockImplementationOnce(() =>
+      gen([{ type: 'RUN_STARTED', runId: 'r2' }, { type: 'RUN_FINISHED', runId: 'r2' }]),
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await result.current.send('first')
+    })
+    expect(result.current.subagents).toHaveLength(1)
+
+    await act(async () => {
+      await result.current.send('second')
+    })
+    expect(result.current.subagents).toEqual([])
+  })
 })

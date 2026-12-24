@@ -51,6 +51,7 @@ function makeChat(
   return {
     messages,
     toolCalls: [],
+    subagents: [],
     reasoning: '',
     permissions: [],
     forms: [],
