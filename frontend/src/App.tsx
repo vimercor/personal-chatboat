@@ -920,6 +920,7 @@ export default function App() {
         <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
           <ActivityDrawer
             calls={currentRunCalls(chat.toolCalls, chat.messages)}
+            subagents={chat.subagents}
             onOpenFile={engine === 'opencode' ? openFile : undefined}
             workspace={
               codeWorkspace?.threadId === activeThreadId
