@@ -98,8 +98,14 @@ def _tls_reason(exc: BaseException) -> str | None:
 
 
 async def validate_key(key: str, base_url: str) -> None:
-    """Ask the provider for its model list; raise ``ProviderKeyError`` on failure."""
-    url = f"{base_url.rstrip('/')}/models"
+    """Prove the key works; raise ``ProviderKeyError`` on failure.
+
+    OpenRouter's ``/models`` list answers 200 without a usable key, so a dead
+    key passed it and surfaced later as a chat-time 401. ``/key`` reports the
+    key's own account and rejects a revoked one. Other providers keep ``/models``.
+    """
+    root = base_url.rstrip("/")
+    url = f"{root}/key" if _is_openrouter(base_url) else f"{root}/models"
     try:
         response = httpx.get(
             url,

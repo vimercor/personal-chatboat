@@ -151,6 +151,50 @@ def test_put_reports_when_opencode_did_not_reload(
     assert response.json()["opencode_reloaded"] is False
 
 
+def test_validate_key_asks_openrouter_for_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, str] = {}
+
+    class Response:
+        status_code = 401
+
+    def fake_get(url: str, **_kwargs) -> Response:
+        seen["url"] = url
+        return Response()
+
+    monkeypatch.setattr(provider_key.httpx, "get", fake_get)
+
+    with pytest.raises(provider_key.ProviderKeyError) as exc:
+        asyncio.run(
+            provider_key.validate_key(
+                "sk-or-v1-abcdefgh", "https://openrouter.ai/api/v1"
+            )
+        )
+
+    # OpenRouter's model list is public, so a dead key passed it. /key is the
+    # endpoint that actually proves the key belongs to a live user.
+    assert seen["url"] == "https://openrouter.ai/api/v1/key"
+    assert "rejected this key" in exc.value.detail
+
+
+def test_validate_key_uses_models_for_other_providers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, str] = {}
+
+    class Response:
+        status_code = 200
+
+    def fake_get(url: str, **_kwargs) -> Response:
+        seen["url"] = url
+        return Response()
+
+    monkeypatch.setattr(provider_key.httpx, "get", fake_get)
+    asyncio.run(provider_key.validate_key("sk-abc", "https://api.deepseek.com"))
+    assert seen["url"] == "https://api.deepseek.com/models"
+
+
 def test_restart_opencode_waits_until_the_service_answers(tmp_path: Path) -> None:
     settings = _key_settings(tmp_path, setup_restart_opencode=True)
     restarts: list[str] = []
