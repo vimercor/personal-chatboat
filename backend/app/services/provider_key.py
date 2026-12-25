@@ -1,14 +1,16 @@
 """Provider key validation, persistence, and user-facing failure messages."""
 
+import asyncio
 import sqlite3
 import ssl
-import subprocess
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 
 from app.config import Settings
+from app.providers import opencode
 from app.services import app_settings
 
 
@@ -150,33 +152,98 @@ def _atomic_write(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
-def restart_opencode(settings: Settings) -> None:
-    """Apply the new OpenCode env without touching the app process."""
+async def restart_opencode(
+    settings: Settings,
+    *,
+    command: Callable[[], Awaitable[bool]] | None = None,
+    probe: Callable[[], Awaitable[bool]] | None = None,
+    deadline: float = 15.0,
+    interval: float = 0.5,
+) -> bool:
+    """Restart the OpenCode service and wait for it to answer again.
+
+    Returns True when the engine is back (or when this machine opted out of
+    managing it). The caller surfaces a False as "saved, but reload failed"
+    instead of letting the next chat fail with a bare 401.
+    """
     if not settings.setup_restart_opencode:
-        return
+        return True
+    restart = command or _systemctl_restart
     try:
-        subprocess.run(
-            ["systemctl", "--user", "restart", "opencode.service"],
-            check=False,
-            capture_output=True,
-            timeout=15,
+        started = await restart()
+    except OSError:
+        return False
+    if not started:
+        return False
+    health = probe or _probe_opencode
+    loop = asyncio.get_running_loop()
+    deadline_at = loop.time() + deadline
+    while loop.time() < deadline_at:
+        if await health():
+            return True
+        await asyncio.sleep(interval)
+    return False
+
+
+async def _systemctl_restart() -> bool:
+    """Restart the user unit; False when it is missing or fails."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "systemctl",
+            "--user",
+            "restart",
+            "opencode.service",
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
         )
-    except (OSError, subprocess.SubprocessError):
-        # Not fatal: the next boot or a manual restart applies the env.
-        pass
+    except OSError:
+        return False
+    try:
+        return await asyncio.wait_for(proc.wait(), timeout=15) == 0
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return False
 
 
-def store_key(conn: sqlite3.Connection, settings: Settings, key: str) -> None:
-    """Persist the key to the DB and both env files, then reload OpenCode."""
+async def _probe_opencode() -> bool:
+    """True once the registered OpenCode service answers again."""
+    try:
+        base_url, password = opencode._service()
+    except opencode.OpenCodeError:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(2.0)) as client:
+            response = await client.get(
+                f"{base_url}/api/info",
+                headers={"Authorization": opencode._auth_header(password)},
+            )
+    except httpx.HTTPError:
+        return False
+    return response.status_code == 200
+
+
+async def store_key(conn: sqlite3.Connection, settings: Settings, key: str) -> bool:
+    """Persist the key, reload OpenCode, and report whether it came back."""
     app_settings.set_openrouter_key(conn, key)
     write_env(settings.app_env_file, key)
     write_env(settings.opencode_env_file, key)
-    restart_opencode(settings)
+    _clear_models_cache()
+    return await restart_opencode(settings)
 
 
-def clear_key(conn: sqlite3.Connection, settings: Settings) -> None:
-    """Tombstone the key in the DB, blank both env files, reload OpenCode."""
+async def clear_key(conn: sqlite3.Connection, settings: Settings) -> bool:
+    """Tombstone the key, reload OpenCode, and report whether it came back."""
     app_settings.clear_openrouter_key(conn)
     clear_env(settings.app_env_file)
     clear_env(settings.opencode_env_file)
-    restart_opencode(settings)
+    _clear_models_cache()
+    return await restart_opencode(settings)
+
+
+def _clear_models_cache() -> None:
+    """Drop the catalogue cache so a provider switch refetches immediately."""
+    # Imported here: app.api.models imports this service indirectly.
+    from app.api.models import clear_cache
+
+    clear_cache()

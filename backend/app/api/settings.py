@@ -192,16 +192,22 @@ async def put_provider(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=exc.detail
         ) from exc
-    provider_key.store_key(conn, settings, key)
-    return _provider_status(key, settings.provider_base_url)
+    reloaded = await provider_key.store_key(conn, settings, key)
+    return {
+        **_provider_status(key, settings.provider_base_url),
+        "opencode_reloaded": reloaded,
+    }
 
 
 @router.delete("/provider")
-def delete_provider(request: Request, conn: Conn) -> dict[str, object]:
-    """Clear the stored key and blank the env files."""
+async def delete_provider(request: Request, conn: Conn) -> dict[str, object]:
+    """Clear the stored key, blank the env files, and reload OpenCode."""
     settings = request.app.state.settings
-    provider_key.clear_key(conn, settings)
-    return _provider_status("", settings.provider_base_url)
+    reloaded = await provider_key.clear_key(conn, settings)
+    return {
+        **_provider_status("", settings.provider_base_url),
+        "opencode_reloaded": reloaded,
+    }
 
 
 # -- Compaction model ---------------------------------------------------------

@@ -106,5 +106,5 @@ async def setup_key(
             detail=exc.detail,
         ) from exc
 
-    provider_key.store_key(conn, settings, key)
-    return {"configured": True}
+    reloaded = await provider_key.store_key(conn, settings, key)
+    return {"configured": True, "opencode_reloaded": reloaded}

@@ -1,5 +1,6 @@
 """Tests for the provider settings routes."""
 
+import asyncio
 import sqlite3
 from pathlib import Path
 
@@ -9,6 +10,16 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import create_app
 from app.services import app_settings, provider_key
+
+
+def _key_settings(tmp_path: Path, *, setup_restart_opencode: bool) -> Settings:
+    return Settings(
+        database_path=tmp_path / "db.sqlite3",
+        app_env_file=tmp_path / "app.env",
+        opencode_env_file=tmp_path / "opencode.env",
+        setup_restart_opencode=setup_restart_opencode,
+        provider_base_url="https://openrouter.ai/api/v1",
+    )
 
 
 @pytest.fixture
@@ -100,17 +111,138 @@ def test_put_stores_a_valid_key(client, monkeypatch: pytest.MonkeyPatch) -> None
     async def accept(key: str, base_url: str) -> None:
         return None
 
+    async def store(conn, cfg, key: str) -> bool:
+        stored.append(key)
+        return True
+
     monkeypatch.setattr(provider_key, "validate_key", accept)
-    monkeypatch.setattr(
-        provider_key, "store_key", lambda conn, cfg, key: stored.append(key)
-    )
+    monkeypatch.setattr(provider_key, "store_key", store)
 
     response = test_client.put(
         "/api/settings/provider", json={"key": "sk-or-v1-abcdefgh"}
     )
     assert response.status_code == 200
     assert response.json()["configured"] is True
+    assert response.json()["opencode_reloaded"] is True
     assert stored == ["sk-or-v1-abcdefgh"]
+
+
+def test_put_reports_when_opencode_did_not_reload(
+    client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test_client, _settings = client
+
+    async def accept(key: str, base_url: str) -> None:
+        return None
+
+    async def store(conn, cfg, key: str) -> bool:
+        return False
+
+    monkeypatch.setattr(provider_key, "validate_key", accept)
+    monkeypatch.setattr(provider_key, "store_key", store)
+
+    response = test_client.put(
+        "/api/settings/provider", json={"key": "sk-or-v1-abcdefgh"}
+    )
+    assert response.status_code == 200
+    assert response.json()["configured"] is True
+    # The save worked but the engine did not come back; the UI must be able to
+    # say so instead of letting the next chat fail with a bare 401.
+    assert response.json()["opencode_reloaded"] is False
+
+
+def test_restart_opencode_waits_until_the_service_answers(tmp_path: Path) -> None:
+    settings = _key_settings(tmp_path, setup_restart_opencode=True)
+    restarts: list[str] = []
+    answers = iter([False, False, True])
+
+    async def command() -> bool:
+        restarts.append("systemctl")
+        return True
+
+    async def probe() -> bool:
+        return next(answers, True)
+
+    ok = asyncio.run(
+        provider_key.restart_opencode(
+            settings, command=command, probe=probe, interval=0
+        )
+    )
+    assert ok is True
+    assert restarts == ["systemctl"]
+
+
+def test_restart_opencode_reports_a_failed_restart(tmp_path: Path) -> None:
+    settings = _key_settings(tmp_path, setup_restart_opencode=True)
+    probed = False
+
+    async def command() -> bool:
+        return False
+
+    async def probe() -> bool:
+        nonlocal probed
+        probed = True
+        return True
+
+    ok = asyncio.run(
+        provider_key.restart_opencode(settings, command=command, probe=probe)
+    )
+    assert ok is False
+    # A restart that never ran says nothing about health; don't pretend to check.
+    assert probed is False
+
+
+def test_restart_opencode_reports_a_timeout(tmp_path: Path) -> None:
+    settings = _key_settings(tmp_path, setup_restart_opencode=True)
+
+    async def command() -> bool:
+        return True
+
+    async def probe() -> bool:
+        return False
+
+    ok = asyncio.run(
+        provider_key.restart_opencode(
+            settings, command=command, probe=probe, deadline=0
+        )
+    )
+    assert ok is False
+
+
+def test_restart_opencode_is_not_attempted_when_disabled(tmp_path: Path) -> None:
+    settings = _key_settings(tmp_path, setup_restart_opencode=False)
+
+    async def command() -> bool:
+        raise AssertionError("must not restart when disabled")
+
+    ok = asyncio.run(provider_key.restart_opencode(settings, command=command))
+    assert ok is True
+
+
+def test_store_key_clears_the_model_catalogue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.api import models
+    from app.db import init_db
+
+    settings = _key_settings(tmp_path, setup_restart_opencode=False)
+    init_db(settings.database_path)
+    models._cache["https://openrouter.ai/api/v1"] = (0.0, [])
+    monkeypatch.setattr(models, "_cache", models._cache)
+
+    conn = sqlite3.connect(settings.database_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        ok = asyncio.run(provider_key.store_key(conn, settings, "sk-or-v1-abcdefgh"))
+    finally:
+        conn.close()
+
+    assert ok is True
+    # A provider switch must not keep serving the old catalogue for the TTL.
+    assert models._cache == {}
+    assert settings.opencode_env_file.read_text().strip() == (
+        "OPENROUTER_API_KEY=sk-or-v1-abcdefgh"
+    )
 
 
 def test_delete_clears_the_key(client) -> None:

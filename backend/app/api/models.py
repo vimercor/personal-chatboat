@@ -20,6 +20,11 @@ _CACHE_TTL_SECONDS = 300.0
 _cache: dict[str, tuple[float, list[dict[str, str]]]] = {}
 
 
+def clear_cache() -> None:
+    """Forget the catalogue so the next request refetches it."""
+    _cache.clear()
+
+
 def _provider_slug(base_url: str) -> str:
     """Derive a ``provider/`` prefix for bare model IDs from the base URL host."""
     if base_url.rstrip("/") == OPENROUTER_BASE_URL:

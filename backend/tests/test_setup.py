@@ -93,7 +93,7 @@ def test_stores_key_in_db_and_env_files(setup_client) -> None:
         "/api/setup/key", json={"key": key, "token": TOKEN}, headers=LOCAL
     )
     assert response.status_code == 200
-    assert response.json() == {"configured": True}
+    assert response.json() == {"configured": True, "opencode_reloaded": True}
 
     conn = sqlite3.connect(settings.database_path)
     conn.row_factory = sqlite3.Row
