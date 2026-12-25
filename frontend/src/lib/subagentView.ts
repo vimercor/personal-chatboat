@@ -86,32 +86,53 @@ export function closeRunning(runs: SubagentRun[], now: number): SubagentRun[] {
 /**
  * The tool calls that spawned a card we also render. Without this the drawer
  * would show the raw `subagent` row and the child card for the same work.
+ *
+ * The join is one-to-one: a call hidden behind a card must be that card's own
+ * spawn, never a sibling delegation whose description happens to prefix the
+ * same title. Longest description wins when several could match.
  */
 export function matchedCallIds(calls: ToolCall[], runs: SubagentRun[]): Set<string> {
   const matched = new Set<string>()
+  const claimedRuns = new Set<string>()
 
+  // Rule 1: a continuation call names the child session outright.
   for (const call of calls) {
     const input = inputRecord(call)
     if (!input) continue
-
-    // Rule 1: a continuation call names the child session outright.
     const sessionID = input.sessionID
-    if (typeof sessionID === 'string' && runs.some((run) => run.id === sessionID)) {
-      matched.add(call.id)
-      continue
-    }
+    if (typeof sessionID !== 'string') continue
+    const run = runs.find((item) => item.id === sessionID)
+    if (!run) continue
+    matched.add(call.id)
+    claimedRuns.add(run.id)
+  }
 
-    // Rule 2: the child's title begins with the call's description, and the
-    // agents agree whenever both sides name one.
+  // Rule 2: the child's title begins with the call's description, and the
+  // agents agree whenever both sides name one. Collect candidates first, then
+  // claim greedily by longest description so the match stays exclusive.
+  const candidates: { call: ToolCall; run: SubagentRun; description: string }[] = []
+  for (const call of calls) {
+    if (matched.has(call.id)) continue
+    const input = inputRecord(call)
+    if (!input) continue
     const description = input.description
     if (typeof description !== 'string' || !description) continue
     const agent = callAgent(input)
-    const hit = runs.some(
-      (run) =>
-        run.title.startsWith(description) &&
-        (!agent || !run.agent || run.agent === agent),
-    )
-    if (hit) matched.add(call.id)
+    for (const run of runs) {
+      if (claimedRuns.has(run.id)) continue
+      if (!run.title.startsWith(description)) continue
+      if (agent && run.agent && run.agent !== agent) continue
+      candidates.push({ call, run, description })
+    }
+  }
+  candidates.sort((a, b) => b.description.length - a.description.length)
+
+  const claimedCalls = new Set<string>()
+  for (const { call, run } of candidates) {
+    if (claimedCalls.has(call.id) || claimedRuns.has(run.id)) continue
+    claimedCalls.add(call.id)
+    claimedRuns.add(run.id)
+    matched.add(call.id)
   }
 
   return matched

@@ -150,6 +150,17 @@ describe('subagentView', () => {
     expect(matchedCallIds(calls, runs)).toEqual(new Set(['t1', 't2']))
   })
 
+  it('test_matched_call_ids_is_one_to_one_on_prefix_descriptions', () => {
+    // Both descriptions prefix the same title. Only the longer one may claim
+    // the card; hiding the other would make that delegation disappear.
+    const calls: ToolCall[] = [
+      { id: 't1', name: 'subagent', status: 'running', input: { description: 'Research' } },
+      { id: 't2', name: 'subagent', status: 'running', input: { description: 'Research more' } },
+    ]
+    const runs = [run({ id: 'ses_a', title: 'Research more deeply' })]
+    expect(matchedCallIds(calls, runs)).toEqual(new Set(['t2']))
+  })
+
   it('test_subagent_label_reads_either_agent_key', () => {
     expect(
       subagentLabel({

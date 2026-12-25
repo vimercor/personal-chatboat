@@ -202,4 +202,26 @@ describe('ActivityDrawer subagents', () => {
       'Started general subagent: List valid model IDs',
     )
   })
+
+  it('test_reduced_motion_shows_a_static_start_time_not_a_frozen_zero', async () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn(() => ({ matches: true })),
+    })
+    try {
+      const user = userEvent.setup()
+      render(<ActivityDrawer calls={[]} subagents={[subagent]} />)
+      await user.click(screen.getByRole('button', { name: /activity/i }))
+      const panel = document.getElementById('activity-panel') as HTMLElement
+      const card = within(panel).getByText(/general · List valid model IDs · running · /)
+      const start = new Date(subagent.startedAt).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+      expect(card.textContent).toContain(start)
+      expect(card.textContent).not.toContain('0:00')
+    } finally {
+      delete (window as { matchMedia?: unknown }).matchMedia
+    }
+  })
 })

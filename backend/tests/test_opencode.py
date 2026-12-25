@@ -3343,10 +3343,13 @@ def test_event_bus_drops_alias_on_delete_and_subscriber_close(
         assert bus._children == {}
 
         # Closing the parent's subscriber drops the aliases it owned.
-        async with bus.subscribe("ses_parent"):
+        async with bus.subscribe("ses_parent") as parent:
             await queue.put(
                 {"type": "session.created", "data": {"sessionID": "ses_child", "parentID": "ses_parent"}}
             )
+            # Await delivery so the alias is definitely recorded before the
+            # subscriber closes; otherwise this assertion proves nothing.
+            assert (await _next(parent))["type"] == "session.created"
         assert bus._children == {}
 
     asyncio.run(scenario())

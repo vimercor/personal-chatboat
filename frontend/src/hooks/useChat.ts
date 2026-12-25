@@ -142,6 +142,8 @@ export function useChat(
       // A run may produce several assistant rows (OpenCode multi-block or
       // multi-message turns). Rows are keyed by the backend's messageId, so
       // repeated starts are idempotent and each block updates its own row.
+      // Redo/edit/command reuse this stream, so clear the previous run's cards.
+      setSubagents([])
       try {
         for await (const event of stream) {
           // Stale stream (thread switched): stop touching state entirely.

@@ -29,14 +29,20 @@ export function ActivityDrawer({
   // One announcement per child; a re-render must not repeat it.
   const announced = useRef<Set<string>>(new Set())
   const [announcement, setAnnouncement] = useState('')
+  // Reduced motion asks for a static start time instead of a live counter.
+  const reducedMotion = prefersReducedMotion()
 
   const running =
     calls.some((call) => call.status === 'running') ||
     subagents.some((run) => run.status === 'running')
 
-  // The run is over (or the thread switched); the next run starts collapsed.
+  // The run is over (or the thread switched); the next run starts collapsed
+  // and may announce its children again.
   useEffect(() => {
-    if (calls.length === 0 && subagents.length === 0) setExpanded(false)
+    if (calls.length === 0 && subagents.length === 0) {
+      setExpanded(false)
+      announced.current.clear()
+    }
   }, [calls.length, subagents.length])
 
   // Keep the elapsed counters ticking, but only when something is running and
@@ -102,7 +108,7 @@ export function ActivityDrawer({
           className="flex max-h-[40vh] flex-col gap-[var(--space-2)] overflow-y-auto px-[var(--space-3)] pb-[var(--space-3)]"
         >
           {subagents.map((run) => (
-            <SubagentCard key={run.id} run={run} now={now} />
+            <SubagentCard key={run.id} run={run} now={now} reducedMotion={reducedMotion} />
           ))}
           {visible.map((call) => (
             <ToolCallCard
@@ -119,16 +125,39 @@ export function ActivityDrawer({
 }
 
 /** One child session: who it is, what it was asked, how long it has run. */
-function SubagentCard({ run, now }: { run: SubagentRun; now: number }) {
+function SubagentCard({
+  run,
+  now,
+  reducedMotion,
+}: {
+  run: SubagentRun
+  now: number
+  reducedMotion: boolean
+}) {
   const header = [run.agent, run.title].filter(Boolean).join(' · ')
+  // Ended runs show their duration; a running one ticks, unless reduced motion
+  // asks for the wall-clock start instead of a moving number.
+  const time =
+    run.endedAt !== undefined
+      ? formatElapsed(run.startedAt, run.endedAt)
+      : reducedMotion
+        ? new Date(run.startedAt).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : formatElapsed(run.startedAt, now)
+  const failure = run.status === 'failed'
   return (
     <div
       className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-sm"
       style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
     >
       <details>
-        <summary className="cursor-pointer" style={{ color: 'var(--ink)' }}>
-          {header} · {run.status} · {formatElapsed(run.startedAt, run.endedAt ?? now)}
+        <summary
+          className="cursor-pointer"
+          style={{ color: failure ? 'var(--accent)' : 'var(--ink)' }}
+        >
+          {header} · {run.status} · {time}
         </summary>
         {run.calls.map((call) => (
           <div
