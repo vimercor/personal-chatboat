@@ -16,7 +16,12 @@ export function ProviderSettings() {
   const [key, setKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [warning, setWarning] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  const reloadWarning = (what: string) =>
+    `${what}, but OpenCode did not reload. Retry in a moment; if it persists ` +
+    'run `systemctl --user restart opencode.service`.'
 
   useEffect(() => {
     let cancelled = false
@@ -39,11 +44,16 @@ export function ProviderSettings() {
     setBusy(true)
     setError(null)
     setNotice(null)
+    setWarning(null)
     try {
       const value = await saveProviderKey(key.trim())
       setStatus(value)
       setKey('')
-      setNotice('Saved')
+      if (value.opencode_reloaded === false) {
+        setWarning(reloadWarning('Key saved'))
+      } else {
+        setNotice('Saved')
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not save the key')
     } finally {
@@ -55,10 +65,15 @@ export function ProviderSettings() {
     setBusy(true)
     setError(null)
     setNotice(null)
+    setWarning(null)
     try {
       const value = await removeProviderKey()
       setStatus(value)
-      setNotice('Key removed')
+      if (value.opencode_reloaded === false) {
+        setWarning(reloadWarning('Key cleared'))
+      } else {
+        setNotice('Key removed')
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not remove the key')
     } finally {
@@ -99,6 +114,7 @@ export function ProviderSettings() {
             setKey(event.target.value)
             setNotice(null)
             setError(null)
+            setWarning(null)
           }}
           placeholder="Paste the provider API key"
         />
@@ -125,6 +141,11 @@ export function ProviderSettings() {
         {notice && (
           <span role="status" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
             {notice}
+          </span>
+        )}
+        {warning && (
+          <span role="status" className="text-xs" style={{ color: 'var(--accent)' }}>
+            {warning}
           </span>
         )}
         {error && (

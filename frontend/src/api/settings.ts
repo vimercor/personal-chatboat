@@ -70,6 +70,8 @@ export interface ProviderStatus {
   configured: boolean
   /** Masked hint (last four characters) or dots; never the full key. */
   hint: string
+  /** Absent on older backends; false means OpenCode did not come back. */
+  opencode_reloaded?: boolean
 }
 
 export function getProvider(): Promise<ProviderStatus> {

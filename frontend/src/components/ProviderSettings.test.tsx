@@ -61,6 +61,26 @@ describe('ProviderSettings', () => {
     expect(await screen.findByText('Saved')).toBeTruthy()
   })
 
+  it('warns when the engine did not reload after a save', async () => {
+    vi.mocked(saveProviderKey).mockResolvedValue({
+      base_url: OPENROUTER,
+      configured: true,
+      hint: '…efgh',
+      opencode_reloaded: false,
+    })
+    const user = userEvent.setup()
+    render(<ProviderSettings />)
+
+    await screen.findByText(OPENROUTER)
+    await user.type(screen.getByLabelText(/api key/i), 'sk-or-v1-abcdefgh')
+    await user.click(screen.getByRole('button', { name: /save & test/i }))
+
+    const status = await screen.findByRole('status')
+    expect(status.textContent).toContain('OpenCode did not reload')
+    // A bare "Saved" would hide why the next chat is about to fail.
+    expect(screen.queryByText('Saved')).toBeNull()
+  })
+
   it('shows the provider error verbatim when saving fails', async () => {
     vi.mocked(saveProviderKey).mockRejectedValue(
       new Error(
