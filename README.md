@@ -67,6 +67,15 @@ The Enhance model and instruction are editable at runtime in **Settings →
 Enhance** (stored in SQLite; no restart needed). Until you save overrides there,
 the model comes from `ENHANCE_MODEL` and the instruction is the built-in default.
 
+**The key becomes database state on first run.** The first-run wizard (or any
+save in **Settings → Provider**) stores `OPENROUTER_API_KEY` in SQLite and copies
+it into `~/.config/personal-chatbot/opencode.env`, then restarts
+`opencode.service` and waits for it to answer. From then on the stored value
+wins over `.env`: editing `.env` later changes nothing, and the dev backend does
+not even re-read it (`--reload-dir app` only). To change the key, use
+**Settings → Provider**. If a save reports that OpenCode did not reload, retry
+once; if it persists, run `systemctl --user restart opencode.service`.
+
 ## Run the backend
 
 ```sh
