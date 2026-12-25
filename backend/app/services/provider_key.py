@@ -11,7 +11,7 @@ import httpx
 
 from app.config import Settings
 from app.providers import opencode
-from app.services import app_settings
+from app.services import app_settings, opencode_credentials
 
 
 class ProviderKeyError(Exception):
@@ -230,21 +230,27 @@ async def _probe_opencode() -> bool:
 
 
 async def store_key(conn: sqlite3.Connection, settings: Settings, key: str) -> bool:
-    """Persist the key, reload OpenCode, and report whether it came back."""
+    """Persist the key, sync OpenCode's credential, and say whether it works."""
     app_settings.set_openrouter_key(conn, key)
     write_env(settings.app_env_file, key)
     write_env(settings.opencode_env_file, key)
     _clear_models_cache()
-    return await restart_opencode(settings)
+    # OpenCode keeps its own credential store and it wins over the env file, so
+    # writing only the env leaves a stale key that fails with provider.auth.
+    credential_ok = await opencode_credentials.set_openrouter_key(key)
+    reloaded = await restart_opencode(settings)
+    return credential_ok and reloaded
 
 
 async def clear_key(conn: sqlite3.Connection, settings: Settings) -> bool:
-    """Tombstone the key, reload OpenCode, and report whether it came back."""
+    """Tombstone the key, drop OpenCode's credential, and reload it."""
     app_settings.clear_openrouter_key(conn)
     clear_env(settings.app_env_file)
     clear_env(settings.opencode_env_file)
     _clear_models_cache()
-    return await restart_opencode(settings)
+    credential_ok = await opencode_credentials.clear_openrouter_keys()
+    reloaded = await restart_opencode(settings)
+    return credential_ok and reloaded
 
 
 def _clear_models_cache() -> None:

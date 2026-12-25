@@ -263,6 +263,86 @@ def test_restart_opencode_is_not_attempted_when_disabled(tmp_path: Path) -> None
     assert ok is True
 
 
+def test_store_key_syncs_the_opencode_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.db import init_db
+
+    settings = _key_settings(tmp_path, setup_restart_opencode=False)
+    init_db(settings.database_path)
+    seen: list[str] = []
+
+    async def set_credential(key: str) -> bool:
+        seen.append(key)
+        return True
+
+    monkeypatch.setattr(
+        provider_key.opencode_credentials, "set_openrouter_key", set_credential
+    )
+    conn = sqlite3.connect(settings.database_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        ok = asyncio.run(provider_key.store_key(conn, settings, "sk-or-v1-abcdefgh"))
+    finally:
+        conn.close()
+
+    assert ok is True
+    assert seen == ["sk-or-v1-abcdefgh"]
+
+
+def test_store_key_reports_false_when_the_credential_cannot_be_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.db import init_db
+
+    settings = _key_settings(tmp_path, setup_restart_opencode=False)
+    init_db(settings.database_path)
+
+    async def fail(key: str) -> bool:
+        return False
+
+    monkeypatch.setattr(
+        provider_key.opencode_credentials, "set_openrouter_key", fail
+    )
+    conn = sqlite3.connect(settings.database_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        ok = asyncio.run(provider_key.store_key(conn, settings, "sk-or-v1-abcdefgh"))
+    finally:
+        conn.close()
+
+    # A key that reached the env file but not OpenCode will 401 on the next
+    # chat, so the save must not claim success.
+    assert ok is False
+
+
+def test_clear_key_removes_the_opencode_credential(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.db import init_db
+
+    settings = _key_settings(tmp_path, setup_restart_opencode=False)
+    init_db(settings.database_path)
+    called = []
+
+    async def clear() -> bool:
+        called.append(True)
+        return True
+
+    monkeypatch.setattr(
+        provider_key.opencode_credentials, "clear_openrouter_keys", clear
+    )
+    conn = sqlite3.connect(settings.database_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        ok = asyncio.run(provider_key.clear_key(conn, settings))
+    finally:
+        conn.close()
+
+    assert ok is True
+    assert called == [True]
+
+
 def test_store_key_clears_the_model_catalogue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -271,6 +351,11 @@ def test_store_key_clears_the_model_catalogue(
 
     settings = _key_settings(tmp_path, setup_restart_opencode=False)
     init_db(settings.database_path)
+
+    async def ok(key: str) -> bool:
+        return True
+
+    monkeypatch.setattr(provider_key.opencode_credentials, "set_openrouter_key", ok)
     models._cache["https://openrouter.ai/api/v1"] = (0.0, [])
     monkeypatch.setattr(models, "_cache", models._cache)
 
@@ -289,8 +374,15 @@ def test_store_key_clears_the_model_catalogue(
     )
 
 
-def test_delete_clears_the_key(client) -> None:
+def test_delete_clears_the_key(client, monkeypatch: pytest.MonkeyPatch) -> None:
     test_client, settings = client
+
+    async def ok() -> bool:
+        return True
+
+    monkeypatch.setattr(
+        provider_key.opencode_credentials, "clear_openrouter_keys", ok
+    )
     conn = sqlite3.connect(settings.database_path)
     conn.row_factory = sqlite3.Row
     try:
