@@ -8,6 +8,9 @@ export default defineConfig({
   server: {
     // Fixed dev port; `/api` is forwarded to the local backend only.
     // No other host is referenced anywhere in this config.
+    // Listen on both stacks: browsers often try `::1` for `localhost` first,
+    // and an IPv4-only bind makes the page look dead.
+    host: true,
     port: 5173,
     strictPort: true,
     proxy: {
