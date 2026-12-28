@@ -5,7 +5,12 @@ import logging
 import sqlite3
 from pathlib import Path
 
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import Settings
 from app.db import init_db
+from app.main import create_app
 from app.services import data_dir
 from app.services.data_dir import (
     MANIFEST_SCHEMA,
@@ -118,6 +123,20 @@ def _counts(path: Path) -> tuple[int, int]:
         )
 
 
+def _add_thread(path: Path, title: str) -> None:
+    """Insert one agent-1 thread and one message into the database at *path*."""
+    with sqlite3.connect(path) as conn:
+        cursor = conn.execute(
+            "INSERT INTO threads (agent_id, title, created_at) VALUES (1, ?, '2026-01-01')",
+            (title,),
+        )
+        conn.execute(
+            "INSERT INTO messages (thread_id, role, content, status, created_at)"
+            " VALUES (?, 'user', 'hello', 'complete', '2026-01-01')",
+            (cursor.lastrowid,),
+        )
+
+
 def test_adopt_copies_rows_and_keeps_source(tmp_path):
     legacy = tmp_path / "app.sqlite3"
     init_db(legacy)
@@ -141,24 +160,30 @@ def test_adopt_checkpoints_wal_first(tmp_path):
     legacy = tmp_path / "app.sqlite3"
     init_db(legacy)
     holder = sqlite3.connect(legacy)
-    holder.execute("PRAGMA journal_mode=WAL")
-    holder.execute(
-        "INSERT INTO threads (agent_id, title, created_at) VALUES (1, 'wal', '2026-01-01')"
-    )
-    holder.commit()
-    assert Path(f"{legacy}-wal").exists()  # pages really are in the WAL
-    target = tmp_path / "data" / "app.sqlite3"
-    assert adopt_legacy_database(target, legacy) is True
-    assert legacy.exists()
-    assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "wal"
-    holder.close()
+    try:
+        holder.execute("PRAGMA journal_mode=WAL")
+        holder.execute("PRAGMA wal_autocheckpoint=0")
+        holder.execute(
+            "INSERT INTO threads (agent_id, title, created_at) VALUES (1, 'wal', '2026-01-01')"
+        )
+        holder.commit()
+        wal = Path(f"{legacy}-wal")
+        assert wal.exists() and wal.stat().st_size > 0  # pages really stay in the WAL
+        target = tmp_path / "data" / "app.sqlite3"
+        assert adopt_legacy_database(target, legacy) is True
+        assert legacy.exists()
+        assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "wal"
+        assert wal.stat().st_size == 0  # adoption checkpointed the WAL
+    finally:
+        holder.close()
 
 
 def test_adopt_keeps_original_when_verification_fails(tmp_path, monkeypatch):
     legacy = tmp_path / "app.sqlite3"
     init_db(legacy)
+    _add_thread(legacy, "kept")
     target = tmp_path / "data" / "app.sqlite3"
-    monkeypatch.setattr(data_dir, "_row_counts", lambda _p: (1, 0))
+    monkeypatch.setattr(data_dir, "_row_counts", lambda _p: (2, 0))
     assert adopt_legacy_database(target, legacy) is False
     assert legacy.exists()
     assert not target.exists()
@@ -168,6 +193,7 @@ def test_adopt_keeps_original_when_verification_fails(tmp_path, monkeypatch):
 def test_adopt_replaces_a_stale_temp_file(tmp_path):
     legacy = tmp_path / "app.sqlite3"
     init_db(legacy)
+    _add_thread(legacy, "kept")
     target = tmp_path / "data" / "app.sqlite3"
     stale = Path(f"{target}.adopting")
     stale.parent.mkdir(parents=True)
@@ -181,18 +207,87 @@ def test_adopt_replaces_a_stale_temp_file(tmp_path):
 def test_adopt_leaves_no_temp_file_on_success(tmp_path):
     legacy = tmp_path / "app.sqlite3"
     init_db(legacy)
+    _add_thread(legacy, "kept")
     target = tmp_path / "data" / "app.sqlite3"
     assert adopt_legacy_database(target, legacy) is True
     assert not Path(f"{target}.adopting").exists()
 
 
-def test_adopt_is_skipped_when_target_exists(tmp_path):
+def test_adopt_is_skipped_when_target_has_rows(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    _add_thread(legacy, "legacy")
+    target = tmp_path / "data" / "app.sqlite3"
+    target.parent.mkdir()
+    init_db(target)
+    _add_thread(target, "target")
+    before = (_counts(target), _counts(legacy))
+    assert adopt_legacy_database(target, legacy) is False
+    assert (_counts(target), _counts(legacy)) == before
+    assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "target"
+    assert legacy.exists()
+
+
+def test_adopt_into_empty_target_retries_and_keeps_target_settings(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    _add_thread(legacy, "legacy")
+    target = tmp_path / "data" / "app.sqlite3"
+    target.parent.mkdir()
+    init_db(target)
+    with sqlite3.connect(target) as conn:
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)"
+            " VALUES ('theme', 'dark', '2026-01-01')"
+        )
+    assert _counts(target) == (0, 0)
+    assert adopt_legacy_database(target, legacy) is True
+    assert _counts(target) == _counts(legacy) == (1, 1)
+    assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "legacy"
+    assert (
+        sqlite3.connect(target)
+        .execute("SELECT value FROM app_settings WHERE key = 'theme'")
+        .fetchone()[0]
+        == "dark"
+    )
+    assert legacy.exists()
+
+
+def test_adopt_refuses_an_empty_legacy(tmp_path):
     legacy = tmp_path / "app.sqlite3"
     init_db(legacy)
     target = tmp_path / "data" / "app.sqlite3"
     target.parent.mkdir()
     init_db(target)
+    assert _counts(legacy) == (0, 0)
     assert adopt_legacy_database(target, legacy) is False
+    assert _counts(target) == (0, 0)
+    assert target.exists()
+    assert not Path(f"{target}.adopting").exists()
+
+
+def test_adopt_refuses_a_corrupt_target(tmp_path, caplog):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    _add_thread(legacy, "legacy")
+    target = tmp_path / "data" / "app.sqlite3"
+    target.parent.mkdir()
+    target.write_bytes(b"not a database")
+    with caplog.at_level(logging.WARNING, logger=data_dir.__name__):
+        assert adopt_legacy_database(target, legacy) is False
+    assert target.read_bytes() == b"not a database"
+    assert str(target) in caplog.text
+    assert legacy.exists()
+    assert _counts(legacy) == (1, 1)
+
+
+def test_adopt_returns_false_when_the_target_dir_cannot_be_created(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    _add_thread(legacy, "legacy")
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory")
+    assert adopt_legacy_database(blocker / "app.sqlite3", legacy) is False
     assert legacy.exists()
 
 
@@ -212,6 +307,50 @@ def test_adopt_is_skipped_when_legacy_is_absent(tmp_path):
 def test_adopt_creates_the_target_directory(tmp_path):
     legacy = tmp_path / "app.sqlite3"
     init_db(legacy)
+    _add_thread(legacy, "kept")
     target = tmp_path / "nested" / "data" / "app.sqlite3"
     assert adopt_legacy_database(target, legacy) is True
     assert target.exists()
+
+
+# --- Lifespan wiring ----------------------------------------------------------
+
+
+def _run_lifespan(monkeypatch: pytest.MonkeyPatch, db_path: Path) -> list[tuple[Path, Path]]:
+    """Build and boot the app once against *db_path*, recording adoption calls."""
+    import app.main as main
+
+    calls: list[tuple[Path, Path]] = []
+
+    def record(target: Path, legacy: Path) -> bool:
+        calls.append((target, legacy))
+        return False
+
+    monkeypatch.setattr(main, "adopt_legacy_database", record)
+    app = create_app(Settings(database_path=db_path))
+    with TestClient(app):
+        pass
+    return calls
+
+
+def test_lifespan_adopts_when_the_target_is_absent(tmp_path, monkeypatch):
+    db_path = tmp_path / "data" / "app.sqlite3"
+    assert not db_path.exists()
+    calls = _run_lifespan(monkeypatch, db_path)
+    assert calls == [(db_path, Path("app.sqlite3"))]
+
+
+def test_lifespan_does_not_adopt_over_a_populated_target(tmp_path, monkeypatch):
+    db_path = tmp_path / "data" / "app.sqlite3"
+    init_db(db_path)
+    _add_thread(db_path, "mine")
+    calls = _run_lifespan(monkeypatch, db_path)
+    assert calls == []
+
+
+def test_lifespan_retries_adoption_when_the_target_is_empty(tmp_path, monkeypatch):
+    db_path = tmp_path / "data" / "app.sqlite3"
+    init_db(db_path)
+    assert _counts(db_path) == (0, 0)
+    calls = _run_lifespan(monkeypatch, db_path)
+    assert calls == [(db_path, Path("app.sqlite3"))]

@@ -85,18 +85,19 @@ def adopt_legacy_database(target: Path, legacy: Path) -> bool:
     """Copy *legacy* to *target*, verify the copy, and keep the source.
 
     A checkout that predates ``data/`` keeps its database at the old
-    cwd-relative path (``backend/app.sqlite3``). On first boot the file is
-    copied through a temporary ``.adopting`` file, verified by row count, and
-    atomically installed at *target*. The legacy file and its ``-wal``/``-shm``
-    siblings are never removed.
+    cwd-relative path (``backend/app.sqlite3``). The file is copied through a
+    temporary ``.adopting`` file, verified by row count, and atomically
+    installed at *target*. Adoption is retried while *target* holds no
+    conversation: an existing target with zero threads and zero messages may be
+    replaced, and its ``app_settings`` rows are carried over into the copy so
+    provider keys, theme, and allowed roots survive. A target with any thread
+    or message, or one that cannot be read, is left untouched. A legacy
+    database with no rows is never installed.
 
-    Invariant: after any return value, either both the legacy file and a
-    complete target exist, or neither does — never a missing legacy with a
-    missing or partial target. Returns ``True`` only when the copy was verified
-    and installed.
-
-    The caller normally guards with ``target.exists()``; the same checks are
-    repeated here so the function is safe to call directly.
+    Invariant: after any return, adoption has never removed the legacy file or
+    its sidecars, and the target is either absent, untouched, or a complete
+    verified copy of the legacy — never missing or partial. Returns ``True``
+    only when the copy was verified and installed.
     """
     target = Path(target)
     legacy = Path(legacy)
@@ -104,19 +105,33 @@ def adopt_legacy_database(target: Path, legacy: Path) -> bool:
     # Same file: nothing to adopt, and never delete what we were asked to copy.
     if _same_path(target, legacy):
         return False
-    if target.exists():
-        return False
     if not legacy.exists():
         return False
 
-    target.parent.mkdir(parents=True, exist_ok=True)
+    target_exists = target.exists()
+    if target_exists:
+        try:
+            target_counts = _row_counts(target)
+        except Exception:
+            log.warning("refusing to adopt into unreadable database %s", target)
+            return False
+        if target_counts != (0, 0):
+            log.debug("not adopting into %s; it already holds %s", target, target_counts)
+            return False
+
     tmp = Path(f"{target}.adopting")
     try:
+        target.parent.mkdir(parents=True, exist_ok=True)
         _remove_database_files(tmp)  # stale partial copy from an earlier crash
         source_counts = _copy_database(legacy, tmp)
+        if source_counts == (0, 0):
+            _remove_database_files(tmp)
+            return False
         tmp_counts = _row_counts(tmp)
         if tmp_counts != source_counts:
             raise ValueError(f"row count mismatch: source {source_counts}, target {tmp_counts}")
+        if target_exists:
+            _carry_app_settings(target, tmp)
         tmp.replace(target)
     except Exception:
         log.exception("legacy database adoption failed; keeping %s", legacy)
@@ -125,6 +140,24 @@ def adopt_legacy_database(target: Path, legacy: Path) -> bool:
 
     log.info("adopted legacy database %s -> %s; original kept", legacy, target)
     return True
+
+
+def _carry_app_settings(source: Path, dest: Path) -> None:
+    """Copy every ``app_settings`` row from *source* into *dest*, replacing duplicates."""
+    source_conn = sqlite3.connect(source)
+    try:
+        rows = source_conn.execute("SELECT key, value, updated_at FROM app_settings").fetchall()
+    finally:
+        source_conn.close()
+    dest_conn = sqlite3.connect(dest)
+    try:
+        dest_conn.executemany(
+            "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+            rows,
+        )
+        dest_conn.commit()
+    finally:
+        dest_conn.close()
 
 
 def _same_path(a: Path, b: Path) -> bool:
@@ -174,6 +207,14 @@ def _connection_row_counts(conn: sqlite3.Connection) -> tuple[int, int]:
 
 
 def _remove_database_files(path: Path) -> None:
-    """Unlink a database file and its ``-wal``/``-shm`` siblings when present."""
-    for candidate in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
-        candidate.unlink(missing_ok=True)
+    """Best-effort unlink of a database file and its sidecar files.
+
+    Covers ``-wal``, ``-shm`` and ``-journal`` siblings. Cleanup never raises:
+    a path whose parent cannot hold files is already unusable, and callers
+    report failure through their own return value.
+    """
+    for candidate in (path, Path(f"{path}-wal"), Path(f"{path}-shm"), Path(f"{path}-journal")):
+        try:
+            candidate.unlink(missing_ok=True)
+        except OSError:
+            log.debug("could not remove %s", candidate)

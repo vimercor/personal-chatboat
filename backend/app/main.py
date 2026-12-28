@@ -23,7 +23,7 @@ from app.config import Settings
 from app.db import ensure_initialized, set_db_path
 from app.services import app_settings
 from app.services.chat import mark_stale_streaming_interrupted
-from app.services.data_dir import adopt_legacy_database, ensure_data_dir
+from app.services.data_dir import _row_counts, adopt_legacy_database, ensure_data_dir
 
 log = logging.getLogger(__name__)
 
@@ -118,17 +118,31 @@ def _has_openrouter_key(settings: Settings) -> bool:
         return bool(settings.openrouter_api_key)
 
 
+def _database_is_empty(path: Path) -> bool:
+    """True when *path* is a readable database with no threads or messages.
+
+    An unreadable file counts as non-empty, so adoption never overwrites one.
+    """
+    try:
+        return _row_counts(path) == (0, 0)
+    except Exception:
+        return False
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         # Memory bootstrap first, and adoption before ensure_initialized: that
-        # call creates the target, which would make the legacy file look like
-        # it had already been adopted. A failure here must not stop the app.
+        # call creates the target. Adoption is retried while the target holds
+        # no conversation, so a failed first attempt is not permanent. A
+        # failure here must not stop the app.
         try:
             ensure_data_dir(settings.app_data_dir)
-            if not settings.database_path.exists():
+            if not settings.database_path.exists() or _database_is_empty(
+                settings.database_path
+            ):
                 adopt_legacy_database(settings.database_path, Path("app.sqlite3"))
         except Exception:
             log.exception("memory bootstrap failed")
