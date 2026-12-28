@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -78,3 +79,95 @@ def _check_templates() -> None:
         path = _TEMPLATES_DIR / name
         if not path.is_file():
             log.warning("memory template missing: %s", path)
+
+
+def adopt_legacy_database(target: Path, legacy: Path) -> bool:
+    """Adopt *legacy* as the app's database at *target*, once.
+
+    A checkout that predates ``data/`` keeps its database at the old
+    cwd-relative path (``backend/app.sqlite3``). On first boot the file is
+    copied — never moved live — into the data directory. Returns ``True`` only
+    when the copy was verified and the original removed; on any failure the
+    original and its ``-wal``/``-shm`` siblings are left untouched and ``False``
+    is returned.
+
+    The caller normally guards with ``target.exists()``; the same checks are
+    repeated here so the function is safe to call directly.
+    """
+    target = Path(target)
+    legacy = Path(legacy)
+
+    # Same file: nothing to adopt, and never delete what we were asked to copy.
+    if _same_path(target, legacy):
+        return False
+    if target.exists():
+        return False
+    if not legacy.exists():
+        return False
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        source_counts = _copy_database(legacy, target)
+        target_counts = _row_counts(target)
+        if target_counts != source_counts:
+            raise ValueError(f"row count mismatch: source {source_counts}, target {target_counts}")
+    except Exception:
+        log.exception("legacy database adoption failed; keeping %s", legacy)
+        _remove_database_files(target)
+        return False
+
+    _remove_database_files(legacy)
+    log.info("adopted legacy database %s -> %s", legacy, target)
+    return True
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    """Return True when *a* and *b* resolve to the same file."""
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return False
+
+
+def _copy_database(source_path: Path, target_path: Path) -> tuple[int, int]:
+    """Checkpoint *source_path*, copy it to *target_path*, return source counts.
+
+    The WAL is checkpointed into the main file first so nothing is left behind
+    in a sidecar, and the copy goes through the SQLite backup API rather than a
+    raw file copy, so a live database is never read as a file. The returned
+    ``(threads, messages)`` counts are what the copy must reproduce.
+    """
+    source = sqlite3.connect(source_path)
+    try:
+        source.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        counts = _connection_row_counts(source)
+        dest = sqlite3.connect(target_path)
+        try:
+            source.backup(dest)
+        finally:
+            dest.close()
+    finally:
+        source.close()
+    return counts
+
+
+def _row_counts(path: Path) -> tuple[int, int]:
+    """Return the ``(threads, messages)`` row counts of the database at *path*."""
+    conn = sqlite3.connect(path)
+    try:
+        return _connection_row_counts(conn)
+    finally:
+        conn.close()
+
+
+def _connection_row_counts(conn: sqlite3.Connection) -> tuple[int, int]:
+    return (
+        conn.execute("SELECT COUNT(*) FROM threads").fetchone()[0],
+        conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0],
+    )
+
+
+def _remove_database_files(path: Path) -> None:
+    """Unlink a database file and its ``-wal``/``-shm`` siblings when present."""
+    for candidate in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+        candidate.unlink(missing_ok=True)

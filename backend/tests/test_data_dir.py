@@ -2,10 +2,17 @@
 
 import json
 import logging
+import sqlite3
 from pathlib import Path
 
+from app.db import init_db
 from app.services import data_dir
-from app.services.data_dir import MANIFEST_SCHEMA, ensure_data_dir, manifest_path
+from app.services.data_dir import (
+    MANIFEST_SCHEMA,
+    adopt_legacy_database,
+    ensure_data_dir,
+    manifest_path,
+)
 
 TEMPLATES = Path(data_dir.__file__).parents[1] / "memory_templates"
 
@@ -98,3 +105,75 @@ def test_templates_carry_no_persona_text():
         text = (TEMPLATES / name).read_text()
         assert "You are" not in text
         assert "your name" not in text.lower()
+
+
+# --- Legacy database adoption -------------------------------------------------
+
+
+def test_adopt_moves_rows_and_removes_source(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    with sqlite3.connect(legacy) as c:
+        c.execute(
+            "INSERT INTO threads (agent_id, title, created_at) VALUES (1, 'kept', '2026-01-01')"
+        )
+    target = tmp_path / "data" / "app.sqlite3"
+    assert adopt_legacy_database(target, legacy) is True
+    assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "kept"
+    assert not legacy.exists()
+
+
+def test_adopt_checkpoints_wal_first(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    holder = sqlite3.connect(legacy)
+    holder.execute("PRAGMA journal_mode=WAL")
+    holder.execute(
+        "INSERT INTO threads (agent_id, title, created_at) VALUES (1, 'wal', '2026-01-01')"
+    )
+    holder.commit()
+    assert Path(f"{legacy}-wal").exists()  # pages really are in the WAL
+    target = tmp_path / "data" / "app.sqlite3"
+    assert adopt_legacy_database(target, legacy) is True
+    assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "wal"
+    holder.close()
+
+
+def test_adopt_keeps_original_when_verification_fails(tmp_path, monkeypatch):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    monkeypatch.setattr(data_dir, "_row_counts", lambda _p: (1, 0))
+    assert adopt_legacy_database(tmp_path / "data" / "app.sqlite3", legacy) is False
+    assert legacy.exists()
+    assert not (tmp_path / "data" / "app.sqlite3").exists()
+
+
+def test_adopt_is_skipped_when_target_exists(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    target = tmp_path / "data" / "app.sqlite3"
+    target.parent.mkdir()
+    init_db(target)
+    assert adopt_legacy_database(target, legacy) is False
+    assert legacy.exists()
+
+
+def test_adopt_is_skipped_when_target_is_the_legacy_path(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    assert adopt_legacy_database(legacy, legacy) is False
+    assert legacy.exists()
+
+
+def test_adopt_is_skipped_when_legacy_is_absent(tmp_path):
+    target = tmp_path / "data" / "app.sqlite3"
+    assert adopt_legacy_database(target, tmp_path / "app.sqlite3") is False
+    assert not target.exists()
+
+
+def test_adopt_creates_the_target_directory(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    target = tmp_path / "nested" / "data" / "app.sqlite3"
+    assert adopt_legacy_database(target, legacy) is True
+    assert target.exists()

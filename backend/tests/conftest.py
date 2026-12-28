@@ -25,3 +25,18 @@ def fake_provider(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(openrouter, "stream_chat", _fake_stream_chat)
     monkeypatch.setattr(openrouter, "enhance_text", _fake_enhance_text)
+
+
+@pytest.fixture(autouse=True)
+def isolate_legacy_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stop tests from adopting the checkout's real ``backend/app.sqlite3``.
+
+    The lifespan adopts a cwd-relative ``app.sqlite3`` when the effective
+    database is absent. Under pytest the cwd is ``backend/``, where the
+    developer's real database lives, so any app built with a fresh temp
+    database would consume it. Adoption itself is covered directly in
+    ``tests/test_data_dir.py``.
+    """
+    import app.main as main
+
+    monkeypatch.setattr(main, "adopt_legacy_database", lambda *_a, **_k: False)

@@ -1,5 +1,6 @@
 """Minimal FastAPI application: health route and app-wide settings."""
 
+import logging
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -22,6 +23,9 @@ from app.config import Settings
 from app.db import ensure_initialized, set_db_path
 from app.services import app_settings
 from app.services.chat import mark_stale_streaming_interrupted
+from app.services.data_dir import adopt_legacy_database, ensure_data_dir
+
+log = logging.getLogger(__name__)
 
 SETUP_PAGE = """<!doctype html>
 <html lang="en">
@@ -119,6 +123,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        # Memory bootstrap first, and adoption before ensure_initialized: that
+        # call creates the target, which would make the legacy file look like
+        # it had already been adopted. A failure here must not stop the app.
+        try:
+            ensure_data_dir(settings.app_data_dir)
+            if not settings.database_path.exists():
+                adopt_legacy_database(settings.database_path, Path("app.sqlite3"))
+        except Exception:
+            log.exception("memory bootstrap failed")
         ensure_initialized(settings.database_path)
         set_db_path(settings.database_path)
         conn = sqlite3.connect(settings.database_path, check_same_thread=False)

@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export APP_DATA_DIR="$ROOT/data"
 cd "$ROOT"
 
 OPENCODE_SERVICE="$HOME/.local/state/opencode/service.json"
