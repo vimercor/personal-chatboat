@@ -25,6 +25,7 @@ from app.db import ensure_initialized, set_db_path
 from app.services import app_settings
 from app.services.chat import mark_stale_streaming_interrupted
 from app.services.data_dir import _row_counts, adopt_legacy_database, ensure_data_dir
+from app.services.session_notes import sweep_notes
 
 log = logging.getLogger(__name__)
 
@@ -155,6 +156,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             mark_stale_streaming_interrupted(conn)
             app_settings.load_allowed_roots(conn)
+            # Notes pending from a previous session are written here; a model
+            # failure must not stop the app from starting.
+            try:
+                await sweep_notes(conn)
+            except Exception:
+                log.exception("session note sweep failed at startup")
         finally:
             conn.close()
         yield

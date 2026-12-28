@@ -1,5 +1,6 @@
 """Shared test fixtures: fake provider overrides so no test hits the network."""
 
+import json
 from collections.abc import AsyncIterator
 
 import pytest
@@ -18,6 +19,13 @@ def _fake_enhance_text(
     return f"fake-enhanced({model}):{instruction}{text}"
 
 
+async def _fake_complete(
+    messages: list[dict[str, str]], model: str, **_kwargs: object
+) -> str:
+    """Valid note JSON, so a stray sweep never reaches the network."""
+    return json.dumps({"summary": f"fake-note({model})", "facts": []})
+
+
 @pytest.fixture(autouse=True)
 def fake_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     """Default provider fakes: tests never make live OpenRouter calls."""
@@ -25,6 +33,7 @@ def fake_provider(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(openrouter, "stream_chat", _fake_stream_chat)
     monkeypatch.setattr(openrouter, "enhance_text", _fake_enhance_text)
+    monkeypatch.setattr(openrouter, "complete", _fake_complete)
 
 
 @pytest.fixture(autouse=True)

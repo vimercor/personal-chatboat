@@ -119,6 +119,45 @@ def _delta_from_sse_line(line: str) -> str:
     return delta or ""
 
 
+async def complete(
+    messages: list[dict[str, str]],
+    model: str,
+    *,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> str:
+    """One-shot (non-streaming) completion returning the assistant text.
+
+    Same wiring and error mapping as :func:`stream_chat`, for callers that need
+    one bounded model call rather than a stream (session notes, for example).
+    """
+    resolved_key = settings.openrouter_api_key if api_key is None else api_key
+    if not resolved_key:
+        raise ProviderError("OpenRouter API key is missing; set OPENROUTER_API_KEY")
+
+    payload = {
+        "model": _model_on_wire(model, _base_url(base_url)),
+        "messages": messages,
+        "stream": False,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as http:
+            response = await http.post(
+                _chat_url(base_url), json=payload, headers=_headers(resolved_key)
+            )
+    except httpx.HTTPError as exc:
+        raise ProviderError(f"OpenRouter request failed: {exc}") from exc
+    if response.status_code >= 400:
+        raise ProviderError(
+            f"OpenRouter request failed with HTTP {response.status_code}: {response.text}"
+        )
+    try:
+        choices = response.json()["choices"]
+        return choices[0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise ProviderError(f"Unexpected OpenRouter response shape: {exc}") from exc
+
+
 def enhance_text(
     text: str,
     model: str,

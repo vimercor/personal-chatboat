@@ -25,6 +25,7 @@ from app.services.agent_memory import (
     get_budgets,
     read_memory,
 )
+from app.services.session_notes import mark_pending, sweep_notes
 from app.services.threads import get_messages, is_opencode_thread, maybe_autotitle, rewind
 
 log = logging.getLogger(__name__)
@@ -315,6 +316,14 @@ async def stream_run(
     run_id = uuid.uuid4().hex
     base = {"runId": run_id, "threadId": thread_id}
 
+    # Lazy sweep "before the next run": annotate threads left pending by an
+    # earlier completed run, before this run's user message exists. A failure
+    # here must never stop the turn.
+    try:
+        await sweep_notes(conn)
+    except Exception:
+        log.exception("session note sweep failed before run for thread %s", thread_id)
+
     provider_messages = _provider_messages(conn, thread_id, agent, user_text)
     _insert_message(conn, thread_id, "user", user_text, "complete")
     maybe_autotitle(conn, thread_id, user_text)
@@ -338,6 +347,12 @@ async def stream_run(
                 "delta": delta,
             }
         _update_message(conn, message_id, content, "complete")
+        try:
+            # Only a normally finished run is worth annotating; the note itself
+            # is produced by a later sweep, never after this final delta.
+            mark_pending(conn, thread_id)
+        except Exception:
+            log.exception("could not mark thread %s pending for a note", thread_id)
         yield {**base, "type": "TEXT_MESSAGE_END", "messageId": message_id}
         yield {**base, "type": "RUN_FINISHED"}
     except openrouter.ProviderError as exc:
