@@ -19,10 +19,15 @@ export interface Project {
   last_opened_at: string
 }
 
+/** Where a thread came from; mirrors the backend's canonical source values. */
+export type ThreadSource = 'chat' | 'scheduled' | 'imported'
+
 export interface Thread {
   id: number
   agent_id: number
   title: string
+  /** Where the thread came from; the API defaults it to `chat`. */
+  source?: ThreadSource
   /** Which backend answers this thread. */
   engine?: 'openrouter' | 'opencode'
   /** Project (real folder) grouping OpenCode sessions; null for local chats. */

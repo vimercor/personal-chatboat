@@ -8,7 +8,8 @@ from app.models import Message, Thread
 DEFAULT_THREAD_TITLE = "New chat"
 
 _THREAD_SELECT = (
-    "SELECT t.id, t.agent_id, t.title, t.created_at, t.project_id, t.folder_id, "
+    "SELECT t.id, t.agent_id, t.title, t.source, t.created_at, t.project_id,"
+    " t.folder_id, "
     "p.name AS project_name, f.name AS folder_name, "
     "CASE WHEN ot.thread_id IS NULL THEN 'openrouter' ELSE 'opencode' END AS engine "
     "FROM threads t LEFT JOIN opencode_threads ot ON ot.thread_id = t.id "
@@ -71,11 +72,17 @@ def create_thread(conn: sqlite3.Connection, agent_id: int) -> Thread:
     return _to_thread(row)
 
 
-def list_threads(conn: sqlite3.Connection) -> list[Thread]:
-    """Return all threads, newest first."""
-    rows = conn.execute(
-        f"{_THREAD_SELECT} ORDER BY t.created_at DESC, t.id DESC"
-    ).fetchall()
+def list_threads(
+    conn: sqlite3.Connection, source: str | None = None
+) -> list[Thread]:
+    """Return threads newest first, optionally limited to one source."""
+    query = _THREAD_SELECT
+    params: tuple[str, ...] = ()
+    if source is not None:
+        query += " WHERE t.source = ?"
+        params = (source,)
+    query += " ORDER BY t.created_at DESC, t.id DESC"
+    rows = conn.execute(query, params).fetchall()
     return [_to_thread(row) for row in rows]
 
 

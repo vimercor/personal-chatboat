@@ -151,6 +151,8 @@ def test_import_writes_thread_messages_and_mappings(
     ).fetchone()
     assert thread["title"] == "Original session (imported)"
     assert thread["project_id"] is not None
+    # Imported sessions are labelled so the rail's Imported filter finds them.
+    assert thread["source"] == "imported"
 
     mapping = conn.execute(
         "SELECT * FROM opencode_threads WHERE thread_id = ?", (result["thread_id"],)

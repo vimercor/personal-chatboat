@@ -214,6 +214,21 @@ describe('App', () => {
     expect(screen.getByText('Explain a snippet')).toBeTruthy()
   })
 
+  it('refetches threads with the Imported source filter', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([])
+    render(<App />)
+    await screen.findByText('Explain a snippet')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Imported' }))
+
+    await waitFor(() => {
+      expect(listThreads).toHaveBeenCalledWith('imported')
+    })
+  })
+
   it.each(['agents', 'threads', 'projects'] as const)('retries unavailable %s without showing starters', async (failed) => {
     const { listAgents } = await import('./api/agents')
     const { listThreads } = await import('./api/threads')

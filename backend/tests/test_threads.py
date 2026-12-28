@@ -68,6 +68,7 @@ def test_create_thread_uses_agent(client: TestClient, conn: sqlite3.Connection) 
     assert thread.agent_id == agent_id
     assert thread.title  # non-empty default
     assert thread.created_at
+    assert thread.source == "chat"
     row = conn.execute(
         "SELECT agent_id, title FROM threads WHERE id = ?", (thread.id,)
     ).fetchone()
@@ -94,6 +95,58 @@ def test_list_threads(client: TestClient, conn: sqlite3.Connection) -> None:
     response = client.get("/api/threads")
     assert response.status_code == 200, response.text
     assert [thread["id"] for thread in response.json()] == [second.id, first.id]
+
+
+def _add_thread_with_source(
+    conn: sqlite3.Connection, agent_id: int, source: str
+) -> int:
+    cursor = conn.execute(
+        "INSERT INTO threads (agent_id, title, source, created_at)"
+        " VALUES (?, ?, ?, ?)",
+        (agent_id, f"{source} thread", source, _CREATED_AT),
+    )
+    conn.commit()
+    return cursor.lastrowid
+
+
+def test_list_threads_filters_by_source(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    agent_id = _seed_agent(conn)
+    chat_id = _add_thread_with_source(conn, agent_id, "chat")
+    imported_id = _add_thread_with_source(conn, agent_id, "imported")
+    scheduled_id = _add_thread_with_source(conn, agent_id, "scheduled")
+
+    imported = client.get("/api/threads", params={"source": "imported"})
+    assert imported.status_code == 200, imported.text
+    body = imported.json()
+    assert [thread["id"] for thread in body] == [imported_id]
+    assert body[0]["source"] == "imported"
+
+    # The service and the route agree on the filter.
+    assert [thread.id for thread in list_threads(conn, "chat")] == [chat_id]
+
+    # Absent source means no filtering, and every body states its source.
+    everything = client.get("/api/threads")
+    assert everything.status_code == 200, everything.text
+    assert {thread["id"] for thread in everything.json()} == {
+        chat_id,
+        imported_id,
+        scheduled_id,
+    }
+    assert {thread["source"] for thread in everything.json()} == {
+        "chat",
+        "imported",
+        "scheduled",
+    }
+
+    # An unknown source is a client error that names the allowed values.
+    bogus = client.get("/api/threads", params={"source": "bogus"})
+    assert bogus.status_code == 400, bogus.text
+    detail = bogus.json()["detail"]
+    assert "chat" in detail
+    assert "imported" in detail
+    assert "scheduled" in detail
 
 
 def test_get_messages_ordered(client: TestClient, conn: sqlite3.Connection) -> None:

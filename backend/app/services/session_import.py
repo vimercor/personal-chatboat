@@ -117,8 +117,8 @@ async def import_session(
 
     try:
         cursor = conn.execute(
-            "INSERT INTO threads (agent_id, title, project_id, created_at)"
-            " VALUES (?, ?, ?, ?)",
+            "INSERT INTO threads (agent_id, title, project_id, source, created_at)"
+            " VALUES (?, ?, ?, 'imported', ?)",
             (agent_id, clean_title, project_id, now),
         )
         thread_id = int(cursor.lastrowid)

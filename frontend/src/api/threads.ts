@@ -1,9 +1,12 @@
 /** Typed wrappers for the threads API. */
-import type { Message, Thread } from '../types'
+import type { Message, Thread, ThreadSource } from '../types'
 import { del, getJSON, postJSON, request } from './client'
 
-export function listThreads(): Promise<Thread[]> {
-  return getJSON<Thread[]>('/api/threads')
+export type { ThreadSource } from '../types'
+
+export function listThreads(source?: ThreadSource | null): Promise<Thread[]> {
+  const query = source ? `?${new URLSearchParams({ source })}` : ''
+  return getJSON<Thread[]>(`/api/threads${query}`)
 }
 
 export function createThread(agentId: number, title?: string): Promise<Thread> {

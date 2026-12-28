@@ -118,6 +118,7 @@ class Thread(BaseModel):
     project_name: str | None = None
     folder_id: int | None = None
     folder_name: str | None = None
+    source: str = "chat"
     created_at: str
 
 

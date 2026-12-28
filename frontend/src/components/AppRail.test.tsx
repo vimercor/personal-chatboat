@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AppRail } from './AppRail'
-import type { Folder, Project } from '../types'
+import type { Folder, Project, ThreadSource } from '../types'
 
 const project: Project = {
   id: 1,
@@ -41,6 +41,8 @@ function setup(overrides: Partial<Parameters<typeof AppRail>[0]> = {}) {
     unfiledCounts: {} as Record<number, number>,
     selectedFolderId: null,
     folderFilter: null,
+    sourceFilter: null as ThreadSource | null,
+    onSelectSource: vi.fn(),
     onHome: vi.fn(),
     onNewChat: vi.fn(),
     onNewSession: vi.fn(),
@@ -230,6 +232,37 @@ describe('AppRail', () => {
     expect(
       intent.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
+  })
+
+  it('filters the list by source', async () => {
+    const props = setup()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Imported' }))
+
+    expect(props.onSelectSource).toHaveBeenCalledWith('imported')
+  })
+
+  it('defaults to all sources', () => {
+    setup()
+
+    for (const name of ['Human', 'Scheduled', 'Imported']) {
+      const segment = screen.getByRole('button', { name })
+      expect(segment.getAttribute('aria-pressed')).toBe('false')
+    }
+  })
+
+  it('clears the source filter when the active segment is clicked', async () => {
+    const props = setup({ sourceFilter: 'imported' })
+
+    const imported = screen.getByRole('button', { name: 'Imported' })
+    expect(imported.getAttribute('aria-pressed')).toBe('true')
+    expect(
+      screen.getByRole('button', { name: 'Human' }).getAttribute('aria-pressed'),
+    ).toBe('false')
+
+    await userEvent.click(imported)
+
+    expect(props.onSelectSource).toHaveBeenCalledWith(null)
   })
 
   it('renders a pane menu in the footer when given one', () => {

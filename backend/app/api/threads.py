@@ -13,6 +13,7 @@ from app.services import folders as folders_service
 from app.services import opencode_chat, opencode_state
 from app.services import opencode_threads as opencode_threads_service
 from app.services import threads as threads_service
+from app.services.recall import SOURCES
 from app.services.threads import (
     AgentNotFoundError,
     ForkTargetNotFoundError,
@@ -37,8 +38,15 @@ class ThreadFork(pydantic.BaseModel):
 
 
 @router.get("", response_model=list[Thread])
-def list_threads(conn: Conn) -> list[Thread]:
-    return threads_service.list_threads(conn)
+def list_threads(conn: Conn, source: str | None = None) -> list[Thread]:
+    """List threads, optionally limited to one source."""
+    if source is not None and source not in SOURCES:
+        allowed = ", ".join(sorted(SOURCES))
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown source {source!r}; expected one of: {allowed}.",
+        )
+    return threads_service.list_threads(conn, source)
 
 
 @router.post("", response_model=Thread, status_code=status.HTTP_201_CREATED)

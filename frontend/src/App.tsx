@@ -77,7 +77,7 @@ import {
   type PaneLayout,
 } from './lib/paneLayout'
 import { currentRunCalls } from './lib/toolCalls'
-import type { Agent, Folder, Project, Thread } from './types'
+import type { Agent, Folder, Project, Thread, ThreadSource } from './types'
 
 /** Open agent modal: `agent` is the agent to edit, or null to create one. */
 interface ModalState {
@@ -93,11 +93,14 @@ type View =
 export default function App() {
   const [agents, setAgents] = useState<Agent[]>([])
   const [threads, setThreads] = useState<Thread[]>([])
+  /** Every thread regardless of the source filter; the rail's counts use it. */
+  const [allThreads, setAllThreads] = useState<Thread[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [homeStatus, setHomeStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [folders, setFolders] = useState<Folder[]>([])
   const [folderFilter, setFolderFilter] = useState<number | 'unfiled' | null>(null)
+  const [sourceFilter, setSourceFilter] = useState<ThreadSource | null>(null)
   const [config, setConfig] = useState<OpenCodeConfig | null>(null)
   const [theme, setTheme] = useState<ThemeId>(() => readCachedTheme())
   const [themeError, setThemeError] = useState<string | null>(null)
@@ -258,13 +261,13 @@ export default function App() {
     typeof folderFilter === 'number' ? folderFilter : null
   const unfiledCounts = useMemo(() => {
     const counts: Record<number, number> = {}
-    for (const item of threads) {
+    for (const item of allThreads) {
       if (item.project_id != null && item.folder_id == null) {
         counts[item.project_id] = (counts[item.project_id] ?? 0) + 1
       }
     }
     return counts
-  }, [threads])
+  }, [allThreads])
 
   const refreshAgents = useCallback(async () => {
     try {
@@ -276,11 +279,17 @@ export default function App() {
 
   const refreshThreads = useCallback(async () => {
     try {
-      setThreads(await listThreads())
+      // While filtering, also keep the unfiltered list so rail counts stay honest.
+      const [visible, everything] = await Promise.all([
+        listThreads(sourceFilter),
+        sourceFilter === null ? Promise.resolve<Thread[] | null>(null) : listThreads(),
+      ])
+      setThreads(visible)
+      setAllThreads(everything ?? visible)
     } catch {
       // Kept empty on failure; the UI degrades gracefully.
     }
-  }, [])
+  }, [sourceFilter])
 
   const refreshProjects = useCallback(async () => {
     try {
@@ -302,11 +311,17 @@ export default function App() {
   // Only a complete snapshot can establish that Home is empty.
   useEffect(() => {
     let cancelled = false
-    void Promise.all([listAgents(), listThreads(), listProjects()]).then(
-      ([fetchedAgents, fetchedThreads, fetchedProjects]) => {
+    void Promise.all([
+      listAgents(),
+      listThreads(sourceFilter),
+      listProjects(),
+      sourceFilter === null ? Promise.resolve<Thread[] | null>(null) : listThreads(),
+    ]).then(
+      ([fetchedAgents, fetchedThreads, fetchedProjects, fetchedAll]) => {
         if (cancelled) return
         setAgents(fetchedAgents)
         setThreads(fetchedThreads)
+        setAllThreads(fetchedAll ?? fetchedThreads)
         setProjects(fetchedProjects)
         setHomeStatus('ready')
         void refreshFolders(fetchedProjects)
@@ -316,7 +331,7 @@ export default function App() {
       },
     )
     return () => { cancelled = true }
-  }, [loadAttempt, refreshFolders])
+  }, [loadAttempt, refreshFolders, sourceFilter])
 
   useEffect(() => {
     void getOpenCodeConfig().then(setConfig).catch(() => setConfig(null))
@@ -625,22 +640,19 @@ export default function App() {
   const handleRenameThread = useCallback(
     async (threadId: number, title: string) => {
       await renameThread(threadId, title)
-      setThreads(await listThreads())
+      await refreshThreads()
     },
-    [],
+    [refreshThreads],
   )
 
   const handleRenameProject = useCallback(
     async (projectId: number, name: string) => {
       await renameProject(projectId, name)
-      const [nextProjects, nextThreads] = await Promise.all([
-        listProjects(),
-        listThreads(),
-      ])
+      const nextProjects = await listProjects()
       setProjects(nextProjects)
-      setThreads(nextThreads)
+      await refreshThreads()
     },
-    [],
+    [refreshThreads],
   )
 
   const handleDeleteThread = useCallback(
@@ -649,12 +661,12 @@ export default function App() {
       // The thread cannot be reopened, so its unsaved text would only keep
       // the reload prompt alive with no way to review or clear it.
       dropThreadBuffers(threadId)
-      setThreads(await listThreads())
+      await refreshThreads()
       if (activeThreadId === threadId) {
         setView({ kind: 'home' })
       }
     },
-    [activeThreadId],
+    [activeThreadId, refreshThreads],
   )
 
   const handleForkThread = useCallback(
@@ -665,10 +677,10 @@ export default function App() {
           ? await forkOpenCode(activeThreadId, messageId)
           : await forkThread(activeThreadId, messageId)
       await chat.load()
-      setThreads(await listThreads())
+      await refreshThreads()
       setView({ kind: 'session', threadId: fork.id })
     },
-    [activeThreadId, chat, engine],
+    [activeThreadId, chat, engine, refreshThreads],
   )
 
   const handleDeleteMessage = useCallback(
@@ -822,6 +834,8 @@ export default function App() {
       unfiledCounts={unfiledCounts}
       selectedFolderId={selectedFolderId}
       folderFilter={folderFilter}
+      sourceFilter={sourceFilter}
+      onSelectSource={setSourceFilter}
       onSelectFolder={handleSelectFolder}
       onSelectUnfiled={handleSelectUnfiled}
       onCreateFolder={handleCreateFolder}
