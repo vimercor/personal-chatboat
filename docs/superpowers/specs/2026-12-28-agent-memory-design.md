@@ -226,13 +226,16 @@ ensure_data_dir(path):
   log one line: "memory: N agents, M projects, schema K"
 ```
 
-One-time adoption: when the effective database path is absent and
-`backend/app.sqlite3` exists, adopt it instead of seeding an empty database.
-Never `mv` a live database: run `PRAGMA wal_checkpoint(TRUNCATE)` on the source
-and close it, or copy through the SQLite backup API, then verify the copy opens
-and its `threads` row count matches before removing the original. Adoption runs
-in the lifespan before any request connection exists, happens once, and is
-logged.
+One-time adoption: when the effective database path is absent or holds zero
+threads and messages, and `backend/app.sqlite3` exists, adopt it instead of
+seeding an empty database. Never `mv` a live database: run
+`PRAGMA wal_checkpoint(TRUNCATE)` on the source and close it, or copy through
+the SQLite backup API, then verify the copy opens and its `threads` and
+`messages` row counts match before installing it. The original database and its
+sidecars are never removed, and the target's `app_settings` rows are carried
+into the adopted copy. Adoption runs in the lifespan before any request
+connection exists; it is retried on each boot until the target holds
+conversation, and each attempt is logged.
 
 Failure policy: any error in `ensure_data_dir` is caught and logged; the app
 starts with memory disabled rather than refusing to boot. A turn with no

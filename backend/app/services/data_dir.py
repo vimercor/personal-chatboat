@@ -132,6 +132,11 @@ def adopt_legacy_database(target: Path, legacy: Path) -> bool:
             raise ValueError(f"row count mismatch: source {source_counts}, target {tmp_counts}")
         if target_exists:
             _carry_app_settings(target, tmp)
+        # An unreadable target was refused above and a readable one is verified
+        # (0, 0), so neither it nor its sidecars hold conversation. Drop them
+        # before the swap: an orphaned WAL would otherwise be replayed into the
+        # freshly adopted file.
+        _remove_database_files(target)
         tmp.replace(target)
     except Exception:
         log.exception("legacy database adoption failed; keeping %s", legacy)
@@ -143,14 +148,27 @@ def adopt_legacy_database(target: Path, legacy: Path) -> bool:
 
 
 def _carry_app_settings(source: Path, dest: Path) -> None:
-    """Copy every ``app_settings`` row from *source* into *dest*, replacing duplicates."""
-    source_conn = sqlite3.connect(source)
-    try:
-        rows = source_conn.execute("SELECT key, value, updated_at FROM app_settings").fetchall()
-    finally:
-        source_conn.close()
+    """Copy every ``app_settings`` row from *source* into *dest*, replacing duplicates.
+
+    *dest* is a copy of *source*, so a legacy database from before
+    ``app_settings`` existed arrives without the table. Skip the carry then:
+    ``init_db`` creates and migrates the table on the target right afterwards.
+    """
     dest_conn = sqlite3.connect(dest)
     try:
+        has_table = dest_conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'"
+        ).fetchone()
+        if has_table is None:
+            log.debug("no app_settings table in %s; nothing to carry", dest)
+            return
+        source_conn = sqlite3.connect(source)
+        try:
+            rows = source_conn.execute(
+                "SELECT key, value, updated_at FROM app_settings"
+            ).fetchall()
+        finally:
+            source_conn.close()
         dest_conn.executemany(
             "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
             rows,

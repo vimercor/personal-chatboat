@@ -126,6 +126,7 @@ def _database_is_empty(path: Path) -> bool:
     try:
         return _row_counts(path) == (0, 0)
     except Exception:
+        log.warning("database %s is unreadable; refusing to treat it as empty", path)
         return False
 
 

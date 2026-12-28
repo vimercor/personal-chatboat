@@ -228,6 +228,31 @@ def test_adopt_is_skipped_when_target_has_rows(tmp_path):
     assert legacy.exists()
 
 
+def test_adopt_refusal_leaves_target_sidecars_alone(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    _add_thread(legacy, "legacy")
+    target = tmp_path / "data" / "app.sqlite3"
+    target.parent.mkdir()
+    init_db(target)
+    _add_thread(target, "target")
+    holder = sqlite3.connect(target)
+    try:
+        holder.execute("PRAGMA journal_mode=WAL")
+        holder.execute("PRAGMA wal_autocheckpoint=0")
+        holder.execute(
+            "INSERT INTO app_settings (key, value, updated_at)"
+            " VALUES ('theme', 'dark', '2026-01-01')"
+        )
+        holder.commit()
+        sidecars = {p: p.stat().st_size for p in (Path(f"{target}-wal"), Path(f"{target}-shm"))}
+        assert all(size > 0 for size in sidecars.values())
+        assert adopt_legacy_database(target, legacy) is False
+        assert {p: p.stat().st_size for p in sidecars} == sidecars
+    finally:
+        holder.close()
+
+
 def test_adopt_into_empty_target_retries_and_keeps_target_settings(tmp_path):
     legacy = tmp_path / "app.sqlite3"
     init_db(legacy)
@@ -251,6 +276,63 @@ def test_adopt_into_empty_target_retries_and_keeps_target_settings(tmp_path):
         == "dark"
     )
     assert legacy.exists()
+
+
+def _create_conversation_tables(path: Path) -> None:
+    """Build the foundation-era ``threads``/``messages`` tables by hand."""
+    with sqlite3.connect(path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE threads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                thread_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+
+
+def test_adopt_handles_a_legacy_without_app_settings_table(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    _create_conversation_tables(legacy)
+    _add_thread(legacy, "old")
+    target = tmp_path / "data" / "app.sqlite3"
+    target.parent.mkdir()
+    init_db(target)
+    assert _counts(target) == (0, 0)
+    assert adopt_legacy_database(target, legacy) is True
+    assert _counts(target) == _counts(legacy) == (1, 1)
+    assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "old"
+    # init_db runs right after adoption in the lifespan and recreates the table.
+    init_db(target)
+    with sqlite3.connect(target) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'"
+        ).fetchone() == (1,)
+        assert conn.execute("SELECT COUNT(*) FROM app_settings").fetchone()[0] == 0
+    assert legacy.exists()
+
+
+def test_adopt_clears_target_sidecars_before_installing(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    _add_thread(legacy, "kept")
+    target = tmp_path / "data" / "app.sqlite3"
+    target.parent.mkdir()
+    init_db(target)
+    stale_journal = Path(f"{target}-journal")
+    stale_journal.write_bytes(b"")
+    assert adopt_legacy_database(target, legacy) is True
+    assert not stale_journal.exists()
 
 
 def test_adopt_refuses_an_empty_legacy(tmp_path):
@@ -331,6 +413,16 @@ def _run_lifespan(monkeypatch: pytest.MonkeyPatch, db_path: Path) -> list[tuple[
     with TestClient(app):
         pass
     return calls
+
+
+def test_database_is_empty_warns_on_an_unreadable_target(tmp_path, caplog):
+    import app.main as main
+
+    target = tmp_path / "app.sqlite3"
+    target.write_bytes(b"not a database")
+    with caplog.at_level(logging.WARNING, logger=main.__name__):
+        assert main._database_is_empty(target) is False
+    assert str(target) in caplog.text
 
 
 def test_lifespan_adopts_when_the_target_is_absent(tmp_path, monkeypatch):
