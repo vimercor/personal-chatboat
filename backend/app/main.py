@@ -16,6 +16,7 @@ from app.api.enhance import router as enhance_router
 from app.api.folders import router as folders_router
 from app.api.opencode import router as opencode_router
 from app.api.projects import router as projects_router
+from app.api.search import router as search_router
 from app.api.settings import router as settings_router
 from app.api.setup import router as setup_router
 from app.api.threads import router as threads_router
@@ -176,6 +177,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(agents_router)
     app.include_router(threads_router)
     app.include_router(projects_router)
+    app.include_router(search_router)
     app.include_router(folders_router)
     app.include_router(settings_router)
     app.include_router(enhance_router)
