@@ -340,7 +340,7 @@ git commit -m "add memory keys, guardrails, source, and notes_pending columns"
 - Test: `backend/tests/test_agent_memory.py`
 
 **Interfaces:**
-- Produces: `MemoryScope = Literal["agent", "project"]`; `memory_dir(scope: MemoryScope, data_dir: Path, memory_key: str) -> Path`; `read_memory(scope, data_dir, memory_key, filename: str, budget: int) -> str`; `write_memory(scope, data_dir, memory_key, filename: str, text: str) -> Path`; `get_budgets(conn) -> tuple[int, int]` and `set_budgets(conn, agent_bytes: int, project_bytes: int) -> tuple[int, int]` (keys `memory_budget_agent`, `memory_budget_project`; 2048 defaults; setters shaped like `set_compaction_model` in `services/app_settings.py:142`). The Settings UI for these two values is out of scope here — the keys must simply round-trip.
+- Produces: `MemoryScope = Literal["agent", "project"]`; `memory_dir(scope: MemoryScope, data_dir: Path, memory_key: str) -> Path`; `read_memory(scope, data_dir, memory_key, filename: str, budget: int) -> str`; `write_memory(scope, data_dir, memory_key, filename: str, text: str) -> Path`; `seed_memory_file(scope, data_dir, memory_key, filename: str) -> Path`; `get_budgets(conn) -> tuple[int, int]` and `set_budgets(conn, agent_bytes: int, project_bytes: int) -> tuple[int, int]` (keys `memory_budget_agent`, `memory_budget_project`; 2048 defaults; setters shaped like `set_compaction_model` in `services/app_settings.py:142`). The Settings UI for these two values is out of scope here — the keys must simply round-trip.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -368,7 +368,7 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implement**
 
-`memory_dir` returns `<data>/memory/<scope>s/<memory_key>`; `read_memory` returns `""` when the file is absent, otherwise decodes UTF-8 (errors replaced), and when over `budget` cuts on a UTF-8 boundary and appends `"\n…[truncated at N bytes]"`. `write_memory` creates parents, seeds from `memory_templates/<filename>` when the file is absent, and writes through a sibling `.tmp` + `os.replace`, refusing a symlinked target or a path that resolves outside `memory_dir` (mirror `agent_config._atomic_write`).
+`memory_dir` returns `<data>/memory/<scope>s/<memory_key>`; `read_memory` returns `""` when the file is absent, otherwise decodes UTF-8 (errors replaced), and when over `budget` cuts on a UTF-8 boundary and appends `"\n…[truncated at N bytes]"`. `write_memory` creates parents and publishes exactly the text it is given — it never seeds from a template — through a sibling `.tmp` + `os.replace`, refusing a symlinked target or a path that resolves outside `memory_dir` (mirror `agent_config._atomic_write`). `seed_memory_file(scope, data_dir, memory_key, filename)` is the only place templates reach disk: it copies `memory_templates/<filename>` when the file is absent, does nothing when it exists, and raises `FileNotFoundError` for a missing template.
 
 - [ ] **Step 4: Run tests, then commit**
 

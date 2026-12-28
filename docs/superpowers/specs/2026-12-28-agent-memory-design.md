@@ -218,13 +218,20 @@ Bootstrap, called from the lifespan immediately after `ensure_initialized`:
 
 ```
 ensure_data_dir(path):
-  if manifest missing:            write manifest (schema = CURRENT), copy templates for
-                                  every missing agent/project dir        -> fresh start
-  elif manifest.schema < CURRENT: run additive dir migrations (rename/append), rewrite manifest
-  per agent / project:            create USER.md|MEMORY.md|PROJECT.md from template only if absent
+  create <path>/{backups, memory/agents, memory/projects}
+  write manifest (schema = CURRENT) only when absent or the schema changed;
+  an existing manifest keeps `created` and any unknown keys   -> fresh start / additive migration
+  warn about every shipped template that is missing
   never delete, never overwrite an existing file
-  log one line: "memory: N agents, M projects, schema K"
 ```
+
+Bootstrap creates no `USER.md`/`MEMORY.md`/`PROJECT.md` itself. Per-file
+creation is lazy: `seed_memory_file` copies `memory_templates/<filename>` the
+first time a memory file is shown for an agent or project, and does nothing
+when the file already exists, so hand-edited bytes are never overwritten (an
+absent shipped template raises rather than writing an empty file).
+`write_memory` publishes exactly the text it is given and never seeds from a
+template, so the two paths cannot race over a file's content.
 
 One-time adoption: when the effective database path is absent or holds zero
 threads and messages, and `backend/app.sqlite3` exists, adopt it instead of
@@ -234,9 +241,14 @@ the SQLite backup API, then verify the copy opens and its `threads` and
 `messages` row counts match before installing it. The original database and its
 sidecars are never removed. The target's `app_settings` rows are always carried
 into the adopted copy; a legacy database that predates the table gets it created
-empty. Adoption runs in the lifespan before any request
-connection exists; it is retried on each boot until the target holds
-conversation, and each attempt is logged.
+there and then filled from the target's rows, so it is empty only when the
+target had none. Adoption runs in the lifespan before any request
+connection exists and is retried on each boot until the target holds
+conversation. Not every attempt logs: a same-path target, a missing legacy
+database and an empty legacy database return quietly, a target that already
+holds conversation is logged at debug, an unreadable target at warning, and a
+successful adoption logs one info line (`adopted legacy database ...; original
+kept`).
 
 Failure policy: any error in `ensure_data_dir` is caught and logged; the app
 starts with memory disabled rather than refusing to boot. A turn with no
