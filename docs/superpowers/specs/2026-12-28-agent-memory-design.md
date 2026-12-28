@@ -342,7 +342,7 @@ transcript, and it is a context artifact, not a message the user sent.
 
 | Tier | Tables/files | Export |
 |---|---|---|
-| Owned | `agents`, `threads`, `messages`, `session_notes`, `memory/**` | yes |
+| Owned | `projects`, `folders`, `agents`, `threads`, `messages`, `session_notes`, `memory/**` | yes |
 | Mirrored | `opencode_threads`, `opencode_tool_calls` | no — reconstructible via `services/session_import.py` from OpenCode's own store (`~/.local/share/opencode`, 785 MB) |
 | Ephemeral | `opencode_permissions`, `messages.status='streaming'` | never |
 

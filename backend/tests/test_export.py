@@ -23,6 +23,8 @@ _MEMORY_FILES = (
 )
 _TIER_ONE_NAMES = {
     "manifest.json",
+    "projects.jsonl",
+    "folders.jsonl",
     "agents.jsonl",
     "threads.jsonl",
     "messages.jsonl",
@@ -57,13 +59,32 @@ def client(db_path: Path, conn: sqlite3.Connection) -> TestClient:
 
 
 def _seed(conn: sqlite3.Connection, data_dir: Path) -> dict[str, int]:
-    """Seed two agents, one thread with every message kind, a note, and memory.
+    """Seed a project, a folder, two agents, one filed thread, and memory.
 
-    The ``streaming`` row must never be exported; the ``context`` and
-    ``interrupted`` rows must be. A non-markdown file under ``memory/`` proves
-    only ``*.md`` files travel.
+    The thread is filed into the project and folder so the restore exercises
+    every foreign key the export carries. The ``streaming`` row must never be
+    exported; the ``context`` and ``interrupted`` rows must be. A non-markdown
+    file under ``memory/`` proves only ``*.md`` files travel.
     """
     ensure_data_dir(data_dir)
+    project = conn.execute(
+        "INSERT INTO projects (name, path, memory_key, created_at, last_opened_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (
+            "Personal chatbot",
+            "/home/vito/code/personal-chatbot",
+            "personal-chatbot",
+            _CREATED_AT,
+            _CREATED_AT,
+        ),
+    )
+    project_id = int(project.lastrowid)
+    folder = conn.execute(
+        "INSERT INTO folders (project_id, name, parent_id, position, created_at)"
+        " VALUES (?, ?, NULL, 0, ?)",
+        (project_id, "Inbox", _CREATED_AT),
+    )
+    folder_id = int(folder.lastrowid)
     agent = conn.execute(
         "INSERT INTO agents"
         " (name, system_prompt, model, temperature, memory_key, created_at, updated_at)"
@@ -72,9 +93,10 @@ def _seed(conn: sqlite3.Connection, data_dir: Path) -> dict[str, int]:
     )
     writer_id = int(agent.lastrowid)
     thread = conn.execute(
-        "INSERT INTO threads (agent_id, title, source, created_at)"
-        " VALUES (?, ?, ?, ?)",
-        (writer_id, "Exported thread", "chat", _CREATED_AT),
+        "INSERT INTO threads"
+        " (agent_id, title, project_id, folder_id, source, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (writer_id, "Exported thread", project_id, folder_id, "chat", _CREATED_AT),
     )
     thread_id = int(thread.lastrowid)
 
@@ -86,7 +108,7 @@ def _seed(conn: sqlite3.Connection, data_dir: Path) -> dict[str, int]:
         )
         return int(cursor.lastrowid)
 
-    user = message("user", "hello", "complete")
+    user = message("user", "hello\nhéllo — 世界", "complete")
     context = message("context", "briefing", "complete")
     interrupted = message("assistant", "half an answer", "interrupted")
     streaming = message("assistant", "still being written", "streaming")
@@ -105,6 +127,8 @@ def _seed(conn: sqlite3.Connection, data_dir: Path) -> dict[str, int]:
     (data_dir / "memory" / "agents" / "writer" / "ignore.txt").write_text("no\n")
 
     return {
+        "project": project_id,
+        "folder": folder_id,
         "agent": writer_id,
         "thread": thread_id,
         "user": user,
@@ -162,9 +186,19 @@ def test_export_round_trips_into_a_scratch_database(tmp_path: Path) -> None:
     try:
         seeded = _seed(source, tmp_path)
         payload = build_export(source, tmp_path)
+        source_agents = _count(source, "agents")
         source_threads = _count(source, "threads")
-        source_messages = _count(source, "messages")
+        source_messages = int(
+            source.execute(
+                "SELECT COUNT(*) FROM messages WHERE status != 'streaming'"
+            ).fetchone()[0]
+        )
         source_notes = _count(source, "session_notes")
+        source_projects = _count(source, "projects")
+        source_folders = _count(source, "folders")
+        source_memory = {
+            name: (tmp_path / name).read_bytes() for name in _MEMORY_FILES
+        }
         sample_sql = (
             "SELECT id, role, content, status, created_at FROM messages"
             " WHERE thread_id = ? AND status != 'streaming' ORDER BY id"
@@ -191,9 +225,20 @@ def test_export_round_trips_into_a_scratch_database(tmp_path: Path) -> None:
     try:
         # init_db seeds the default agent; remove it so every source row can be
         # restored with its original id by a plain INSERT, which fails loudly on
-        # a duplicate instead of silently replacing a row.
+        # a duplicate instead of silently replacing a row. This is why the gate
+        # proves the writer's output is loadable, not that a fresh install
+        # adopts it in place: a real fresh install already holds agent id 1, so
+        # the same restore collides there. Merge/new-local-id semantics belong
+        # to phase 6.
         restored.execute("DELETE FROM agents")
-        for table in ("agents", "threads", "messages", "session_notes"):
+        for table in (
+            "projects",
+            "folders",
+            "agents",
+            "threads",
+            "messages",
+            "session_notes",
+        ):
             for row in _jsonl_rows(files[f"{table}.jsonl"]):
                 columns = ", ".join(row)
                 placeholders = ", ".join("?" for _ in row)
@@ -203,12 +248,39 @@ def test_export_round_trips_into_a_scratch_database(tmp_path: Path) -> None:
                 )
         restored.commit()
 
+        violations = restored.execute("PRAGMA foreign_key_check").fetchall()
+        assert violations == []
+
+        assert _count(restored, "agents") == source_agents
+        assert _count(restored, "projects") == source_projects
+        assert _count(restored, "folders") == source_folders
         assert _count(restored, "threads") == source_threads
-        assert _count(restored, "messages") == source_messages - 1
-        assert _count(restored, "messages") == len(
-            _jsonl_rows(files["messages.jsonl"])
-        )
+        assert _count(restored, "messages") == source_messages
         assert _count(restored, "session_notes") == source_notes
+        project = restored.execute(
+            "SELECT memory_key FROM projects WHERE id = ?", (seeded["project"],)
+        ).fetchone()
+        assert project is not None
+        assert project["memory_key"] == "personal-chatbot"
+        thread = restored.execute(
+            "SELECT project_id, folder_id FROM threads WHERE id = ?",
+            (seeded["thread"],),
+        ).fetchone()
+        assert thread is not None
+        assert (
+            restored.execute(
+                "SELECT COUNT(*) FROM projects WHERE id = ?",
+                (thread["project_id"],),
+            ).fetchone()[0]
+            == 1
+        )
+        assert (
+            restored.execute(
+                "SELECT COUNT(*) FROM folders WHERE id = ?",
+                (thread["folder_id"],),
+            ).fetchone()[0]
+            == 1
+        )
         assert len(memory_names) == len(
             list((tmp_path / "memory").rglob("*.md"))
         )
@@ -237,8 +309,15 @@ def test_export_round_trips_into_a_scratch_database(tmp_path: Path) -> None:
         ]
         assert restored_sample == source_sample
         assert len(source_sample) == 3
+        assert any(
+            "\n" in row[2] and any(ord(char) > 127 for char in row[2])
+            for row in source_sample
+        )
     finally:
         restored.close()
+
+    for name, content in source_memory.items():
+        assert files[name] == content
 
     restored_memory = tmp_path / "restored_memory"
     for name in memory_names:
@@ -247,3 +326,39 @@ def test_export_round_trips_into_a_scratch_database(tmp_path: Path) -> None:
         path.write_bytes(files[name])
     assert len(list(restored_memory.rglob("*.md"))) == len(memory_names)
     assert len(memory_names) == len(_MEMORY_FILES)
+
+
+def test_export_skips_symlinked_memory_and_unreadable_manifest(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(conn, tmp_path)
+    outside = tmp_path / "outside-secret.md"
+    outside.write_text("not exportable\n")
+    link = tmp_path / "memory" / "agents" / "writer" / "link.md"
+    link.symlink_to(outside)
+
+    def unreadable(self: Path) -> bytes:
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", unreadable)
+
+    with zipfile.ZipFile(io.BytesIO(build_export(conn, tmp_path))) as archive:
+        names = set(archive.namelist())
+        manifest = json.loads(archive.read("manifest.json"))
+
+    assert "memory/agents/writer/link.md" not in names
+    assert manifest == {"app": "personal-chatbot", "schema": 1}
+
+
+def test_export_missing_data_dir_returns_500(
+    db_path: Path, conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    missing = tmp_path / "missing-data-dir"
+    app = create_app(Settings(database_path=db_path, app_data_dir=missing))
+    app.dependency_overrides[get_db] = lambda: conn
+
+    response = TestClient(app).get("/api/export")
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Export failed"
+    assert str(missing) not in response.text

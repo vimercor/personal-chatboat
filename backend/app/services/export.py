@@ -4,16 +4,29 @@ Spec §8 makes the database conversation tables and ``memory/**`` the portable
 state. Everything else — scheduled OpenCode state, tool calls, permissions,
 settings, backups — is local to one install and is never exported.
 
+``projects`` and ``folders`` are Owned because threads reference them: exporting
+``threads.project_id``/``folder_id`` without their referrers either fails the
+restore under foreign keys or, with foreign keys off, silently binds the thread
+to whatever unrelated project or folder now holds that id on the target.
+``projects.memory_key`` is also the only map from ``memory/projects/<key>``
+back to a row, so without ``projects`` the project memory that does travel is
+silently orphaned on the target.
+
 ``messages`` drops ``status='streaming'`` rows (tier Ephemeral: a half-written
 row restored at ``streaming`` would never be adopted by ``_provider_messages``
 and would render as in-flight forever). Every role, including ``role='context'``
 briefings, is exported.
+
+All database rows and the memory-file listing are read inside one transaction so
+the archive is a consistent snapshot: a thread created or deleted between two
+``SELECT`` calls cannot yield a zip that is missing that thread's messages.
 """
 
 from __future__ import annotations
 
 import io
 import json
+import logging
 import sqlite3
 import zipfile
 from datetime import UTC, datetime
@@ -21,8 +34,19 @@ from pathlib import Path
 
 from app.services.data_dir import APP_NAME, MANIFEST_SCHEMA, manifest_path
 
+log = logging.getLogger(__name__)
+
 # Order matters on restore: referenced tables before their referrers.
-_TABLES = ("agents", "threads", "messages", "session_notes")
+# ``folders`` references ``projects`` and itself (``parent_id``); ordering by id
+# keeps a parent ahead of its children because ids are allocated at insert.
+_TABLES = (
+    "projects",
+    "folders",
+    "agents",
+    "threads",
+    "messages",
+    "session_notes",
+)
 # Rows a restore must never adopt (spec §8, tier Ephemeral).
 _EXCLUDED_STATUSES = ("streaming",)
 
@@ -49,35 +73,63 @@ def _jsonl(rows: list[dict[str, object]]) -> bytes:
 
 
 def _manifest_bytes(data_dir: Path) -> bytes:
-    """Return the data directory's manifest, or a minimal one when absent."""
+    """Return the data directory's manifest, or a minimal one when unusable.
+
+    An absent or unreadable manifest yields only ``app`` and ``schema``. No
+    ``created`` is invented: an export-time timestamp would be a provenance
+    claim this archive cannot make.
+    """
     path = manifest_path(data_dir)
     if path.is_file():
-        return path.read_bytes()
-    fallback = {
-        "app": APP_NAME,
-        "created": datetime.now(UTC).isoformat(),
-        "schema": MANIFEST_SCHEMA,
-    }
+        try:
+            return path.read_bytes()
+        except OSError:
+            log.warning("unreadable manifest; exporting app and schema only: %s", path)
+    fallback = {"app": APP_NAME, "schema": MANIFEST_SCHEMA}
     return (json.dumps(fallback, indent=2) + "\n").encode("utf-8")
 
 
 def _memory_files(data_dir: Path) -> list[Path]:
-    """Return every ``memory/**/*.md`` file, sorted; optional and may be empty."""
+    """Return every ``memory/**/*.md`` file, sorted; optional and may be empty.
+
+    Symlinked leaves are skipped, so a link to a file outside ``data/`` cannot
+    be embedded in the archive. Symlinked directories are not recursed.
+    """
     memory = Path(data_dir) / "memory"
     if not memory.is_dir():
         return []
-    return sorted(path for path in memory.rglob("*.md") if path.is_file())
+    return sorted(
+        path
+        for path in memory.rglob("*.md")
+        if not path.is_symlink() and path.is_file()
+    )
 
 
 def build_export(conn: sqlite3.Connection, data_dir: Path) -> bytes:
-    """Build the tier-one zip: manifest, four JSONL files, and memory markdown."""
+    """Build the tier-one zip: manifest, JSONL tables, and memory markdown.
+
+    Every read happens inside one deferred transaction on *conn*, which is then
+    committed (or rolled back) before returning so no transaction is left open
+    on the shared request connection.
+    """
     data_dir = Path(data_dir)
+    conn.execute("BEGIN")
+    try:
+        rows = {table: _rows(conn, table) for table in _TABLES}
+        memory_files = _memory_files(data_dir)
+    except BaseException:
+        if conn.in_transaction:
+            conn.rollback()
+        raise
+    else:
+        conn.commit()
+
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", _manifest_bytes(data_dir))
-        for table in _TABLES:
-            archive.writestr(f"{table}.jsonl", _jsonl(_rows(conn, table)))
-        for path in _memory_files(data_dir):
+        for table, table_rows in rows.items():
+            archive.writestr(f"{table}.jsonl", _jsonl(table_rows))
+        for path in memory_files:
             archive.write(path, path.relative_to(data_dir).as_posix())
     return buffer.getvalue()
 
