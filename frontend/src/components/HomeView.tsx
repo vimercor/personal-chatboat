@@ -2,7 +2,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { formatRelativeTime, groupThreads } from '../lib/dates'
 import { STARTERS } from '../lib/starters'
-import type { Folder, Project, Thread } from '../types'
+import type { Folder, Project, Thread, ThreadSource } from '../types'
 import { SessionRow } from './SessionRow'
 import { Breadcrumb } from './Breadcrumb'
 
@@ -15,6 +15,8 @@ export interface HomeViewProps {
   activeThreadId: number | null
   folders: Folder[]
   folderFilter: number | 'unfiled' | null
+  /** Active rail source filter; null means every source is listed. */
+  sourceFilter?: ThreadSource | null
   onClearProject: () => void
   onSelectFolder: (folderId: number | null) => void
   onSelectUnfiled: () => void
@@ -35,6 +37,12 @@ export interface HomeViewProps {
   onStartStarter: (prompt: string) => void
 }
 
+const SOURCE_LABELS: Record<ThreadSource, string> = {
+  chat: 'Human',
+  scheduled: 'Scheduled',
+  imported: 'Imported',
+}
+
 function newestFirst(threads: Thread[]): Thread[] {
   return [...threads].sort((a, b) => {
     if (a.created_at !== b.created_at) {
@@ -53,6 +61,7 @@ export function HomeView({
   activeThreadId,
   folders,
   folderFilter,
+  sourceFilter = null,
   onClearProject,
   onSelectFolder,
   onCreateFolder,
@@ -71,7 +80,15 @@ export function HomeView({
   const searchRef = useRef<HTMLInputElement>(null)
   // The true zero-state: nothing to list, so nothing to search either. The
   // hero takes the page until a thread or a project exists.
-  const zeroState = threads.length === 0 && projects.length === 0
+  // A source filter can hide every thread, so the unfiltered zero-state hero
+  // ("Nothing here yet") would be a lie; let the filter-specific message show.
+  const zeroState =
+    sourceFilter === null && threads.length === 0 && projects.length === 0
+  // With a source filter an empty list may just mean "none of this source",
+  // not that nothing exists.
+  const emptySessionsCopy = sourceFilter
+    ? `No ${SOURCE_LABELS[sourceFilter]} sessions.`
+    : 'No sessions yet. Start a new session or add a project.'
 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [creatingFolder, setCreatingFolder] = useState(false)
@@ -580,7 +597,7 @@ export function HomeView({
                 className="py-[var(--space-6)] text-center text-sm"
                 style={{ color: 'var(--ink-faint)' }}
               >
-                No sessions yet. Start a new session or add a project.
+                {emptySessionsCopy}
               </p>
             )}
             {groups.map((group) => (
@@ -616,7 +633,9 @@ export function HomeView({
               className="py-[var(--space-6)] text-center text-sm"
               style={{ color: 'var(--ink-faint)' }}
             >
-              No sessions yet. Start a new session or make a folder.
+              {sourceFilter
+                ? emptySessionsCopy
+                : 'No sessions yet. Start a new session or make a folder.'}
             </p>
           )}
       </div>

@@ -140,6 +140,15 @@ def test_list_threads_filters_by_source(
         "scheduled",
     }
 
+    # An empty source is how a UI sends "no filter"; it must list everything.
+    empty = client.get("/api/threads", params={"source": ""})
+    assert empty.status_code == 200, empty.text
+    assert {thread["id"] for thread in empty.json()} == {
+        chat_id,
+        imported_id,
+        scheduled_id,
+    }
+
     # An unknown source is a client error that names the allowed values.
     bogus = client.get("/api/threads", params={"source": "bogus"})
     assert bogus.status_code == 400, bogus.text

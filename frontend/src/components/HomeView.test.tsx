@@ -492,6 +492,13 @@ describe('HomeView', () => {
     expect(screen.getByLabelText('Search sessions')).toBeTruthy()
   })
 
+  it('test_source_filter_replaces_the_zero_state_hero', () => {
+    setup({ threads: [], projects: [], sourceFilter: 'imported' })
+
+    expect(screen.getByText('No Imported sessions.')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Nothing here yet' })).toBeNull()
+  })
+
   it('test_zero_state_hides_the_legacy_empty_message', () => {
     setup({ threads: [], projects: [], recentThreadIds: [] })
 
@@ -518,6 +525,21 @@ describe('HomeView', () => {
     expect(screen.getByLabelText('Search sessions')).toBeTruthy()
     expect(screen.getByText(emptyHomeCopy)).toBeTruthy()
   })
+
+  it.each([
+    ['chat', 'No Human sessions.'],
+    ['scheduled', 'No Scheduled sessions.'],
+    ['imported', 'No Imported sessions.'],
+  ] as const)(
+    'test_%s_source_filter_empty_state_names_the_filter',
+    (sourceFilter, copy) => {
+      setup({ threads: [], projects: [project], sourceFilter })
+
+      expect(screen.getByText(copy)).toBeTruthy()
+      // The list is empty because of the filter, not because nothing exists.
+      expect(screen.queryByText(emptyHomeCopy)).toBeNull()
+    },
+  )
 
   it('test_zero_state_ctas_call_onNewChat_and_onAddProject', async () => {
     const props = setup({ threads: [], projects: [], recentThreadIds: [] })

@@ -229,6 +229,143 @@ describe('App', () => {
     })
   })
 
+  it('keeps the open session resolved when the source filter hides its thread', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      source: 'imported',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    let resolveFiltered!: (threads: Thread[]) => void
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockImplementation(async (source) => {
+      if (source === 'chat') {
+        // The filtered response no longer contains the open thread.
+        return new Promise<Thread[]>((resolve) => {
+          resolveFiltered = resolve
+        })
+      }
+      return [opencodeThread]
+    })
+    vi.mocked(getMessages).mockResolvedValue([])
+
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByText('Code session'))
+    await user.click(screen.getByRole('button', { name: 'Editor' }))
+    expect(screen.getByTestId('code-pane')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Human' }))
+    await waitFor(() => expect(resolveFiltered).toBeTypeOf('function'))
+    await act(async () => resolveFiltered([]))
+
+    // The rail list is empty, yet the open thread still supplies the engine,
+    // title and three-pane layout; falling back to the filtered list would
+    // silently turn this OpenCode session into a local chat.
+    expect(screen.getByTestId('code-pane')).toBeTruthy()
+    expect(screen.getByTestId('chat-persistent-header')).toBeTruthy()
+    expect(
+      within(screen.getByTestId('chat-header')).getByRole('heading', {
+        name: 'Code session',
+      }),
+    ).toBeTruthy()
+  })
+
+  it('clears the source filter when a new chat is created', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, createThread, getMessages } =
+      await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const newThread: Thread = { ...thread, id: 13, title: 'Fresh thread' }
+    let created = false
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(listThreads).mockImplementation(async (source) => {
+      if (source === 'imported') return []
+      return created ? [newThread, thread] : [thread]
+    })
+    vi.mocked(createThread).mockImplementation(async () => {
+      created = true
+      return newThread
+    })
+
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('First thread')
+    await user.click(screen.getByRole('button', { name: 'Imported' }))
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole('button', { name: 'Imported' })
+          .getAttribute('aria-pressed'),
+      ).toBe('true'),
+    )
+
+    await user.click(screen.getByRole('button', { name: '+ New chat' }))
+    await waitFor(() => expect(createThread).toHaveBeenCalledWith(1))
+    // Creation opens the new session; wait for that view before going Home.
+    await screen.findByRole('textbox', { name: 'Message draft' })
+    // The filter is cleared, so the refresh reads the unfiltered list.
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole('button', { name: 'Imported' })
+          .getAttribute('aria-pressed'),
+      ).toBe('false'),
+    )
+
+    await user.click(
+      within(screen.getByLabelText('Projects')).getByRole('button', {
+        name: 'Home',
+      }),
+    )
+    expect(await screen.findByText('Fresh thread')).toBeTruthy()
+  })
+
+  it('refetches with the active source filter after a rename', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, renameThread, getMessages } =
+      await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    vi.mocked(renameThread).mockResolvedValue({ ...thread, title: 'Renamed' })
+
+    const importedCalls = () =>
+      vi.mocked(listThreads).mock.calls.filter(
+        ([source]) => source === 'imported',
+      ).length
+
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Imported' }))
+    await waitFor(() => expect(importedCalls()).toBeGreaterThan(0))
+
+    await user.click(await screen.findByText('First thread'))
+    await screen.findByText('Hello from the chat view')
+    const before = importedCalls()
+    await user.click(
+      within(screen.getByTestId('chat-header')).getByRole('button', {
+        name: 'Rename chat',
+      }),
+    )
+    const input = screen.getByLabelText('Rename chat')
+    await user.clear(input)
+    await user.type(input, 'Renamed{Enter}')
+
+    await waitFor(() =>
+      expect(vi.mocked(renameThread)).toHaveBeenCalledWith(10, 'Renamed'),
+    )
+    // The mutation refresh keeps the rail's current filter instead of
+    // dropping back to every source.
+    await waitFor(() => expect(importedCalls()).toBeGreaterThan(before))
+  })
+
   it.each(['agents', 'threads', 'projects'] as const)('retries unavailable %s without showing starters', async (failed) => {
     const { listAgents } = await import('./api/agents')
     const { listThreads } = await import('./api/threads')

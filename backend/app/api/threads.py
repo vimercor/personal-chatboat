@@ -40,13 +40,15 @@ class ThreadFork(pydantic.BaseModel):
 @router.get("", response_model=list[Thread])
 def list_threads(conn: Conn, source: str | None = None) -> list[Thread]:
     """List threads, optionally limited to one source."""
-    if source is not None and source not in SOURCES:
+    # `?source=` arrives as the empty string; treat it as no filter rather than
+    # an unknown source.
+    if source and source not in SOURCES:
         allowed = ", ".join(sorted(SOURCES))
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unknown source {source!r}; expected one of: {allowed}.",
         )
-    return threads_service.list_threads(conn, source)
+    return threads_service.list_threads(conn, source or None)
 
 
 @router.post("", response_model=Thread, status_code=status.HTTP_201_CREATED)

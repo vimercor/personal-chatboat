@@ -210,9 +210,16 @@ export default function App() {
     setSidebarCollapsed(collapsed)
     writeSidebarCollapsed(collapsed)
   }, [])
+  // The rail filter narrows what Home lists, never which thread is open. A
+  // filtered list can be missing the very session on screen (its source was
+  // switched), and falling back to the engine default would drop the code pane
+  // and send the next turn to the local chat endpoint.
   const activeThread = useMemo(
-    () => threads.find((thread) => thread.id === activeThreadId) ?? null,
-    [activeThreadId, threads],
+    () =>
+      threads.find((thread) => thread.id === activeThreadId) ??
+      allThreads.find((thread) => thread.id === activeThreadId) ??
+      null,
+    [activeThreadId, threads, allThreads],
   )
   const activeProjectId = activeThread?.project_id ?? null
   const engine = activeThread?.engine ?? 'openrouter'
@@ -277,19 +284,24 @@ export default function App() {
     }
   }, [])
 
-  const refreshThreads = useCallback(async () => {
-    try {
-      // While filtering, also keep the unfiltered list so rail counts stay honest.
-      const [visible, everything] = await Promise.all([
-        listThreads(sourceFilter),
-        sourceFilter === null ? Promise.resolve<Thread[] | null>(null) : listThreads(),
-      ])
-      setThreads(visible)
-      setAllThreads(everything ?? visible)
-    } catch {
-      // Kept empty on failure; the UI degrades gracefully.
-    }
-  }, [sourceFilter])
+  // The optional source overrides the rail filter for one refresh, so a caller
+  // that has just cleared the filter does not refetch with the stale value.
+  const refreshThreads = useCallback(
+    async (source: ThreadSource | null = sourceFilter) => {
+      try {
+        // While filtering, also keep the unfiltered list so rail counts stay honest.
+        const [visible, everything] = await Promise.all([
+          listThreads(source),
+          source === null ? Promise.resolve<Thread[] | null>(null) : listThreads(),
+        ])
+        setThreads(visible)
+        setAllThreads(everything ?? visible)
+      } catch {
+        // Kept empty on failure; the UI degrades gracefully.
+      }
+    },
+    [sourceFilter],
+  )
 
   const refreshProjects = useCallback(async () => {
     try {
@@ -434,9 +446,11 @@ export default function App() {
   // composer. `initialDraft` is only kept once the thread exists.
   const createChat = useCallback(
     async (agent?: Agent, initialDraft?: string) => {
-      // A local chat is unfiled; leave any folder-scoped list behind.
+      // A local chat is unfiled; leave any folder- or source-scoped list
+      // behind so the new thread is visible and selected.
       setSelectedProjectId(null)
       setFolderFilter(null)
+      setSourceFilter(null)
       const chosen = agent ?? agents[0]
       if (!chosen) {
         setModal({ agent: null }) // No agents yet — create one first.
@@ -444,7 +458,7 @@ export default function App() {
       }
       try {
         const thread = await createThread(chosen.id)
-        await refreshThreads()
+        await refreshThreads(null)
         if (initialDraft) {
           setDrafts((prev) => setDraft(prev, thread.id, initialDraft))
         }
@@ -481,8 +495,9 @@ export default function App() {
 
   const handleCreateOpenCodeThread = useCallback(
     async (input: OpenCodeThreadInput) => {
+      setSourceFilter(null)
       const thread = await createOpenCodeThread(input)
-      await Promise.all([refreshThreads(), refreshProjects()])
+      await Promise.all([refreshThreads(null), refreshProjects()])
       setView({ kind: 'session', threadId: thread.id })
       setSidebarOpen(false)
     },
@@ -1111,6 +1126,7 @@ export default function App() {
                 activeThreadId={activeThreadId}
                 folders={folders}
                 folderFilter={folderFilter}
+                sourceFilter={sourceFilter}
                 onSelectFolder={(folderId) => setFolderFilter(folderId)}
                 onSelectUnfiled={() => setFolderFilter('unfiled')}
                 onCreateFolder={handleCreateFolder}
