@@ -37,8 +37,12 @@ from app.services.data_dir import APP_NAME, MANIFEST_SCHEMA, manifest_path
 log = logging.getLogger(__name__)
 
 # Order matters on restore: referenced tables before their referrers.
-# ``folders`` references ``projects`` and itself (``parent_id``); ordering by id
-# keeps a parent ahead of its children because ids are allocated at insert.
+# ``folders`` references ``projects`` and itself (``parent_id``). Ordering by id
+# is enough only because nesting is unreachable today — ``services/folders.py``
+# rejects ``parent_id`` on create and update never sets it, so every exported
+# row has ``parent_id IS NULL``. A reparented folder (id 10 under a later id
+# 11) would export children-first and fail the restore under foreign keys, so
+# a depth order would be needed if nesting is ever enabled.
 _TABLES = (
     "projects",
     "folders",

@@ -329,11 +329,15 @@ transcript, and it is a context artifact, not a message the user sent.
   database. Evidence that manual snapshots do not happen: `prod/data/backups/`
   holds exactly one file, from 2026-12-12, and nothing in `backend/` or
   `scripts/` creates them.
-- **Export:** `GET /api/export` streams a zip of `threads.jsonl`,
-  `messages.jsonl`, `agents.jsonl`, `memory/**/*.md`, `manifest.json`. Text
-  only, tier 1 only (section 8). Phase 5 is not complete until an export has
-  been restored into a scratch database and the thread/message/memory-file
-  counts and a sample transcript diff match.
+- **Export:** `GET /api/export` streams a zip of `projects.jsonl`,
+  `folders.jsonl`, `agents.jsonl`, `threads.jsonl`, `messages.jsonl`,
+  `session_notes.jsonl`, `memory/**/*.md`, `manifest.json` — every tier 1 table
+  of section 8, in foreign-key order. `projects` and `folders` travel because
+  `threads` references them: without those rows a restore cannot satisfy
+  `threads.project_id`/`folder_id`, and `projects.memory_key` is the only map
+  back from `memory/projects/<key>`. Text only. Phase 5 is not complete until
+  an export has been restored into a scratch database and the
+  thread/message/note/memory-file counts and a sample transcript diff match.
 - **Import (later phase):** merge semantics. New local IDs; dedupe on
   `(created_at, sha256(content))`; memory import replaces a file only after
   writing a timestamped copy of the previous one.
