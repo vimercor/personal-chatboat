@@ -110,17 +110,31 @@ def test_templates_carry_no_persona_text():
 # --- Legacy database adoption -------------------------------------------------
 
 
-def test_adopt_moves_rows_and_removes_source(tmp_path):
+def _counts(path: Path) -> tuple[int, int]:
+    with sqlite3.connect(path) as conn:
+        return (
+            conn.execute("SELECT COUNT(*) FROM threads").fetchone()[0],
+            conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0],
+        )
+
+
+def test_adopt_copies_rows_and_keeps_source(tmp_path):
     legacy = tmp_path / "app.sqlite3"
     init_db(legacy)
     with sqlite3.connect(legacy) as c:
         c.execute(
             "INSERT INTO threads (agent_id, title, created_at) VALUES (1, 'kept', '2026-01-01')"
         )
+        c.execute(
+            "INSERT INTO messages (thread_id, role, content, status, created_at)"
+            " VALUES (1, 'user', 'hello', 'complete', '2026-01-01')"
+        )
     target = tmp_path / "data" / "app.sqlite3"
     assert adopt_legacy_database(target, legacy) is True
+    assert legacy.exists()
+    assert _counts(target) == _counts(legacy) == (1, 1)
+    assert sqlite3.connect(legacy).execute("SELECT title FROM threads").fetchone()[0] == "kept"
     assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "kept"
-    assert not legacy.exists()
 
 
 def test_adopt_checkpoints_wal_first(tmp_path):
@@ -135,6 +149,7 @@ def test_adopt_checkpoints_wal_first(tmp_path):
     assert Path(f"{legacy}-wal").exists()  # pages really are in the WAL
     target = tmp_path / "data" / "app.sqlite3"
     assert adopt_legacy_database(target, legacy) is True
+    assert legacy.exists()
     assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "wal"
     holder.close()
 
@@ -142,10 +157,33 @@ def test_adopt_checkpoints_wal_first(tmp_path):
 def test_adopt_keeps_original_when_verification_fails(tmp_path, monkeypatch):
     legacy = tmp_path / "app.sqlite3"
     init_db(legacy)
+    target = tmp_path / "data" / "app.sqlite3"
     monkeypatch.setattr(data_dir, "_row_counts", lambda _p: (1, 0))
-    assert adopt_legacy_database(tmp_path / "data" / "app.sqlite3", legacy) is False
+    assert adopt_legacy_database(target, legacy) is False
     assert legacy.exists()
-    assert not (tmp_path / "data" / "app.sqlite3").exists()
+    assert not target.exists()
+    assert not Path(f"{target}.adopting").exists()
+
+
+def test_adopt_replaces_a_stale_temp_file(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    target = tmp_path / "data" / "app.sqlite3"
+    stale = Path(f"{target}.adopting")
+    stale.parent.mkdir(parents=True)
+    stale.write_text("stale")
+    assert adopt_legacy_database(target, legacy) is True
+    assert target.exists()
+    assert legacy.exists()
+    assert not stale.exists()
+
+
+def test_adopt_leaves_no_temp_file_on_success(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    init_db(legacy)
+    target = tmp_path / "data" / "app.sqlite3"
+    assert adopt_legacy_database(target, legacy) is True
+    assert not Path(f"{target}.adopting").exists()
 
 
 def test_adopt_is_skipped_when_target_exists(tmp_path):

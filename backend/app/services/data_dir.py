@@ -82,14 +82,18 @@ def _check_templates() -> None:
 
 
 def adopt_legacy_database(target: Path, legacy: Path) -> bool:
-    """Adopt *legacy* as the app's database at *target*, once.
+    """Copy *legacy* to *target*, verify the copy, and keep the source.
 
     A checkout that predates ``data/`` keeps its database at the old
     cwd-relative path (``backend/app.sqlite3``). On first boot the file is
-    copied — never moved live — into the data directory. Returns ``True`` only
-    when the copy was verified and the original removed; on any failure the
-    original and its ``-wal``/``-shm`` siblings are left untouched and ``False``
-    is returned.
+    copied through a temporary ``.adopting`` file, verified by row count, and
+    atomically installed at *target*. The legacy file and its ``-wal``/``-shm``
+    siblings are never removed.
+
+    Invariant: after any return value, either both the legacy file and a
+    complete target exist, or neither does — never a missing legacy with a
+    missing or partial target. Returns ``True`` only when the copy was verified
+    and installed.
 
     The caller normally guards with ``target.exists()``; the same checks are
     repeated here so the function is safe to call directly.
@@ -106,18 +110,20 @@ def adopt_legacy_database(target: Path, legacy: Path) -> bool:
         return False
 
     target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(f"{target}.adopting")
     try:
-        source_counts = _copy_database(legacy, target)
-        target_counts = _row_counts(target)
-        if target_counts != source_counts:
-            raise ValueError(f"row count mismatch: source {source_counts}, target {target_counts}")
+        _remove_database_files(tmp)  # stale partial copy from an earlier crash
+        source_counts = _copy_database(legacy, tmp)
+        tmp_counts = _row_counts(tmp)
+        if tmp_counts != source_counts:
+            raise ValueError(f"row count mismatch: source {source_counts}, target {tmp_counts}")
+        tmp.replace(target)
     except Exception:
         log.exception("legacy database adoption failed; keeping %s", legacy)
-        _remove_database_files(target)
+        _remove_database_files(tmp)
         return False
 
-    _remove_database_files(legacy)
-    log.info("adopted legacy database %s -> %s", legacy, target)
+    log.info("adopted legacy database %s -> %s; original kept", legacy, target)
     return True
 
 
