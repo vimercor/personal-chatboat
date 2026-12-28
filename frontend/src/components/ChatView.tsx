@@ -17,7 +17,7 @@ import type {
   OpenCodeModel,
   OpenCodeSkill,
 } from '../api/opencode'
-import type { Compaction, Usage } from '../types'
+import type { Compaction, Message, Usage } from '../types'
 import { MessageRow } from './MessageRow'
 import { ThinkingBlock } from './ThinkingBlock'
 import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb'
@@ -191,6 +191,16 @@ export function ChatView({
     }
   }
 
+  // Briefings sit outside the turn grouping, so they never count as the last
+  // row for redo: the assistant reply after one is still redoable.
+  let lastMessageIndex = -1
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== 'context') {
+      lastMessageIndex = i
+      break
+    }
+  }
+
   // The reasoning belongs to the turn's reply: show it just above that reply
   // while there is one, otherwise directly under the question being answered.
   const firstAssistantAfterLastUser = messages.findIndex(
@@ -243,10 +253,19 @@ export function ChatView({
       >
         <div className="mx-auto flex w-full min-w-0 max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)]">
         {messages.map((message, index) => {
-          const isLast = index === messages.length - 1
-          // Turn divider before each new question (except the first message),
-          // like desktop chat apps: quiet hairline separating turns.
-          const showTurnDivider = message.role === 'user' && index > 0
+          // A briefing is a context artifact, not a turn: it renders muted and
+          // outside the divider/redo/edit logic entirely.
+          if (message.role === 'context') {
+            return <BriefingRow key={message.id} content={message.content} />
+          }
+          const isLast = index === lastMessageIndex
+          // Turn divider before each new question (except the first), like
+          // desktop chat apps. A briefing before the first question is not an
+          // earlier turn, so it must not open a phantom one.
+          const hasEarlierMessage = messages
+            .slice(0, index)
+            .some((earlier) => earlier.role !== 'context')
+          const showTurnDivider = message.role === 'user' && hasEarlierMessage
           const canRedo = message.role === 'assistant' && isLast && !isStreaming
           const canEdit = message.role === 'user' && !isStreaming
           const removed = messages.length - index - 1
@@ -338,6 +357,34 @@ export function ChatView({
           ↓ Jump to latest
         </button>
       )}
+    </div>
+  )
+}
+
+/** Copy-action label for each role; a briefing is never called "Assistant". */
+function copyLabel(role: Message['role']): string {
+  if (role === 'user') return 'You'
+  if (role === 'context') return 'Briefing (auto)'
+  return 'Assistant'
+}
+
+/** Muted, non-interactive block for the stored session briefing. */
+function BriefingRow({ content }: { content: string }) {
+  return (
+    <div
+      data-testid="briefing-block"
+      data-role="context"
+      className="rounded-[var(--radius-lg)] border px-[var(--space-4)] py-[var(--space-2)] text-sm"
+      style={{
+        borderColor: 'var(--edge)',
+        backgroundColor: 'var(--surface)',
+        color: 'var(--ink-muted)',
+      }}
+    >
+      <span className="text-xs uppercase" style={{ color: 'var(--ink-faint)' }}>
+        Briefing (auto)
+      </span>
+      <p className="mt-[var(--space-1)] whitespace-pre-wrap">{content}</p>
     </div>
   )
 }
@@ -602,7 +649,7 @@ function ChatHeader({
 
   async function copyChat() {
     const transcript = messages
-      .map((m) => `**${m.role === 'user' ? 'You' : 'Assistant'}:**\n${m.content}`)
+      .map((m) => `**${copyLabel(m.role)}:**\n${m.content}`)
       .join('\n\n')
     await copy(transcript)
   }

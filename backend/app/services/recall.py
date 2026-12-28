@@ -6,12 +6,17 @@ reaches ``MATCH`` raw: every token is wrapped in an FTS5 string literal (with
 quotes doubled) and the tokens are combined with ``AND``.
 """
 
+import json
 import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
 SOURCES = frozenset({"chat", "scheduled", "imported"})
+_BRIEFING_NOTES = 3
+_BRIEFING_HITS = 5
+_BRIEFING_LIMIT = 1024
+_MARK_RE = re.compile(r"</?b>")
 _WORD_INDEX = "messages_fts"
 _TRIGRAM_INDEX = "messages_fts_trigram"
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -192,3 +197,97 @@ def search_messages(
         source=source,
         limit=limit,
     )
+
+
+def _cap_utf8(text: str, limit_bytes: int) -> str:
+    """Cut *text* to at most *limit_bytes*, never splitting a character."""
+    data = text.encode("utf-8")
+    if len(data) <= limit_bytes:
+        return text
+    cut = max(int(limit_bytes), 0)
+    while 0 < cut < len(data) and (data[cut] & 0xC0) == 0x80:
+        cut -= 1
+    return data[:cut].decode("utf-8", errors="replace").rstrip()
+
+
+def _note_facts(raw: str) -> list[str]:
+    """Decode a note's JSON facts, ignoring anything malformed."""
+    try:
+        facts = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(facts, list):
+        return []
+    return [fact.strip() for fact in facts if isinstance(fact, str) and fact.strip()]
+
+
+def _related_notes(
+    conn: sqlite3.Connection, thread_id: int, agent_id: int, project_id: int | None
+) -> list[sqlite3.Row]:
+    """The newest notes for the thread's agent, plus its project when scoped.
+
+    One query over the union means the limit is three notes overall, not three
+    per scope. The current thread is always excluded.
+    """
+    sql = (
+        "SELECT t.title AS thread_title, sn.summary, sn.facts"
+        " FROM session_notes sn JOIN threads t ON t.id = sn.thread_id"
+        " WHERE sn.thread_id != ? AND (t.agent_id = ?"
+    )
+    params: list[object] = [thread_id, agent_id]
+    if project_id is not None:
+        sql += " OR t.project_id = ?"
+        params.append(project_id)
+    sql += ") ORDER BY sn.created_at DESC, sn.id DESC LIMIT ?"
+    params.append(_BRIEFING_NOTES)
+    return conn.execute(sql, params).fetchall()
+
+
+def build_briefing(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    first_message: str,
+    limit_bytes: int = _BRIEFING_LIMIT,
+) -> str | None:
+    """Compose the session-start briefing, or ``None`` when nothing is known.
+
+    Notes come from threads sharing this thread's agent or project; hits come
+    from a keyword search of *first_message*. The result is capped at
+    *limit_bytes* of UTF-8, so a huge note can never flood the prompt.
+    """
+    if not first_message.strip():
+        return None
+    thread = conn.execute(
+        "SELECT agent_id, project_id FROM threads WHERE id = ?", (thread_id,)
+    ).fetchone()
+    if thread is None:
+        return None
+
+    lines: list[str] = []
+    notes = _related_notes(
+        conn, thread_id, int(thread["agent_id"]), thread["project_id"]
+    )
+    if notes:
+        lines.append("Recent session notes:")
+        for note in notes:
+            lines.append(f"- {note['thread_title']}: {note['summary'].strip()}")
+            lines.extend(f"  - {fact}" for fact in _note_facts(note["facts"]))
+
+    hits = [
+        hit
+        for hit in search_messages(conn, q=first_message, limit=_BRIEFING_HITS)
+        if hit.thread_id != thread_id
+    ]
+    hit_lines = []
+    for hit in hits:
+        snippet = " ".join(_MARK_RE.sub("", hit.snippet).split())
+        if snippet:
+            hit_lines.append(f"- {hit.thread_title} ({hit.role}): {snippet}")
+    if hit_lines:
+        lines.append("Related messages:")
+        lines.extend(hit_lines)
+
+    text = "\n".join(lines).strip()
+    if not text:
+        return None
+    return _cap_utf8(text, limit_bytes)

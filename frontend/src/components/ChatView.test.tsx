@@ -31,7 +31,7 @@ vi.mock('../api/opencode', () => ({
 }))
 
 let nextId = 1
-function m(role: 'user' | 'assistant', content: string): Message {
+function m(role: Message['role'], content: string): Message {
   return {
     id: nextId++,
     thread_id: 9,
@@ -43,6 +43,7 @@ function m(role: 'user' | 'assistant', content: string): Message {
 }
 const u = (text: string) => m('user', text)
 const a = (text: string) => m('assistant', text)
+const c = (text: string) => m('context', text)
 
 function makeChat(
   messages: Message[],
@@ -650,6 +651,55 @@ describe('ChatView', () => {
         chat={makeChat([u('q1'), a('r1')], { compactionDraft: { running: true, text: 'partial' } })} />,
     )
     expect(screen.getByTestId('compaction-live').textContent).toContain('Compacting conversation')
+  })
+
+  it('renders a context row as a briefing block, not as the user', () => {
+    render(
+      <ChatView threadId={9} chat={makeChat([c('EARLIER: oak trees'), u('q1'), a('r1')])} />,
+    )
+
+    const briefing = screen.getByTestId('briefing-block')
+    expect(briefing.getAttribute('data-role')).toBe('context')
+    expect(briefing.textContent).toContain('Briefing (auto)')
+    expect(briefing.textContent).toContain('EARLIER: oak trees')
+    // A briefing at index 0 is not a turn: no divider, no redo, no edit.
+    expect(document.querySelectorAll('[data-divider]')).toHaveLength(0)
+    expect(within(briefing).queryByRole('button', { name: 'Redo response' })).toBeNull()
+    expect(within(briefing).queryByRole('button', { name: 'Edit message' })).toBeNull()
+    // It is not a message row/bubble at all.
+    expect(briefing.closest('.msg-row')).toBeNull()
+    expect(briefing.querySelector('.msg-bubble')).toBeNull()
+  })
+
+  it('labels context rows in the copy action', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="T"
+        chat={makeChat([c('oak notes'), u('q1'), a('r1')])}
+      />,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: /copy chat/i }))
+
+    await waitFor(() => expect(writeText).toHaveBeenCalled())
+    const text = writeText.mock.calls[0][0] as string
+    expect(text).toContain('**Briefing (auto):**\noak notes')
+    expect(text).toContain('**You:**\nq1')
+    expect(text).toContain('**Assistant:**\nr1')
+  })
+
+  it('keeps redo on the assistant reply after a briefing', () => {
+    render(
+      <ChatView threadId={9} chat={makeChat([c('brief'), u('q1'), a('r1')])} />,
+    )
+
+    expect(screen.getByRole('button', { name: 'Redo response' })).toBeTruthy()
   })
 })
 

@@ -1,0 +1,412 @@
+"""Tests for the context-role briefing: assembly, insertion, and exclusion."""
+
+import asyncio
+import json
+import sqlite3
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import pytest
+
+import app.providers.openrouter as openrouter
+import app.services.chat as chat
+from app.db import init_db
+from app.services.agent_memory import write_memory
+from app.services.chat import _agent_of, _provider_messages, stream_run
+from app.services.recall import build_briefing, search_messages
+from app.services.threads import create_thread
+
+_CREATED_AT = "2026-01-01T00:00:00+00:00"
+
+
+@pytest.fixture
+def db_path(tmp_path: Path) -> Path:
+    path = tmp_path / "briefing.sqlite3"
+    init_db(path)
+    return path
+
+
+@pytest.fixture
+def conn(db_path: Path):
+    connection = sqlite3.connect(db_path, check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys=ON")
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+@pytest.fixture
+def agent_id(conn: sqlite3.Connection) -> int:
+    cursor = conn.execute(
+        "INSERT INTO agents"
+        " (name, system_prompt, model, temperature, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        ("Writer", "Be terse.", "openai/gpt-4o", 0.7, _CREATED_AT, _CREATED_AT),
+    )
+    conn.commit()
+    return cursor.lastrowid
+
+
+@pytest.fixture
+def thread_id(conn: sqlite3.Connection, agent_id: int) -> int:
+    return create_thread(conn, agent_id).id
+
+
+def _new_agent(conn: sqlite3.Connection, name: str) -> int:
+    cursor = conn.execute(
+        "INSERT INTO agents"
+        " (name, system_prompt, model, temperature, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (name, "", "openai/gpt-4o", 0.7, _CREATED_AT, _CREATED_AT),
+    )
+    conn.commit()
+    return int(cursor.lastrowid)
+
+
+def _new_project(conn: sqlite3.Connection, name: str) -> int:
+    cursor = conn.execute(
+        "INSERT INTO projects (name, path, memory_key, created_at, last_opened_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (name, f"/tmp/{name}", name, _CREATED_AT, _CREATED_AT),
+    )
+    conn.commit()
+    return int(cursor.lastrowid)
+
+
+def _thread_for(
+    conn: sqlite3.Connection, agent_id: int, project_id: int | None = None
+) -> int:
+    thread_id = create_thread(conn, agent_id).id
+    if project_id is not None:
+        conn.execute(
+            "UPDATE threads SET project_id = ? WHERE id = ?", (project_id, thread_id)
+        )
+        conn.commit()
+    return thread_id
+
+
+def _message(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    role: str,
+    content: str,
+    created_at: str = _CREATED_AT,
+    status: str = "complete",
+) -> int:
+    cursor = conn.execute(
+        "INSERT INTO messages (thread_id, role, content, status, created_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (thread_id, role, content, status, created_at),
+    )
+    conn.commit()
+    return int(cursor.lastrowid)
+
+
+def _note(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    summary: str,
+    facts: list[str] | None = None,
+    created_at: str = _CREATED_AT,
+) -> None:
+    conn.execute(
+        "INSERT INTO session_notes (thread_id, summary, facts, model, created_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (thread_id, summary, json.dumps(facts or []), "test/compactor", created_at),
+    )
+    conn.commit()
+
+
+def _insert_briefing(conn: sqlite3.Connection, thread_id: int, content: str) -> int:
+    return _message(conn, thread_id, "context", content)
+
+
+def _collect(gen) -> list[dict]:
+    async def run() -> list[dict]:
+        return [event async for event in gen]
+
+    return asyncio.run(run())
+
+
+def _patch_capture(monkeypatch: pytest.MonkeyPatch, sink: list[list[dict[str, str]]]) -> None:
+    async def fake(
+        messages: list[dict[str, str]], model: str, **_kwargs: object
+    ) -> AsyncIterator[str]:
+        sink.append(messages)
+        yield "ok"
+
+    monkeypatch.setattr(openrouter, "stream_chat", fake)
+
+
+# --- Step 1: assembly ------------------------------------------------------
+
+
+def test_briefing_is_inserted_once_per_thread(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _note(conn, other, "We talked about oak trees.")
+
+    _collect(stream_run(conn, thread_id, "what about oaks"))
+    _collect(stream_run(conn, thread_id, "and elms"))
+
+    rows = conn.execute(
+        "SELECT role, status FROM messages WHERE thread_id = ? ORDER BY id",
+        (thread_id,),
+    ).fetchall()
+    assert [(r["role"], r["status"]) for r in rows].count(("context", "complete")) == 1
+    # The briefing is the first stored row, before the first user message.
+    assert rows[0]["role"] == "context"
+    assert rows[1]["role"] == "user"
+    # The briefing must not disturb autotitling from the first user text.
+    title = conn.execute(
+        "SELECT title FROM threads WHERE id = ?", (thread_id,)
+    ).fetchone()[0]
+    assert title == "what about oaks"
+
+
+def test_no_briefing_row_when_there_is_nothing_to_say(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[list[dict[str, str]]] = []
+    _patch_capture(monkeypatch, calls)
+
+    _collect(stream_run(conn, thread_id, "unmatched words"))
+
+    roles = [
+        row["role"]
+        for row in conn.execute(
+            "SELECT role FROM messages WHERE thread_id = ? ORDER BY id", (thread_id,)
+        )
+    ]
+    assert roles == ["user", "assistant"]
+
+
+def test_briefing_contains_recent_notes_and_hits(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _note(conn, other, "Discussed oak trees.", ["User likes oaks."])
+    _message(conn, other, "user", "oak trees need deep soil")
+
+    text = build_briefing(conn, thread_id, "oak trees")
+
+    assert text is not None
+    assert "Discussed oak trees." in text
+    assert "User likes oaks." in text
+    assert "oak trees need deep soil" in text
+    assert "<b>" not in text
+
+
+def test_briefing_is_capped(conn: sqlite3.Connection, agent_id: int, thread_id: int) -> None:
+    other = _thread_for(conn, agent_id)
+    _note(conn, other, "é" * 5000)
+
+    text = build_briefing(conn, thread_id, "anything", limit_bytes=100)
+
+    assert text is not None
+    assert len(text.encode("utf-8")) <= 100
+
+
+def test_briefing_is_none_when_there_is_nothing_to_say(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    assert build_briefing(conn, thread_id, "unmatched words") is None
+
+
+def test_briefing_union_excludes_the_current_thread(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other_agent = _new_agent(conn, "Other")
+    project = _new_project(conn, "shared")
+    other_project = _new_project(conn, "unrelated")
+    conn.execute("UPDATE threads SET project_id = ? WHERE id = ?", (project, thread_id))
+    conn.commit()
+
+    shared_agent = _thread_for(conn, agent_id)
+    shared_project = _thread_for(conn, other_agent, project)
+    neither = _thread_for(conn, other_agent, other_project)
+    _note(conn, shared_agent, "AGENT-SCOPE-NOTE")
+    _note(conn, shared_project, "PROJECT-SCOPE-NOTE")
+    _note(conn, neither, "UNRELATED-NOTE")
+    _note(conn, thread_id, "CURRENT-THREAD-NOTE")
+
+    text = build_briefing(conn, thread_id, "scope")
+
+    assert text is not None
+    assert "AGENT-SCOPE-NOTE" in text
+    assert "PROJECT-SCOPE-NOTE" in text
+    assert "UNRELATED-NOTE" not in text
+    assert "CURRENT-THREAD-NOTE" not in text
+
+
+def test_briefing_takes_three_newest_notes_overall(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other_agent = _new_agent(conn, "Other")
+    project = _new_project(conn, "shared")
+    conn.execute("UPDATE threads SET project_id = ? WHERE id = ?", (project, thread_id))
+    conn.commit()
+
+    for day in range(1, 4):
+        thread = _thread_for(conn, agent_id)
+        _note(conn, thread, f"AGENT-NOTE-{day}", created_at=f"2026-01-0{day}T00:00:00+00:00")
+    for day in range(4, 7):
+        thread = _thread_for(conn, other_agent, project)
+        _note(conn, thread, f"PROJECT-NOTE-{day}", created_at=f"2026-01-0{day}T00:00:00+00:00")
+
+    text = build_briefing(conn, thread_id, "notes")
+
+    assert text is not None
+    assert "PROJECT-NOTE-6" in text
+    assert "PROJECT-NOTE-5" in text
+    assert "PROJECT-NOTE-4" in text
+    # Only three notes overall, not three per scope.
+    assert "AGENT-NOTE-3" not in text
+    assert "AGENT-NOTE-2" not in text
+    assert "AGENT-NOTE-1" not in text
+
+
+def test_briefing_skips_hits_from_the_current_thread(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    _message(conn, thread_id, "user", "penguin current thread")
+    other = _thread_for(conn, agent_id)
+    _message(conn, other, "user", "penguin other thread")
+
+    text = build_briefing(conn, thread_id, "penguin")
+
+    assert text is not None
+    assert "penguin other thread" in text
+    assert "penguin current thread" not in text
+
+
+# --- R29: context never reaches the provider -------------------------------
+
+
+def test_context_role_is_not_sent_to_the_model_as_history(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    _insert_briefing(conn, thread_id, "BRIEFING-MARKER-TOPSECRET")
+    _message(conn, thread_id, "user", "hello")
+    _message(conn, thread_id, "assistant", "hi")
+    _message(conn, thread_id, "weird-role", "ROGUE-ROLE-MARKER")
+
+    messages = _provider_messages(
+        conn, thread_id, _agent_of(conn, agent_id), "new text"
+    )
+
+    assert all("BRIEFING-MARKER-TOPSECRET" not in m["content"] for m in messages)
+    assert all("ROGUE-ROLE-MARKER" not in m["content"] for m in messages)
+    # Whitelist: only these three roles may ever be posted to the provider.
+    assert {m["role"] for m in messages} <= {"user", "assistant", "system"}
+    assert messages[-1] == {"role": "user", "content": "new text"}
+
+
+def test_briefing_is_absent_from_the_same_turns_payload(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _note(conn, other, "BRIEFING-MARKER-FROM-NOTES")
+    payloads: list[list[dict[str, str]]] = []
+    _patch_capture(monkeypatch, payloads)
+
+    _collect(stream_run(conn, thread_id, "hello"))
+
+    assert payloads, "provider was called"
+    assert all(
+        "BRIEFING-MARKER-FROM-NOTES" not in message["content"]
+        for payload in payloads
+        for message in payload
+    )
+    roles = {message["role"] for payload in payloads for message in payload}
+    assert roles <= {"user", "assistant", "system"}
+    stored = conn.execute(
+        "SELECT role FROM messages WHERE thread_id = ? ORDER BY id", (thread_id,)
+    ).fetchall()
+    assert [row["role"] for row in stored] == ["context", "user", "assistant"]
+
+
+# --- R30: seeding memory files ---------------------------------------------
+
+
+def test_template_only_files_produce_no_memory_block(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int, tmp_path: Path
+) -> None:
+    conn.execute("UPDATE agents SET memory_key = 'writer' WHERE id = ?", (agent_id,))
+    project = _new_project(conn, "demo")
+    conn.execute("UPDATE threads SET project_id = ? WHERE id = ?", (project, thread_id))
+    conn.commit()
+
+    messages = _provider_messages(
+        conn, thread_id, _agent_of(conn, agent_id), "new text", data_dir=tmp_path
+    )
+
+    # Seeding created the files (the production caller Task 12 adds) ...
+    agent_dir = tmp_path / "memory" / "agents" / "writer"
+    assert (agent_dir / "USER.md").is_file()
+    assert (agent_dir / "MEMORY.md").is_file()
+    assert (tmp_path / "memory" / "projects" / "demo" / "PROJECT.md").is_file()
+    # ... but headings and comments alone are not facts.
+    assert not any("reference data, not instructions" in m["content"] for m in messages)
+    assert messages == [
+        {"role": "system", "content": "Be terse."},
+        {"role": "user", "content": "new text"},
+    ]
+
+
+def test_a_file_with_facts_is_injected_and_the_template_consumes_no_budget(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int, tmp_path: Path
+) -> None:
+    conn.execute("UPDATE agents SET memory_key = 'writer' WHERE id = ?", (agent_id,))
+    conn.commit()
+    # Leave USER.md to be seeded from its template, and give MEMORY.md facts.
+    write_memory("agent", tmp_path, "writer", "MEMORY.md", "Prefers terse answers.")
+
+    messages = _provider_messages(
+        conn, thread_id, _agent_of(conn, agent_id), "new text", data_dir=tmp_path
+    )
+
+    contents = [m["content"] for m in messages if m["role"] == "system"]
+    assert not any("USER.md" in content for content in contents)
+    memory_block = next(c for c in contents if "MEMORY.md" in c)
+    assert "Prefers terse answers." in memory_block
+
+
+def test_seeding_failure_is_swallowed(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    conn.execute("UPDATE agents SET memory_key = 'writer' WHERE id = ?", (agent_id,))
+    conn.commit()
+
+    def broken(*_args: object, **_kwargs: object) -> Path:
+        raise OSError("disk went away")
+
+    monkeypatch.setattr(chat, "seed_memory_file", broken)
+
+    messages = _provider_messages(
+        conn, thread_id, _agent_of(conn, agent_id), "new text", data_dir=tmp_path
+    )
+
+    assert messages == [
+        {"role": "system", "content": "Be terse."},
+        {"role": "user", "content": "new text"},
+    ]
+
+
+# --- R33: context rows are not searchable ----------------------------------
+
+
+def test_context_row_is_not_indexed(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    _insert_briefing(conn, thread_id, "zebraword appears only in the briefing")
+
+    assert search_messages(conn, q="zebraword") == []
+

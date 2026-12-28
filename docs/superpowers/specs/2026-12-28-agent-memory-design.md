@@ -227,7 +227,8 @@ ensure_data_dir(path):
 
 Bootstrap creates no `USER.md`/`MEMORY.md`/`PROJECT.md` itself. Per-file
 creation is lazy: `seed_memory_file` copies `memory_templates/<filename>` the
-first time a memory file is shown for an agent or project, and does nothing
+first time a turn assembles that scope's memory (agent: `USER.md` and
+`MEMORY.md`; project: `PROJECT.md`), and does nothing
 when the file already exists, so hand-edited bytes are never overwritten (an
 absent shipped template raises rather than writing an empty file).
 `write_memory` publishes exactly the text it is given and never seeds from a

@@ -56,7 +56,7 @@ export type MessageStatus = 'streaming' | 'complete' | 'interrupted' | 'failed'
 export interface Message {
   id: number
   thread_id: number
-  role: 'user' | 'assistant' | 'system'
+  role: 'user' | 'assistant' | 'system' | 'context'
   content: string
   status: MessageStatus
   created_at: string

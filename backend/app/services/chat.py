@@ -24,7 +24,9 @@ from app.services.agent_memory import (
     UnsafeMemoryPathError,
     get_budgets,
     read_memory,
+    seed_memory_file,
 )
+from app.services.recall import build_briefing
 from app.services.session_notes import mark_pending, sweep_notes
 from app.services.threads import get_messages, is_opencode_thread, maybe_autotitle, rewind
 
@@ -104,6 +106,29 @@ def _memory_message(label: str, filename: str, content: str) -> dict[str, str]:
     }
 
 
+def _seed_memory_file(
+    scope: MemoryScope, data_dir: Path, memory_key: str, filename: str
+) -> None:
+    """Create a missing memory file from its template; never fatal."""
+    try:
+        seed_memory_file(scope, data_dir, memory_key, filename)
+    except (UnsafeMemoryPathError, OSError) as exc:
+        log.debug("could not seed %s memory %s: %s", scope, filename, exc)
+
+
+def _has_facts(content: str) -> bool:
+    """True when a memory file holds at least one line that is not scaffolding.
+
+    Shipped templates are headings and comments only; injecting them would read
+    to the model as a fact ("# MEMORY.md — what is true now"), so they get no
+    block and consume no budget.
+    """
+    return any(
+        line.strip() and not line.lstrip().startswith("#")
+        for line in content.splitlines()
+    )
+
+
 def _memory_messages(
     conn: sqlite3.Connection, thread_id: int, agent: sqlite3.Row, data_dir: Path
 ) -> list[dict[str, str]]:
@@ -113,11 +138,15 @@ def _memory_messages(
 
     memory_key = agent["memory_key"] or ""
     if memory_key:
+        _seed_memory_file("agent", data_dir, memory_key, "USER.md")
+        _seed_memory_file("agent", data_dir, memory_key, "MEMORY.md")
         user_memory = _read_memory_file(
             "agent", data_dir, memory_key, "USER.md", agent_budget
         )
-        if user_memory:
+        if _has_facts(user_memory):
             blocks.append(_memory_message("Agent", "USER.md", user_memory))
+        else:
+            user_memory = ""
         # USER.md and MEMORY.md share one budget; MEMORY.md gets the remainder.
         remaining = max(agent_budget - len(user_memory.encode("utf-8")), 0)
         memory = (
@@ -125,7 +154,7 @@ def _memory_messages(
             if remaining > 0
             else ""
         )
-        if memory:
+        if _has_facts(memory):
             blocks.append(_memory_message("Agent", "MEMORY.md", memory))
 
     project = conn.execute(
@@ -135,10 +164,11 @@ def _memory_messages(
     ).fetchone()
     project_key = project["memory_key"] if project is not None else ""
     if project_key:
+        _seed_memory_file("project", data_dir, project_key, "PROJECT.md")
         project_memory = _read_memory_file(
             "project", data_dir, project_key, "PROJECT.md", project_budget
         )
-        if project_memory:
+        if _has_facts(project_memory):
             blocks.append(_memory_message("Project", "PROJECT.md", project_memory))
 
     if not blocks:
@@ -170,10 +200,12 @@ def _provider_messages(
             system.append({"role": "system", "content": guardrails})
         system.extend(_memory_messages(conn, thread_id, agent, data_dir))
 
+    # Whitelist, never pass-through: ``context`` briefings are for the reader,
+    # not the model, and an unexpected role must never reach the provider.
     history = [
         {"role": message.role, "content": message.content}
         for message in get_messages(conn, thread_id)
-        if message.status == "complete"
+        if message.status == "complete" and message.role in ("user", "assistant")
     ]
     return [*system, *history, {"role": "user", "content": user_text}]
 
@@ -305,6 +337,32 @@ async def edit_and_regenerate(
         yield event
 
 
+def _insert_briefing(
+    conn: sqlite3.Connection, thread_id: int, agent: sqlite3.Row, first_message: str
+) -> None:
+    """Store the session briefing once, just before the first user message.
+
+    A briefing on later turns would repeat what the model already saw, and a
+    ``system=1`` agent (OpenCode) gets none at all. Assembly failure is logged
+    and swallowed: memory may never break a turn.
+    """
+    if agent["system"]:
+        return
+    try:
+        existing = conn.execute(
+            "SELECT 1 FROM messages"
+            " WHERE thread_id = ? AND role IN ('user', 'context') LIMIT 1",
+            (thread_id,),
+        ).fetchone()
+        if existing is not None:
+            return
+        briefing = build_briefing(conn, thread_id, first_message)
+        if briefing:
+            _insert_message(conn, thread_id, "context", briefing, "complete")
+    except Exception:
+        log.exception("could not build briefing for thread %s", thread_id)
+
+
 async def stream_run(
     conn: sqlite3.Connection, thread_id: int, user_text: str
 ) -> AsyncIterator[dict]:
@@ -324,6 +382,7 @@ async def stream_run(
     except Exception:
         log.exception("session note sweep failed before run for thread %s", thread_id)
 
+    _insert_briefing(conn, thread_id, agent, user_text)
     provider_messages = _provider_messages(conn, thread_id, agent, user_text)
     _insert_message(conn, thread_id, "user", user_text, "complete")
     maybe_autotitle(conn, thread_id, user_text)
