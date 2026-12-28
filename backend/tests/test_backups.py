@@ -153,6 +153,23 @@ def test_pruning_leaves_non_snapshot_files_alone(tmp_path):
     assert len(_sibling_names(backups_dir)) == 2
 
 
+def test_pruning_skips_app_named_files_that_are_not_snapshots(tmp_path):
+    db = tmp_path / "app.sqlite3"
+    init_db(db)
+    backups_dir = tmp_path / "backups"
+    backups_dir.mkdir()
+    impostors = [backups_dir / "app-1.sqlite3", backups_dir / "app-notes.sqlite3"]
+    for path in impostors:
+        path.write_text("not a snapshot")
+
+    for _ in range(7):
+        snapshot(db, backups_dir, keep=2)
+
+    assert all(path.read_text() == "not a snapshot" for path in impostors)
+    real = [name for name in _sibling_names(backups_dir) if backups._NAME_RE.match(name)]
+    assert len(real) == 2
+
+
 def test_keep_zero_never_deletes_the_new_snapshot(tmp_path, monkeypatch):
     monkeypatch.setattr(backups, "datetime", _FixedDatetime)
     db = tmp_path / "app.sqlite3"

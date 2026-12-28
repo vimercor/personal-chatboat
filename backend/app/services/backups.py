@@ -2,7 +2,9 @@
 
 Snapshots are the app's dated copies of its live database. They are produced
 from an open read connection, so a busy writer neither blocks the copy nor is
-closed by it, and only files this module creates (``app-*.sqlite3``) are pruned.
+closed by it. Pruning only ever removes this module's own timestamped snapshots
+(``app-<timestamp>.sqlite3``, optionally ``-2``, ``-3``, ...); an ``app-*`` file
+that does not carry that timestamp is someone else's and is left alone.
 """
 
 from __future__ import annotations
@@ -29,8 +31,8 @@ def snapshot(db_path: Path, backups_dir: Path, keep: int = 5) -> Path:
     The copy is a consistent ``VACUUM INTO`` snapshot, safe while the source is
     live. A name already taken in the same second gets a ``-2``, ``-3``, ...
     suffix. At most *keep* snapshots remain (never fewer than the new one), and
-    only this module's ``app-*.sqlite3`` files are ever deleted. Returns the
-    new snapshot's path.
+    only timestamped ``app-*.sqlite3`` snapshots are ever deleted — an ``app-*``
+    file without the timestamp is left untouched. Returns the new snapshot's path.
     """
     db_path = Path(db_path)
     backups_dir = Path(backups_dir)
@@ -73,10 +75,20 @@ def _escape(path: Path) -> str:
 
 
 def _prune(backups_dir: Path, keep: int, dest: Path) -> None:
-    """Unlink this module's snapshots beyond the newest *keep*, sparing *dest*."""
+    """Unlink this module's snapshots beyond the newest *keep*, sparing *dest*.
+
+    Only names matching :data:`_NAME_RE` are snapshots; a file that merely
+    starts with ``app-`` (``app-1.sqlite3``, ``app-notes.sqlite3``) is skipped,
+    so a user's own file is never deleted and never counts as the newest.
+    """
     keep = max(keep, 1)
     existing = sorted(
-        (path for path in backups_dir.glob(_GLOB) if path.is_file()), key=_sort_key
+        (
+            path
+            for path in backups_dir.glob(_GLOB)
+            if path.is_file() and _NAME_RE.match(path.name)
+        ),
+        key=_sort_key,
     )
     for path in existing[:-keep]:
         if path != dest:
