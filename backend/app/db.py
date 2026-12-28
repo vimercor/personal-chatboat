@@ -147,6 +147,67 @@ CREATE INDEX IF NOT EXISTS idx_tool_calls_thread ON opencode_tool_calls(thread_i
 CREATE INDEX IF NOT EXISTS idx_permissions_thread ON opencode_permissions(thread_id);
 CREATE INDEX IF NOT EXISTS idx_forms_thread ON opencode_forms(thread_id);
 CREATE INDEX IF NOT EXISTS idx_opencode_messages_thread ON opencode_messages(thread_id);
+
+-- Recall indexes: whole-word search and substring search over message content.
+-- Both are external-content tables, so the index stores postings only and the
+-- column values are read back from messages. role='context' rows (session
+-- briefings) are searchable by neither.
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+    content,
+    content='messages',
+    content_rowid='id'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts_trigram USING fts5(
+    content,
+    content='messages',
+    content_rowid='id',
+    tokenize='trigram'
+);
+
+CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages
+WHEN new.role != 'context'
+BEGIN
+    INSERT INTO messages_fts(rowid, content) VALUES (new.id, new.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages
+WHEN old.role != 'context'
+BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, content)
+    VALUES ('delete', old.id, old.content);
+END;
+
+-- No WHEN clause: each statement decides for itself. A single clause on the
+-- trigger would fire both statements on user -> context and wrongly index the
+-- new context row; this way the old posting is removed and nothing is added.
+CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages
+BEGIN
+    INSERT INTO messages_fts(messages_fts, rowid, content)
+    SELECT 'delete', old.id, old.content WHERE old.role != 'context';
+    INSERT INTO messages_fts(rowid, content)
+    SELECT new.id, new.content WHERE new.role != 'context';
+END;
+
+CREATE TRIGGER IF NOT EXISTS messages_tri_ai AFTER INSERT ON messages
+WHEN new.role != 'context'
+BEGIN
+    INSERT INTO messages_fts_trigram(rowid, content) VALUES (new.id, new.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS messages_tri_ad AFTER DELETE ON messages
+WHEN old.role != 'context'
+BEGIN
+    INSERT INTO messages_fts_trigram(messages_fts_trigram, rowid, content)
+    VALUES ('delete', old.id, old.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS messages_tri_au AFTER UPDATE ON messages
+BEGIN
+    INSERT INTO messages_fts_trigram(messages_fts_trigram, rowid, content)
+    SELECT 'delete', old.id, old.content WHERE old.role != 'context';
+    INSERT INTO messages_fts_trigram(rowid, content)
+    SELECT new.id, new.content WHERE new.role != 'context';
+END;
 """
 
 DEFAULT_AGENT_NAME = "Assistant"
@@ -165,6 +226,64 @@ def slugify(value: str) -> str:
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def rebuild_messages_fts(conn: sqlite3.Connection) -> None:
+    """Re-derive both FTS indexes from ``messages`` and drop context rows.
+
+    Idempotent: FTS5's ``rebuild`` command discards the index and re-reads the
+    content table, so two calls in a row leave the same index behind.
+    """
+    conn.execute("INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+    conn.execute(
+        "INSERT INTO messages_fts_trigram(messages_fts_trigram) VALUES('rebuild')"
+    )
+    # 'rebuild' indexes every content row, including briefings; the triggers
+    # alone keep role='context' out, so the rebuild must purge them itself.
+    for table in ("messages_fts", "messages_fts_trigram"):
+        conn.execute(
+            f"DELETE FROM {table} WHERE rowid IN"
+            " (SELECT id FROM messages WHERE role = 'context')"
+        )
+
+
+def _rebuild_messages_fts_if_empty(conn: sqlite3.Connection) -> None:
+    """Populate the indexes when a live database's messages predate them.
+
+    ``SCHEMA`` creates the FTS tables empty on an upgraded database, so without
+    this they would stay empty until a manual rebuild and recall would return
+    nothing. FTS tables are external-content, so counting their rows counts
+    *content* rows rather than index entries; the ``_docsize`` shadow table has
+    one row per indexed document and is the reliable emptiness check.
+    """
+    required = {
+        "messages",
+        "messages_fts",
+        "messages_fts_trigram",
+        "messages_fts_docsize",
+        "messages_fts_trigram_docsize",
+    }
+    present = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+            " AND name IN (?, ?, ?, ?, ?)",
+            tuple(sorted(required)),
+        )
+    }
+    if present != required:
+        return
+    indexable = conn.execute(
+        "SELECT COUNT(*) FROM messages WHERE role != 'context'"
+    ).fetchone()[0]
+    if not indexable:
+        return
+    indexed = [
+        conn.execute(f"SELECT COUNT(*) FROM {shadow}").fetchone()[0]
+        for shadow in ("messages_fts_docsize", "messages_fts_trigram_docsize")
+    ]
+    if 0 in indexed:
+        rebuild_messages_fts(conn)
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -205,6 +324,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_threads_folder ON threads(folder_id)")
     _backfill_projects(conn)
     backfill_memory_keys(conn)
+    _rebuild_messages_fts_if_empty(conn)
 
 
 def _backfill_projects(conn: sqlite3.Connection) -> None:
