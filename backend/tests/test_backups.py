@@ -32,7 +32,9 @@ def _thread_count(path):
 
 
 def _sibling_names(backups_dir):
-    return sorted(path.name for path in backups_dir.glob("app-*.sqlite3"))
+    return sorted(
+        path.name for path in backups_dir.glob("app-*.sqlite3") if path.is_file()
+    )
 
 
 def test_snapshot_is_consistent_while_source_is_open(tmp_path):
@@ -140,11 +142,14 @@ def test_pruning_leaves_non_snapshot_files_alone(tmp_path):
     ]
     for path in keepers:
         path.write_text("keep me")
+    fake_dir = backups_dir / "app-fake.sqlite3"
+    fake_dir.mkdir()
 
     for _ in range(7):
         snapshot(db, backups_dir, keep=2)
 
     assert all(path.read_text() == "keep me" for path in keepers)
+    assert fake_dir.is_dir()
     assert len(_sibling_names(backups_dir)) == 2
 
 

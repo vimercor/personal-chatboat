@@ -75,7 +75,9 @@ def _escape(path: Path) -> str:
 def _prune(backups_dir: Path, keep: int, dest: Path) -> None:
     """Unlink this module's snapshots beyond the newest *keep*, sparing *dest*."""
     keep = max(keep, 1)
-    existing = sorted(backups_dir.glob(_GLOB), key=_sort_key)
+    existing = sorted(
+        (path for path in backups_dir.glob(_GLOB) if path.is_file()), key=_sort_key
+    )
     for path in existing[:-keep]:
         if path != dest:
             path.unlink(missing_ok=True)
