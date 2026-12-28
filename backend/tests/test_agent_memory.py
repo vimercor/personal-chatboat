@@ -11,9 +11,12 @@ from app.services.agent_memory import (
     get_budgets,
     memory_dir,
     read_memory,
+    seed_memory_file,
     set_budgets,
     write_memory,
 )
+
+TEMPLATES = Path(__file__).parents[1] / "app" / "memory_templates"
 
 
 def _conn(tmp_path: Path) -> sqlite3.Connection:
@@ -77,17 +80,46 @@ def test_read_and_write_refuse_a_symlinked_target_file(tmp_path):
     assert real.read_text() == "outside content"
 
 
-def test_template_seeds_only_an_absent_file(tmp_path):
-    first = write_memory("agent", tmp_path, "a", "USER.md", "# mine\nfact")
-    assert first.read_text() == "# mine\nfact"
-    assert "# USER.md — who the user is" not in first.read_text()
+def test_seed_writes_the_template_to_an_absent_file(tmp_path):
+    path = seed_memory_file("agent", tmp_path, "a", "USER.md")
 
-    write_memory("agent", tmp_path, "a", "USER.md", "# mine\ntwo")
-    assert first.read_text() == "# mine\ntwo"
-    assert "who the user is" not in first.read_text()
+    assert path.read_bytes() == (TEMPLATES / "USER.md").read_bytes()
+    assert (tmp_path / "memory" / "agents" / "a").is_dir()
 
 
-def test_existing_file_is_never_clobbered_by_template_seeding(tmp_path):
+def test_seed_leaves_a_hand_edited_file_byte_identical(tmp_path):
+    key_dir = memory_dir("agent", tmp_path, "a")
+    key_dir.mkdir(parents=True)
+    target = key_dir / "USER.md"
+    target.write_bytes(b"# mine\nhand edited\n")
+
+    assert seed_memory_file("agent", tmp_path, "a", "USER.md") == target
+    assert target.read_bytes() == b"# mine\nhand edited\n"
+
+
+def test_seed_rejects_a_bad_key_and_a_bad_filename(tmp_path):
+    with pytest.raises(UnsafeMemoryPathError):
+        seed_memory_file("agent", tmp_path, "A", "USER.md")
+    with pytest.raises(UnsafeMemoryPathError):
+        seed_memory_file("agent", tmp_path, "a", "../USER.md")
+
+
+def test_seed_raises_when_no_template_exists(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        seed_memory_file("agent", tmp_path, "a", "NOTES.md")
+
+
+def test_write_ignores_templates_on_an_absent_file(tmp_path):
+    template = (TEMPLATES / "USER.md").read_text(encoding="utf-8")
+    path = write_memory("agent", tmp_path, "a", "USER.md", "# mine\nfact")
+
+    assert path.read_text() == "# mine\nfact"
+    assert path.read_bytes() != (TEMPLATES / "USER.md").read_bytes()
+    assert "# USER.md — who the user is" not in path.read_text()
+    assert path.read_text() != template
+
+
+def test_write_never_introduces_template_bytes_into_an_existing_file(tmp_path):
     key_dir = memory_dir("agent", tmp_path, "a")
     key_dir.mkdir(parents=True)
     target = key_dir / "MEMORY.md"
@@ -95,8 +127,8 @@ def test_existing_file_is_never_clobbered_by_template_seeding(tmp_path):
 
     write_memory("agent", tmp_path, "a", "MEMORY.md", "new text")
 
-    assert target.read_text() == "new text"
-    assert "# MEMORY.md" not in target.read_text()
+    assert target.read_bytes() == b"new text"
+    assert "# MEMORY.md — what is true now" not in target.read_text()
 
 
 def test_truncation_never_splits_a_utf8_character(tmp_path):

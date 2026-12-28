@@ -117,13 +117,24 @@ def _check_target(path: Path, base: Path) -> None:
     _require_direct_child(path.parent, base)
 
 
-def _seed_text(filename: str) -> str:
-    """Return the shipped template for *filename*, or ``""`` when absent."""
-    template = _TEMPLATES_DIR / filename
-    try:
-        return template.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return ""
+def _validated_target(
+    scope: MemoryScope, data_dir: Path, memory_key: str, filename: str
+) -> tuple[Path, Path]:
+    """Validate one memory file's path and return ``(path, base)``.
+
+    Rejects a bad key or filename, a symlinked target or ``.tmp`` sibling, and
+    a path outside ``<data_dir>/memory/<scope>s``. Creates nothing.
+    """
+    path = _memory_file(scope, data_dir, memory_key, filename)
+    base = _scope_root(scope, data_dir)
+    _check_target(path, base)
+    return path, base
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    tmp = _tmp_path(path)
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
 
 
 def read_memory(
@@ -166,26 +177,40 @@ def write_memory(
 ) -> Path:
     """Atomically write *text* to one memory file and return its path.
 
-    An absent file is first seeded from the shipped template; the caller's
-    *text* is then published over it in the same atomic replace, so the visible
-    content is exactly *text*. An existing file is never reseeded. Writes go
+    The published content is exactly *text*, whether the file was absent or
+    already existed; templates never enter through this function. Writes go
     through ``<file>.tmp`` + ``os.replace`` and refuse a symlinked target.
     """
-    path = _memory_file(scope, data_dir, memory_key, filename)
-    base = _scope_root(scope, data_dir)
-    _check_target(path, base)
-
+    path, base = _validated_target(scope, data_dir, memory_key, filename)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Parents exist now: resolve again in case a component changed meanwhile.
     _check_target(path, base)
+    _atomic_write(path, text.encode("utf-8"))
+    return path
 
-    tmp = _tmp_path(path)
-    if not path.exists():
-        template = _seed_text(filename)
-        if template:
-            tmp.write_text(template, encoding="utf-8")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+
+def seed_memory_file(
+    scope: MemoryScope,
+    data_dir: Path,
+    memory_key: str,
+    filename: str,
+) -> Path:
+    """Create one memory file from its shipped template and return its path.
+
+    This is the only place memory templates reach disk; callers may seed on
+    first display of a memory file. Nothing happens when the file already
+    exists, so hand-edited bytes are never overwritten. The template is copied
+    through ``<file>.tmp`` + ``os.replace``; an absent template raises
+    ``FileNotFoundError`` and an unsafe path raises ``UnsafeMemoryPathError``.
+    """
+    path, base = _validated_target(scope, data_dir, memory_key, filename)
+    if path.exists():
+        return path
+    data = (_TEMPLATES_DIR / filename).read_bytes()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Parents exist now: resolve again in case a component changed meanwhile.
+    _check_target(path, base)
+    _atomic_write(path, data)
     return path
 
 

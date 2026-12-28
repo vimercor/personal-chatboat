@@ -3,7 +3,7 @@
 ``data/`` is the app's complete, copyable state: the SQLite database, dated
 snapshots, and the markdown memory files. This module owns only the directory
 skeleton and the manifest; the memory files themselves are seeded from
-``app/memory_templates/`` by ``services.agent_memory`` when first written.
+``app/memory_templates/`` by ``services.agent_memory.seed_memory_file``.
 """
 
 from __future__ import annotations
