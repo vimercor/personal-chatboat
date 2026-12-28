@@ -15,6 +15,7 @@ from datetime import datetime
 SOURCES = frozenset({"chat", "scheduled", "imported"})
 _BRIEFING_NOTES = 3
 _BRIEFING_HITS = 5
+_BRIEFING_QUERY_TOKENS = 12
 _BRIEFING_LIMIT = 1024
 _MARK_RE = re.compile(r"</?b>")
 _WORD_INDEX = "messages_fts"
@@ -75,6 +76,24 @@ def _match_expression(tokens: list[str]) -> tuple[str, str]:
     return _WORD_INDEX, " AND ".join(quoted)
 
 
+def _any_expression(tokens: list[str]) -> tuple[str, str]:
+    """Build an ``OR`` MATCH expression for the briefing's hit search.
+
+    :func:`search_messages` narrows with ``AND``, which suits an explicit query
+    but makes the briefing find almost nothing: a first message of ordinary
+    words would need a past message to contain every one of them. Here any
+    token may match and bm25 ranks the best. Only the first
+    ``_BRIEFING_QUERY_TOKENS`` non-empty tokens are used, so a pasted paragraph
+    cannot build an unbounded expression; the last token still gets a ``*``.
+    """
+    bounded = [token for token in tokens if token][:_BRIEFING_QUERY_TOKENS]
+    if not bounded:
+        raise ValueError("at least one token is required")
+    quoted = [_quote(token) for token in bounded]
+    quoted[-1] += "*"
+    return _WORD_INDEX, " OR ".join(quoted)
+
+
 def _filters(
     start: str | None,
     end: str | None,
@@ -109,6 +128,28 @@ def _to_hit(row: sqlite3.Row) -> SearchHit:
     return SearchHit(**dict(row))
 
 
+def _match_rows(
+    conn: sqlite3.Connection,
+    index: str,
+    match: str,
+    clauses: list[str],
+    params: list[object],
+    limit: int,
+) -> list[SearchHit]:
+    """Run one keyword MATCH: same JOIN, snippet, and bm25 ordering throughout."""
+    sql = (
+        "SELECT m.thread_id, t.title AS thread_title, m.id AS message_id, m.role,"
+        f" snippet({index}, 0, '<b>', '</b>', '…', 40) AS snippet, m.created_at"
+        f" FROM {index}"
+        f" JOIN messages m ON m.id = {index}.rowid"
+        " JOIN threads t ON t.id = m.thread_id"
+        f" WHERE {index} MATCH ? AND " + " AND ".join(clauses) +
+        f" ORDER BY bm25({index}) ASC, m.id ASC LIMIT ?"
+    )
+    rows = conn.execute(sql, [match, *params, limit]).fetchall()
+    return [_to_hit(row) for row in rows]
+
+
 def _match_search(
     conn: sqlite3.Connection,
     tokens: list[str],
@@ -121,17 +162,21 @@ def _match_search(
 ) -> list[SearchHit]:
     index, match = _match_expression(tokens)
     clauses, params = _filters(start, end, thread_id, source)
-    sql = (
-        "SELECT m.thread_id, t.title AS thread_title, m.id AS message_id, m.role,"
-        f" snippet({index}, 0, '<b>', '</b>', '…', 40) AS snippet, m.created_at"
-        f" FROM {index}"
-        f" JOIN messages m ON m.id = {index}.rowid"
-        " JOIN threads t ON t.id = m.thread_id"
-        f" WHERE {index} MATCH ? AND " + " AND ".join(clauses) +
-        f" ORDER BY bm25({index}) ASC, m.id ASC LIMIT ?"
-    )
-    rows = conn.execute(sql, [match, *params, limit]).fetchall()
-    return [_to_hit(row) for row in rows]
+    return _match_rows(conn, index, match, clauses, params, limit)
+
+
+def _search_any(
+    conn: sqlite3.Connection, tokens: list[str], limit: int
+) -> list[SearchHit]:
+    """Up to *limit* messages matching any of *tokens*, best bm25 hit first.
+
+    The briefing's private variant of :func:`search_messages`: the same
+    whitelist filters and ordering, but ``OR`` between tokens (see
+    :func:`_any_expression`) and no date, thread, or source scope.
+    """
+    index, match = _any_expression(tokens)
+    clauses, params = _filters(None, None, None, None)
+    return _match_rows(conn, index, match, clauses, params, limit)
 
 
 def _date_search(
@@ -252,8 +297,9 @@ def build_briefing(
     """Compose the session-start briefing, or ``None`` when nothing is known.
 
     Notes come from threads sharing this thread's agent or project; hits come
-    from a keyword search of *first_message*. The result is capped at
-    *limit_bytes* of UTF-8, so a huge note can never flood the prompt.
+    from an any-term keyword search of *first_message* (see
+    :func:`_search_any`). The result is capped at *limit_bytes* of UTF-8, so a
+    huge note can never flood the prompt.
     """
     if not first_message.strip():
         return None
@@ -275,7 +321,7 @@ def build_briefing(
 
     hits = [
         hit
-        for hit in search_messages(conn, q=first_message, limit=_BRIEFING_HITS)
+        for hit in _search_any(conn, first_message.split(), _BRIEFING_HITS)
         if hit.thread_id != thread_id
     ]
     hit_lines = []

@@ -9,11 +9,17 @@ from pathlib import Path
 import pytest
 
 import app.providers.openrouter as openrouter
+import app.services.agent_memory as agent_memory
 import app.services.chat as chat
 from app.db import init_db
-from app.services.agent_memory import write_memory
+from app.services.agent_memory import UnsafeMemoryPathError, write_memory
 from app.services.chat import _agent_of, _provider_messages, stream_run
-from app.services.recall import build_briefing, search_messages
+from app.services.recall import (
+    _any_expression,
+    _cap_utf8,
+    build_briefing,
+    search_messages,
+)
 from app.services.threads import create_thread
 
 _CREATED_AT = "2026-01-01T00:00:00+00:00"
@@ -210,6 +216,17 @@ def test_briefing_is_capped(conn: sqlite3.Connection, agent_id: int, thread_id: 
     assert len(text.encode("utf-8")) <= 100
 
 
+@pytest.mark.parametrize("limit", range(1, 8))
+def test_cap_utf8_never_splits_a_character(limit: int) -> None:
+    text = "日本" * 5  # 3 bytes each, so every limit lands mid-character.
+
+    capped = _cap_utf8(text, limit)
+
+    assert len(capped.encode("utf-8")) <= limit
+    assert "\ufffd" not in capped
+    assert text.startswith(capped)
+
+
 def test_briefing_is_none_when_there_is_nothing_to_say(
     conn: sqlite3.Connection, agent_id: int, thread_id: int
 ) -> None:
@@ -283,6 +300,28 @@ def test_briefing_skips_hits_from_the_current_thread(
     assert "penguin current thread" not in text
 
 
+def test_briefing_hits_match_any_term_not_every_term(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _message(conn, other, "assistant", "The agent should remember your preferences.")
+
+    text = build_briefing(conn, thread_id, "how do I make the agent remember things")
+
+    assert text is not None
+    assert "remember your preferences" in text
+
+
+def test_briefing_expression_is_or_bounded_and_literal() -> None:
+    index, expression = _any_expression(["say\"hi", *[f"w{n}" for n in range(20)]])
+
+    assert index == "messages_fts"
+    # At most twelve tokens, joined by OR, the last one a prefix wildcard.
+    assert expression.count(" OR ") == 11
+    assert expression.startswith('"say""hi" OR "w0"')
+    assert expression.endswith('"w10"*')
+
+
 # --- R29: context never reaches the provider -------------------------------
 
 
@@ -293,6 +332,9 @@ def test_context_role_is_not_sent_to_the_model_as_history(
     _message(conn, thread_id, "user", "hello")
     _message(conn, thread_id, "assistant", "hi")
     _message(conn, thread_id, "weird-role", "ROGUE-ROLE-MARKER")
+    # A stored ``system`` row must be dropped too, even though real system
+    # blocks carry that role; only user/assistant history may be replayed.
+    _message(conn, thread_id, "system", "SYSTEM-ROW-MARKER")
 
     messages = _provider_messages(
         conn, thread_id, _agent_of(conn, agent_id), "new text"
@@ -300,6 +342,7 @@ def test_context_role_is_not_sent_to_the_model_as_history(
 
     assert all("BRIEFING-MARKER-TOPSECRET" not in m["content"] for m in messages)
     assert all("ROGUE-ROLE-MARKER" not in m["content"] for m in messages)
+    assert all("SYSTEM-ROW-MARKER" not in m["content"] for m in messages)
     # Whitelist: only these three roles may ever be posted to the provider.
     assert {m["role"] for m in messages} <= {"user", "assistant", "system"}
     assert messages[-1] == {"role": "user", "content": "new text"}
@@ -375,7 +418,36 @@ def test_a_file_with_facts_is_injected_and_the_template_consumes_no_budget(
     assert "Prefers terse answers." in memory_block
 
 
+@pytest.mark.parametrize(
+    "error", [OSError("disk went away"), UnsafeMemoryPathError("unsafe path")]
+)
 def test_seeding_failure_is_swallowed(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    conn.execute("UPDATE agents SET memory_key = 'writer' WHERE id = ?", (agent_id,))
+    conn.commit()
+
+    def broken(*_args: object, **_kwargs: object) -> Path:
+        raise error
+
+    monkeypatch.setattr(chat, "seed_memory_file", broken)
+
+    messages = _provider_messages(
+        conn, thread_id, _agent_of(conn, agent_id), "new text", data_dir=tmp_path
+    )
+
+    assert messages == [
+        {"role": "system", "content": "Be terse."},
+        {"role": "user", "content": "new text"},
+    ]
+
+
+def test_a_missing_template_is_swallowed(
     conn: sqlite3.Connection,
     agent_id: int,
     thread_id: int,
@@ -384,11 +456,7 @@ def test_seeding_failure_is_swallowed(
 ) -> None:
     conn.execute("UPDATE agents SET memory_key = 'writer' WHERE id = ?", (agent_id,))
     conn.commit()
-
-    def broken(*_args: object, **_kwargs: object) -> Path:
-        raise OSError("disk went away")
-
-    monkeypatch.setattr(chat, "seed_memory_file", broken)
+    monkeypatch.setattr(agent_memory, "_TEMPLATES_DIR", tmp_path / "no-templates")
 
     messages = _provider_messages(
         conn, thread_id, _agent_of(conn, agent_id), "new text", data_dir=tmp_path

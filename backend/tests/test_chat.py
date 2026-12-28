@@ -13,7 +13,7 @@ import app.providers.openrouter as openrouter
 from app.config import Settings
 from app.db import get_db, init_db
 from app.main import create_app
-from app.services.agent_memory import TRUNCATION_MARKER, write_memory
+from app.services.agent_memory import TRUNCATION_MARKER, set_budgets, write_memory
 from app.services.chat import _agent_of, _provider_messages, stream_run
 from app.services.threads import create_thread, get_messages
 
@@ -403,6 +403,30 @@ def test_over_budget_memory_is_truncated(
     assert TRUNCATION_MARKER.format(budget=2048) in user_memory["content"]
 
 
+def test_truncation_marker_is_not_a_fact_and_consumes_no_budget(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int, tmp_path: Path
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    set_budgets(conn, 30, 2048)
+    # Comments only, far over budget: the read is just comments + the marker.
+    write_memory(
+        "agent", tmp_path, "writer", "USER.md", "# USER.md\n" + "# " + "x" * 200
+    )
+    write_memory("agent", tmp_path, "writer", "MEMORY.md", "Prefers short replies.")
+
+    messages = _provider_messages(
+        conn, thread_id, _agent_of(conn, agent_id), "new text", data_dir=tmp_path
+    )
+
+    contents = [m["content"] for m in messages if m["role"] == "system"]
+    # The marker is scaffolding, so USER.md yields no block ...
+    assert not any("USER.md" in content for content in contents)
+    # ... and the whole agent budget is left to MEMORY.md.
+    memory_block = next(c for c in contents if "MEMORY.md" in c)
+    assert "Prefers short replies." in memory_block
+    assert TRUNCATION_MARKER.format(budget=30) not in memory_block
+
+
 def test_project_memory_skipped_without_project(
     conn: sqlite3.Connection, agent_id: int, thread_id: int, tmp_path: Path
 ) -> None:
@@ -418,9 +442,10 @@ def test_project_memory_skipped_without_project(
     assert any("USER.md" in m["content"] for m in messages)
 
 
-def test_missing_memory_files_are_skipped(
+def test_seeded_template_only_memory_files_inject_nothing(
     conn: sqlite3.Connection, agent_id: int, thread_id: int, tmp_path: Path
 ) -> None:
+    """Absent files are seeded from templates, and a template is not a fact."""
     _set_agent(conn, agent_id, memory_key="writer")
     _insert_history(conn, thread_id, "user", "hello")
     _insert_history(conn, thread_id, "assistant", "hi")
