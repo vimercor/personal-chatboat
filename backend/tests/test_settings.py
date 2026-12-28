@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
+from app.config import Settings, resolve_app_data_dir
 from app.main import create_app
 from app.providers.openrouter import ENHANCE_INSTRUCTION
 
@@ -252,3 +252,47 @@ def test_put_compaction_model_503_when_remote_fails(
     )
     assert response.status_code == 503, response.text
     assert _rows(db_path) == []
+
+
+# -- Data directory resolution ------------------------------------------------
+
+
+def test_explicit_app_data_dir_wins() -> None:
+    assert resolve_app_data_dir("/srv/state", Path("/x/data/app.sqlite3")) == Path(
+        "/srv/state"
+    )
+
+
+def test_data_dir_defaults_beside_explicit_database_path() -> None:
+    # prod sets only DATABASE_PATH
+    assert resolve_app_data_dir(None, Path("/x/prod/data/app.sqlite3")) == Path(
+        "/x/prod/data"
+    )
+
+
+def test_data_dir_defaults_to_dot_data_for_the_default_database() -> None:
+    assert resolve_app_data_dir(None, Path("./app.sqlite3")) == Path("./data")
+
+
+def test_disagreement_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    resolve_app_data_dir("/srv/state", Path("/x/prod/data/app.sqlite3"))
+    assert "APP_DATA_DIR" in caplog.text
+
+
+def test_database_path_defaults_into_data_dir(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DATABASE_PATH", raising=False)
+    monkeypatch.delenv("APP_DATA_DIR", raising=False)
+    assert Settings.from_env(env_file=None).database_path == Path("./data/app.sqlite3")
+
+    monkeypatch.setenv("APP_DATA_DIR", "/srv/state")
+    assert Settings.from_env(env_file=None).database_path == Path(
+        "/srv/state/app.sqlite3"
+    )
+
+
+def test_app_data_dir_derives_from_database_path() -> None:
+    assert Settings(database_path=Path("/tmp/x/db.sqlite3")).app_data_dir == Path(
+        "/tmp/x"
+    )
