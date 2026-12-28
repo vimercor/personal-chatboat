@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.db import init_db
+from app.db import _migrate, backfill_memory_keys, init_db, slugify
 
 
 def test_schema_created_and_default_agent_seeded(tmp_path: Path) -> None:
@@ -108,5 +108,207 @@ def test_get_db_reinitializes_a_deleted_database_file(
             )
         }
         assert {"agents", "threads", "messages"} <= tables
+    finally:
+        conn.close()
+
+
+def test_fresh_db_has_new_columns(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    init_db(db)
+    conn = sqlite3.connect(db)
+    try:
+        for table, column in [
+            ("agents", "memory_key"),
+            ("agents", "guardrails"),
+            ("projects", "memory_key"),
+            ("threads", "source"),
+            ("threads", "notes_pending"),
+        ]:
+            assert column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+    finally:
+        conn.close()
+
+
+def test_fresh_db_seeds_default_agent_memory_key(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    init_db(db)
+    conn = sqlite3.connect(db)
+    try:
+        key = conn.execute(
+            "SELECT memory_key FROM agents WHERE name = 'Assistant'"
+        ).fetchone()[0]
+        assert key == "assistant"
+    finally:
+        conn.close()
+
+
+def test_backfill_derives_keys_from_name_and_path(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    init_db(db)
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("UPDATE agents SET memory_key = ''")
+        conn.execute(
+            "INSERT INTO projects (name, path, created_at, last_opened_at)"
+            " VALUES ('42', '/home/vito/code/42', '2026-01-01', '2026-01-01')"
+        )
+        conn.commit()
+        backfill_memory_keys(conn)
+        assert (
+            conn.execute(
+                "SELECT memory_key FROM agents WHERE name = 'Assistant'"
+            ).fetchone()[0]
+            == "assistant"
+        )
+        assert (
+            conn.execute(
+                "SELECT memory_key FROM projects WHERE path = '/home/vito/code/42'"
+            ).fetchone()[0]
+            == "home-vito-code-42"
+        )
+    finally:
+        conn.close()
+
+
+def test_memory_key_survives_rename(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    init_db(db)
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("UPDATE agents SET name = 'Renamed' WHERE name = 'Assistant'")
+        conn.commit()
+        backfill_memory_keys(conn)
+        assert (
+            conn.execute(
+                "SELECT memory_key FROM agents WHERE name = 'Renamed'"
+            ).fetchone()[0]
+            == "assistant"
+        )
+    finally:
+        conn.close()
+
+
+def test_slugify_handles_root_and_punctuation() -> None:
+    assert slugify("/") == "root"
+    assert slugify("Personal Chatbot!") == "personal-chatbot"
+
+
+def test_backfill_keeps_keys_unique_per_table(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    init_db(db)
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("UPDATE agents SET memory_key = ''")
+        for name in ("Sales Team", "sales-team"):
+            conn.execute(
+                "INSERT INTO agents (name, system_prompt, model, temperature,"
+                " created_at, updated_at) VALUES (?, 'x', 'm', 0.7, 't', 't')",
+                (name,),
+            )
+        conn.commit()
+
+        backfill_memory_keys(conn)
+        keys = {
+            row[0]
+            for row in conn.execute(
+                "SELECT memory_key FROM agents WHERE name IN ('Sales Team', 'sales-team')"
+            )
+        }
+        assert keys == {"sales-team", "sales-team-2"}
+
+        before = conn.execute("SELECT id, memory_key FROM agents ORDER BY id").fetchall()
+        backfill_memory_keys(conn)
+        after = conn.execute("SELECT id, memory_key FROM agents ORDER BY id").fetchall()
+        assert after == before
+    finally:
+        conn.close()
+
+
+def test_backfill_is_idempotent(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    init_db(db)
+    conn = sqlite3.connect(db)
+    try:
+        backfill_memory_keys(conn)
+        first = conn.execute(
+            "SELECT id, memory_key FROM agents ORDER BY id"
+        ).fetchall()
+        backfill_memory_keys(conn)
+        second = conn.execute(
+            "SELECT id, memory_key FROM agents ORDER BY id"
+        ).fetchall()
+        assert second == first
+    finally:
+        conn.close()
+
+
+LEGACY_SCHEMA = """
+CREATE TABLE agents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    system_prompt TEXT NOT NULL,
+    model TEXT NOT NULL,
+    temperature REAL NOT NULL DEFAULT 0.7,
+    system INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    last_opened_at TEXT NOT NULL
+);
+CREATE TABLE threads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE opencode_threads (
+    thread_id INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL UNIQUE,
+    agent TEXT NOT NULL,
+    workspace TEXT NOT NULL,
+    model TEXT,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def test_migrate_adds_columns_and_backfills_legacy_db(tmp_path: Path) -> None:
+    db = tmp_path / "legacy.sqlite3"
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.executescript(LEGACY_SCHEMA)
+        conn.execute(
+            "INSERT INTO agents (name, system_prompt, model, created_at, updated_at)"
+            " VALUES ('Assistant', 'x', 'm', 't', 't')"
+        )
+        conn.execute(
+            "INSERT INTO projects (name, path, created_at, last_opened_at)"
+            " VALUES ('42', '/home/vito/code/42', 't', 't')"
+        )
+        conn.commit()
+
+        _migrate(conn)
+
+        columns = {
+            table: {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            for table in ("agents", "projects", "threads")
+        }
+        assert {"memory_key", "guardrails"} <= columns["agents"]
+        assert "memory_key" in columns["projects"]
+        assert {"source", "notes_pending"} <= columns["threads"]
+
+        assert (
+            conn.execute("SELECT memory_key FROM agents").fetchone()[0] == "assistant"
+        )
+        assert (
+            conn.execute("SELECT memory_key FROM projects").fetchone()[0]
+            == "home-vito-code-42"
+        )
     finally:
         conn.close()

@@ -1,5 +1,6 @@
 """SQLite access: schema creation, default-agent seed, and the FastAPI dependency."""
 
+import re
 import sqlite3
 import threading
 from collections.abc import Iterator
@@ -16,6 +17,10 @@ CREATE TABLE IF NOT EXISTS agents (
     model TEXT NOT NULL,
     temperature REAL NOT NULL DEFAULT 0.7,
     system INTEGER NOT NULL DEFAULT 0,
+    -- Memory directory name. Immutable after creation: renaming the agent must
+    -- not move its memory, and nothing may recompute this column later.
+    memory_key TEXT NOT NULL DEFAULT '',
+    guardrails TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -24,6 +29,9 @@ CREATE TABLE IF NOT EXISTS projects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     path TEXT NOT NULL UNIQUE,
+    -- Memory directory name, immutable after creation for the same reason as
+    -- agents.memory_key.
+    memory_key TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     last_opened_at TEXT NOT NULL
 );
@@ -43,6 +51,8 @@ CREATE TABLE IF NOT EXISTS threads (
     title TEXT NOT NULL,
     project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
     folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL,
+    source TEXT NOT NULL DEFAULT 'chat',
+    notes_pending INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
 
@@ -142,6 +152,15 @@ CREATE INDEX IF NOT EXISTS idx_opencode_messages_thread ON opencode_messages(thr
 DEFAULT_AGENT_NAME = "Assistant"
 DEFAULT_AGENT_SYSTEM_PROMPT = "You are a helpful assistant. Be clear, concise, and kind."
 DEFAULT_AGENT_TEMPERATURE = 0.7
+DEFAULT_AGENT_MEMORY_KEY = "assistant"
+
+
+def slugify(value: str) -> str:
+    """Turn a name or path into a filesystem-safe memory key.
+
+    Pure: no I/O, no lookups; uniqueness is :func:`backfill_memory_keys`' job.
+    """
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-") or "root"
 
 
 def _utc_now() -> str:
@@ -153,6 +172,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
     columns = {row[1] for row in conn.execute("PRAGMA table_info(agents)")}
     if "system" not in columns:
         conn.execute("ALTER TABLE agents ADD COLUMN system INTEGER NOT NULL DEFAULT 0")
+    if "memory_key" not in columns:
+        conn.execute("ALTER TABLE agents ADD COLUMN memory_key TEXT NOT NULL DEFAULT ''")
+    if "guardrails" not in columns:
+        conn.execute("ALTER TABLE agents ADD COLUMN guardrails TEXT NOT NULL DEFAULT ''")
+    project_columns = {row[1] for row in conn.execute("PRAGMA table_info(projects)")}
+    if "memory_key" not in project_columns:
+        conn.execute("ALTER TABLE projects ADD COLUMN memory_key TEXT NOT NULL DEFAULT ''")
     opencode_columns = {row[1] for row in conn.execute("PRAGMA table_info(opencode_threads)")}
     if "model" not in opencode_columns:
         conn.execute("ALTER TABLE opencode_threads ADD COLUMN model TEXT")
@@ -167,11 +193,18 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "ALTER TABLE threads ADD COLUMN folder_id INTEGER"
             " REFERENCES folders(id) ON DELETE SET NULL"
         )
+    if "source" not in thread_columns:
+        conn.execute("ALTER TABLE threads ADD COLUMN source TEXT NOT NULL DEFAULT 'chat'")
+    if "notes_pending" not in thread_columns:
+        conn.execute(
+            "ALTER TABLE threads ADD COLUMN notes_pending INTEGER NOT NULL DEFAULT 0"
+        )
     # Created after the column exists: SCHEMA runs before this migration on
     # databases from older releases.
     conn.execute("CREATE INDEX IF NOT EXISTS idx_threads_project ON threads(project_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_threads_folder ON threads(folder_id)")
     _backfill_projects(conn)
+    backfill_memory_keys(conn)
 
 
 def _backfill_projects(conn: sqlite3.Connection) -> None:
@@ -211,6 +244,34 @@ def _backfill_projects(conn: sqlite3.Connection) -> None:
         )
 
 
+def backfill_memory_keys(conn: sqlite3.Connection) -> None:
+    """Derive memory keys for rows that do not have one yet.
+
+    Only rows with an empty/NULL ``memory_key`` are considered, which makes this
+    idempotent and keeps an existing key stable across renames. Keys are made
+    unique per table: a duplicate slug gets ``-2``, ``-3``, ... in ascending
+    ``id`` order, so two agents or projects never share a memory directory.
+    """
+    for table, source_column in (("agents", "name"), ("projects", "path")):
+        rows = conn.execute(
+            f"SELECT id, {source_column}, memory_key FROM {table} ORDER BY id"
+        ).fetchall()
+        taken = {row[2] for row in rows if row[2]}
+        for row_id, source, memory_key in rows:
+            if memory_key:
+                continue
+            base = slugify(str(source))
+            key = base
+            suffix = 2
+            while key in taken:
+                key = f"{base}-{suffix}"
+                suffix += 1
+            taken.add(key)
+            conn.execute(
+                f"UPDATE {table} SET memory_key = ? WHERE id = ?", (key, row_id)
+            )
+
+
 def init_db(path: Path) -> None:
     """Create the schema and seed the default agent on first launch. Idempotent."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -228,14 +289,16 @@ def init_db(path: Path) -> None:
             conn.execute(
                 """
                 INSERT INTO agents
-                    (name, system_prompt, model, temperature, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (name, system_prompt, model, temperature, memory_key,
+                     created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     DEFAULT_AGENT_NAME,
                     DEFAULT_AGENT_SYSTEM_PROMPT,
                     settings.default_model,
                     DEFAULT_AGENT_TEMPERATURE,
+                    DEFAULT_AGENT_MEMORY_KEY,
                     now,
                     now,
                 ),
