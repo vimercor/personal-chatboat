@@ -232,8 +232,9 @@ seeding an empty database. Never `mv` a live database: run
 `PRAGMA wal_checkpoint(TRUNCATE)` on the source and close it, or copy through
 the SQLite backup API, then verify the copy opens and its `threads` and
 `messages` row counts match before installing it. The original database and its
-sidecars are never removed, and the target's `app_settings` rows are carried
-into the adopted copy. Adoption runs in the lifespan before any request
+sidecars are never removed. The target's `app_settings` rows are always carried
+into the adopted copy; a legacy database that predates the table gets it created
+empty. Adoption runs in the lifespan before any request
 connection exists; it is retried on each boot until the target holds
 conversation, and each attempt is logged.
 

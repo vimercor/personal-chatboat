@@ -148,33 +148,42 @@ def adopt_legacy_database(target: Path, legacy: Path) -> bool:
 
 
 def _carry_app_settings(source: Path, dest: Path) -> None:
-    """Copy every ``app_settings`` row from *source* into *dest*, replacing duplicates.
+    """Carry every ``app_settings`` row from *source* into the adopted *dest* copy.
 
-    *dest* is a copy of *source*, so a legacy database from before
-    ``app_settings`` existed arrives without the table. Skip the carry then:
-    ``init_db`` creates and migrates the table on the target right afterwards.
+    *source* is the existing target, whose settings must survive the swap; *dest*
+    is the fresh copy of the legacy database. The table is created on *dest*
+    first, because a legacy from before ``app_settings`` existed arrives without
+    it; the DDL is copied verbatim from ``db.init_db`` (``db.py:135-139``), which
+    runs on the target immediately afterwards anyway. When *source* has no
+    table there are no rows to carry and *dest* keeps the empty table.
     """
     dest_conn = sqlite3.connect(dest)
+    source_conn = sqlite3.connect(source)
     try:
-        has_table = dest_conn.execute(
+        dest_conn.execute(
+            "CREATE TABLE IF NOT EXISTS app_settings ("
+            "key TEXT PRIMARY KEY, "
+            "value TEXT NOT NULL, "
+            "updated_at TEXT NOT NULL)"
+        )
+        has_table = source_conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'"
         ).fetchone()
         if has_table is None:
-            log.debug("no app_settings table in %s; nothing to carry", dest)
-            return
-        source_conn = sqlite3.connect(source)
-        try:
+            log.warning(
+                "no app_settings table in %s; nothing to carry into %s", source, dest
+            )
+        else:
             rows = source_conn.execute(
                 "SELECT key, value, updated_at FROM app_settings"
             ).fetchall()
-        finally:
-            source_conn.close()
-        dest_conn.executemany(
-            "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
-            rows,
-        )
+            dest_conn.executemany(
+                "INSERT OR REPLACE INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                rows,
+            )
         dest_conn.commit()
     finally:
+        source_conn.close()
         dest_conn.close()
 
 

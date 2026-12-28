@@ -301,6 +301,30 @@ def _create_conversation_tables(path: Path) -> None:
         )
 
 
+def test_adopt_preserves_target_settings_when_the_legacy_predates_app_settings(tmp_path):
+    legacy = tmp_path / "app.sqlite3"
+    _create_conversation_tables(legacy)
+    _add_thread(legacy, "old")
+    target = tmp_path / "data" / "app.sqlite3"
+    target.parent.mkdir()
+    init_db(target)
+    with sqlite3.connect(target) as conn:
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)"
+            " VALUES ('theme', 'dark', '2026-01-01')"
+        )
+    assert _counts(target) == (0, 0)
+    assert adopt_legacy_database(target, legacy) is True
+    assert _counts(target) == _counts(legacy) == (1, 1)
+    assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "old"
+    assert (
+        sqlite3.connect(target)
+        .execute("SELECT value FROM app_settings WHERE key = 'theme'")
+        .fetchone()[0]
+        == "dark"
+    )
+
+
 def test_adopt_handles_a_legacy_without_app_settings_table(tmp_path):
     legacy = tmp_path / "app.sqlite3"
     _create_conversation_tables(legacy)
@@ -312,7 +336,13 @@ def test_adopt_handles_a_legacy_without_app_settings_table(tmp_path):
     assert adopt_legacy_database(target, legacy) is True
     assert _counts(target) == _counts(legacy) == (1, 1)
     assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "old"
-    # init_db runs right after adoption in the lifespan and recreates the table.
+    # The adopted copy gets the table even though the legacy predates it.
+    with sqlite3.connect(target) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'"
+        ).fetchone() == (1,)
+        assert conn.execute("SELECT COUNT(*) FROM app_settings").fetchone()[0] == 0
+    # init_db runs right after adoption in the lifespan and leaves it in place.
     init_db(target)
     with sqlite3.connect(target) as conn:
         assert conn.execute(
@@ -329,10 +359,25 @@ def test_adopt_clears_target_sidecars_before_installing(tmp_path):
     target = tmp_path / "data" / "app.sqlite3"
     target.parent.mkdir()
     init_db(target)
-    stale_journal = Path(f"{target}-journal")
-    stale_journal.write_bytes(b"")
-    assert adopt_legacy_database(target, legacy) is True
-    assert not stale_journal.exists()
+    holder = sqlite3.connect(target)
+    try:
+        holder.execute("PRAGMA journal_mode=WAL")
+        holder.execute("PRAGMA wal_autocheckpoint=0")
+        holder.execute(
+            "INSERT INTO app_settings (key, value, updated_at)"
+            " VALUES ('theme', 'dark', '2026-01-01')"
+        )
+        holder.commit()
+        sidecars = (Path(f"{target}-wal"), Path(f"{target}-shm"))
+        assert all(path.exists() and path.stat().st_size > 0 for path in sidecars)
+        assert _counts(target) == (0, 0)  # still adoptable
+        assert adopt_legacy_database(target, legacy) is True
+        # The stale WAL cannot be replayed into the adopted file.
+        assert not any(path.exists() for path in sidecars)
+        assert _counts(target) == (1, 1)
+        assert sqlite3.connect(target).execute("SELECT title FROM threads").fetchone()[0] == "kept"
+    finally:
+        holder.close()
 
 
 def test_adopt_refuses_an_empty_legacy(tmp_path):
