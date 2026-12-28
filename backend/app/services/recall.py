@@ -3,7 +3,10 @@
 Two FTS5 indexes back keyword search: ``messages_fts`` for whole words and
 ``messages_fts_trigram`` for substrings of a single token. User text never
 reaches ``MATCH`` raw: every token is wrapped in an FTS5 string literal (with
-quotes doubled) and the tokens are combined with ``AND``.
+quotes doubled). :func:`search_messages` combines the tokens with ``AND``, since
+an explicit query means every term; :func:`build_briefing` uses ``OR`` through
+:func:`_search_any`, because a first message is prose and requiring every word
+in one past message finds nothing.
 """
 
 import json
