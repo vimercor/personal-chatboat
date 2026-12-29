@@ -16,6 +16,7 @@ from app.services.agent_memory import UnsafeMemoryPathError, write_memory
 from app.services.chat import _agent_of, _provider_messages, stream_run
 from app.services.recall import (
     _any_expression,
+    _briefing_tokens,
     _cap_utf8,
     build_briefing,
     search_messages,
@@ -320,6 +321,93 @@ def test_briefing_expression_is_or_bounded_and_literal() -> None:
     assert expression.count(" OR ") == 11
     assert expression.startswith('"say""hi" OR "w0"')
     assert expression.endswith('"w10"*')
+
+
+# --- R41: the briefing searches content words, not function words ----------
+
+
+def test_briefing_ignores_messages_that_share_only_function_words(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _message(conn, other, "user", "let check yesterday what we can do")
+    _message(conn, other, "user", "quantum mechanics notes")
+
+    text = build_briefing(conn, thread_id, "hello can we talk about quantum physics")
+
+    assert text is not None
+    assert "quantum mechanics notes" in text
+    # Shares only "we"/"can", which are function words.
+    assert "what we can do" not in text
+
+
+def test_briefing_omits_related_section_when_only_stopwords_remain(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _note(conn, other, "KEEP-THIS-NOTE")
+    _message(conn, other, "user", "the and of to a i")
+
+    text = build_briefing(conn, thread_id, "the and or of to a i")
+
+    assert text is not None
+    assert "KEEP-THIS-NOTE" in text
+    assert "Recent session notes:" in text
+    assert "Related messages:" not in text
+
+
+def test_briefing_filters_spanish_stopwords(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _message(conn, other, "user", "que como para pero el ordenador")
+    _message(conn, other, "user", "el grafeno conduce electricidad")
+
+    text = build_briefing(conn, thread_id, "que como para pero grafeno")
+
+    assert text is not None
+    assert "el grafeno conduce electricidad" in text
+    # Shares only Spanish function words with the first message.
+    assert "ordenador" not in text
+
+
+def test_briefing_handles_a_mixed_english_spanish_message(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _message(conn, other, "user", "configure the ssl certificate please")
+    _message(conn, other, "user", "que el tiempo para mañana")
+
+    text = build_briefing(conn, thread_id, "necesito help con el ssl certificate")
+
+    assert text is not None
+    assert "configure the ssl certificate" in text
+    # Shares only "que"/"el"/"para" with the query.
+    assert "tiempo" not in text
+
+
+def test_briefing_keeps_technical_tokens_and_drops_short_function_words() -> None:
+    tokens = _briefing_tokens(
+        "the ssl dns api id ok gpu sql ram cpu db a i of the"
+    )
+
+    _, expression = _any_expression(tokens)
+
+    for word in ("ssl", "dns", "api", "gpu", "sql", "ram", "cpu", "db", "id", "ok"):
+        assert f'"{word}"' in expression
+    assert '"the"' not in expression
+    assert '"of"' not in expression
+    assert '"a"' not in expression
+
+
+def test_briefing_token_cap_counts_content_tokens_after_filtering() -> None:
+    text = "the and of " + " ".join(f"word{n}" for n in range(20))
+
+    _, expression = _any_expression(_briefing_tokens(text))
+
+    assert expression.count(" OR ") == 11
+    assert expression.startswith('"word0"')
+    assert expression.endswith('"word11"*')
 
 
 # --- R29: context never reaches the provider -------------------------------

@@ -6,7 +6,8 @@ reaches ``MATCH`` raw: every token is wrapped in an FTS5 string literal (with
 quotes doubled). :func:`search_messages` combines the tokens with ``AND``, since
 an explicit query means every term; :func:`build_briefing` uses ``OR`` through
 :func:`_search_any`, because a first message is prose and requiring every word
-in one past message finds nothing.
+in one past message finds nothing. The briefing filters function words first
+(:func:`_briefing_tokens`): an ``OR`` over "the" and "we" matches the corpus.
 """
 
 import json
@@ -28,6 +29,32 @@ _DATE_ONLY_SNIPPET_CHARS = 160
 _MIN_TRIGRAM_LENGTH = 3
 _DEFAULT_LIMIT = 20
 _MAX_LIMIT = 100
+_MIN_CONTENT_LENGTH = 3
+# Two-character tokens that still carry meaning as search terms. "ok" answers
+# a question; "id" and "db" are the common local shorthands for identifiers and
+# databases. Technical three-letter terms (ssl, dns, api, …) already clear the
+# length floor and need no entry here.
+_SHORT_CONTENT_WORDS = frozenset({"ok", "id", "db", "os", "ai", "ui"})
+# Punctuation trimmed from a token's edges before the stopword comparison, so
+# "the," and "¿que?" are caught without discarding the content after a dash.
+_TOKEN_EDGES = ".,;:!?¿¡\"'()[]{}«»…—–"
+# English and Spanish function words. The user writes both, sometimes in one
+# sentence, so a briefing query is filtered against the union. This is not a
+# stemming list: content words such as get, make, need, want and know stay.
+_STOPWORDS = frozenset(
+    """
+    a an the and or but if of in on at to for from by with about into is are was
+    were be been being do does did have has had will would can could should may
+    might must i me my we us our you your he him his she her it its they them
+    their this that these those there here what which who whom whose when where
+    why how not no so than then too very just only also some any all each other
+    such own as up out off again more most s t don
+    el la los las un una unos unas de del al en con por para sin sobre entre
+    hasta desde que y o pero si se su sus tu tus mi mis es son era fue ser estar
+    esta este esto ese esa esos esas lo le les me te nos os muy más menos también
+    como cuando donde porque ya hay ha han he has hemos tiene tengo
+    """.split()
+)
 
 
 @dataclass(frozen=True)
@@ -269,6 +296,30 @@ def _note_facts(raw: str) -> list[str]:
     return [fact.strip() for fact in facts if isinstance(fact, str) and fact.strip()]
 
 
+def _briefing_tokens(text: str) -> list[str]:
+    """Return the content words of *text*, in order, for the briefing search.
+
+    A first message is prose, so function words are dropped before the ``OR``
+    expression is built: an any-word search over "can", "we" and "the" matches
+    almost every stored message, and bm25 then ranks noise. Tokens shorter than
+    three characters and pure punctuation go too, except the short content
+    words in :data:`_SHORT_CONTENT_WORDS`; stopwords are matched
+    case-insensitively against the English/Spanish union.
+    """
+    tokens: list[str] = []
+    for raw in text.split():
+        token = raw.strip(_TOKEN_EDGES)
+        if not token or not any(char.isalnum() for char in token):
+            continue
+        lowered = token.lower()
+        if lowered in _STOPWORDS:
+            continue
+        if len(token) < _MIN_CONTENT_LENGTH and lowered not in _SHORT_CONTENT_WORDS:
+            continue
+        tokens.append(token)
+    return tokens
+
+
 def _related_notes(
     conn: sqlite3.Connection, thread_id: int, agent_id: int, project_id: int | None
 ) -> list[sqlite3.Row]:
@@ -322,16 +373,19 @@ def build_briefing(
             lines.append(f"- {note['thread_title']}: {note['summary'].strip()}")
             lines.extend(f"  - {fact}" for fact in _note_facts(note["facts"]))
 
-    hits = [
-        hit
-        for hit in _search_any(conn, first_message.split(), _BRIEFING_HITS)
-        if hit.thread_id != thread_id
-    ]
     hit_lines = []
-    for hit in hits:
-        snippet = " ".join(_MARK_RE.sub("", hit.snippet).split())
-        if snippet:
-            hit_lines.append(f"- {hit.thread_title} ({hit.role}): {snippet}")
+    tokens = _briefing_tokens(first_message)
+    # No content words means no honest search: never fall back to stopwords.
+    if tokens:
+        hits = [
+            hit
+            for hit in _search_any(conn, tokens, _BRIEFING_HITS)
+            if hit.thread_id != thread_id
+        ]
+        for hit in hits:
+            snippet = " ".join(_MARK_RE.sub("", hit.snippet).split())
+            if snippet:
+                hit_lines.append(f"- {hit.thread_title} ({hit.role}): {snippet}")
     if hit_lines:
         lines.append("Related messages:")
         lines.extend(hit_lines)
