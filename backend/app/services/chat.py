@@ -481,6 +481,15 @@ def _tool_result(
     return execute(conn, thread_id, data_dir, call.arguments)
 
 
+def _tool_call_name(call: ToolCall) -> str:
+    """The name to send back: a call that lost its first fragment gets a placeholder.
+
+    OpenAI-compatible gateways reject an empty function name, which would turn
+    the malformed-call recovery into a run error.
+    """
+    return call.name or "unknown"
+
+
 def _assistant_tool_call_message(
     content: str, calls: list[ToolCall], call_ids: list[str]
 ) -> dict[str, object]:
@@ -491,11 +500,24 @@ def _assistant_tool_call_message(
             {
                 "id": call_id,
                 "type": "function",
-                "function": {"name": call.name, "arguments": call.arguments},
+                "function": {"name": _tool_call_name(call), "arguments": call.arguments},
             }
             for call, call_id in zip(calls, call_ids, strict=True)
         ],
     }
+
+
+def _tool_message(call: ToolCall, call_id: str, result: str) -> dict[str, object]:
+    message: dict[str, object] = {
+        "role": "tool",
+        "tool_call_id": call_id,
+        "content": result,
+    }
+    if not call.name:
+        # Name the result like the assistant call it answers, so a gateway
+        # never sees an empty function name on either side of the pair.
+        message["name"] = _tool_call_name(call)
+    return message
 
 
 async def stream_run(
@@ -548,6 +570,17 @@ async def stream_run(
             # the model can answer instead of the turn ending on a tool result.
             if executed >= MAX_TOOL_ROUNDS:
                 tools_offered = False
+                # The guidance belongs to a request that offers the tool. Drop
+                # that one system block; the assistant/tool traffic appended
+                # above is the conversation the model must still see.
+                provider_messages = [
+                    message
+                    for message in provider_messages
+                    if not (
+                        message.get("role") == "system"
+                        and message.get("content") == MEMORY_GUIDANCE
+                    )
+                ]
             request: dict[str, object] = {"api_key": api_key}
             if tools_offered:
                 request["tools"] = [MEMORY_TOOL]
@@ -607,8 +640,8 @@ async def stream_run(
                 _assistant_tool_call_message(round_text, calls, call_ids)
             )
             provider_messages.extend(
-                {"role": "tool", "tool_call_id": call_id, "content": result}
-                for call_id, result in zip(call_ids, results, strict=True)
+                _tool_message(call, call_id, result)
+                for call, call_id, result in zip(calls, call_ids, results, strict=True)
             )
             executed += 1
         _update_message(conn, message_id, content, "complete")

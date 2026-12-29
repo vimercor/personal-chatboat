@@ -662,6 +662,10 @@ def test_a_nameless_tool_call_is_answered_and_not_executed(
     assert tool_message["role"] == "tool"
     assert tool_message["tool_call_id"]
     assert assistant["tool_calls"][0]["id"] == tool_message["tool_call_id"]
+    # A gateway rejects an empty function name, so both halves of the pair
+    # carry a placeholder the provider will accept.
+    assert assistant["tool_calls"][0]["function"]["name"] == "unknown"
+    assert tool_message["name"] == "unknown"
     result = json.loads(tool_message["content"])
     assert result["success"] is False
     assert "malformed" in result["error"].lower()
@@ -706,6 +710,9 @@ def test_round_three_then_a_tool_less_final_request(
     assert len(calls) == 4
     assert all(calls[index]["tools"] == [MEMORY_TOOL] for index in range(3))
     assert "tools" not in calls[3]
+    # The guidance only belongs to a request that actually offers the tool.
+    assert chat.MEMORY_GUIDANCE in json.dumps(payloads[0])
+    assert chat.MEMORY_GUIDANCE not in json.dumps(payloads[3])
     stored = (tmp_path / "memory/agents/writer/MEMORY.md").read_text(encoding="utf-8")
     for fact in facts:
         assert fact in stored
@@ -785,6 +792,35 @@ def test_tools_unsupported_rebuilds_without_tools_or_guidance(
     )
     assert events[-1]["type"] == "RUN_FINISHED"
     assert _assistant_row(conn, thread_id).status == "complete"
+
+
+def test_a_second_tools_unsupported_error_becomes_a_run_error(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    calls: list[dict[str, object]] = []
+
+    async def fake(
+        messages: list[dict[str, object]], model: str, **kwargs: object
+    ) -> AsyncIterator[TextDelta]:
+        calls.append(kwargs)
+        raise openrouter.ToolsUnsupportedError("provider rejected tools")
+        yield TextDelta("unreachable")  # pragma: no cover
+
+    monkeypatch.setattr(openrouter, "stream_chat", fake)
+
+    events = _collect(stream_run(conn, thread_id, "hello"))
+
+    # The tool-less retry happened once; a second rejection is not swallowed.
+    assert len(calls) == 2
+    assert events[-1]["type"] == "RUN_ERROR"
+    assert events[-1]["message"] == "provider rejected tools"
+    assert _assistant_row(conn, thread_id).status == "failed"
 
 
 def test_a_provider_error_unrelated_to_tools_is_not_retried(
