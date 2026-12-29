@@ -15,7 +15,6 @@ export interface HomeViewProps {
   activeThreadId: number | null
   folders: Folder[]
   folderFilter: number | 'unfiled' | null
-  /** Active rail source filter; null means every source is listed. */
   onClearProject: () => void
   onSelectFolder: (folderId: number | null) => void
   onSelectUnfiled: () => void
