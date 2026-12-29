@@ -51,7 +51,7 @@ BRIEFING_PREAMBLE = (
 
 # The line ``read_memory`` appends to a truncated file. It is scaffolding, not
 # a fact, so ``_has_facts`` ignores it exactly like a ``#`` comment.
-_TRUNCATION_LINE_RE = re.compile(r"…\[truncated at \d+ bytes\]\Z")
+_TRUNCATION_LINE_RE = re.compile(r"…\[truncated at \d+ chars\]\Z")
 
 
 class ThreadNotFoundError(Exception):
@@ -113,10 +113,16 @@ def _read_memory_file(
         return ""
 
 
-def _memory_message(label: str, filename: str, content: str) -> dict[str, str]:
+def _memory_message(
+    label: str, filename: str, content: str, used: int, budget: int
+) -> dict[str, str]:
     return {
         "role": "system",
-        "content": f"## {label} memory — {filename}\n\n{content}",
+        "content": (
+            f"## {label} memory — {filename}\n\n"
+            f"_{used}/{budget} chars_\n\n"
+            f"{content}"
+        ),
     }
 
 
@@ -152,7 +158,7 @@ def _memory_messages(
     conn: sqlite3.Connection, thread_id: int, agent: sqlite3.Row, data_dir: Path
 ) -> list[dict[str, str]]:
     """Build the labelled memory blocks, or ``[]`` when there is nothing to add."""
-    agent_budget, project_budget = get_budgets(conn)
+    user_budget, memory_budget, project_budget = get_budgets(conn)
     blocks: list[dict[str, str]] = []
 
     memory_key = agent["memory_key"] or ""
@@ -160,21 +166,23 @@ def _memory_messages(
         _seed_memory_file("agent", data_dir, memory_key, "USER.md")
         _seed_memory_file("agent", data_dir, memory_key, "MEMORY.md")
         user_memory = _read_memory_file(
-            "agent", data_dir, memory_key, "USER.md", agent_budget
+            "agent", data_dir, memory_key, "USER.md", user_budget
         )
         if _has_facts(user_memory):
-            blocks.append(_memory_message("Agent", "USER.md", user_memory))
-        else:
-            user_memory = ""
-        # USER.md and MEMORY.md share one budget; MEMORY.md gets the remainder.
-        remaining = max(agent_budget - len(user_memory.encode("utf-8")), 0)
-        memory = (
-            _read_memory_file("agent", data_dir, memory_key, "MEMORY.md", remaining)
-            if remaining > 0
-            else ""
+            blocks.append(
+                _memory_message(
+                    "Agent", "USER.md", user_memory, len(user_memory), user_budget
+                )
+            )
+        memory = _read_memory_file(
+            "agent", data_dir, memory_key, "MEMORY.md", memory_budget
         )
         if _has_facts(memory):
-            blocks.append(_memory_message("Agent", "MEMORY.md", memory))
+            blocks.append(
+                _memory_message(
+                    "Agent", "MEMORY.md", memory, len(memory), memory_budget
+                )
+            )
 
     project = conn.execute(
         "SELECT p.memory_key FROM threads t JOIN projects p ON p.id = t.project_id"
@@ -188,7 +196,15 @@ def _memory_messages(
             "project", data_dir, project_key, "PROJECT.md", project_budget
         )
         if _has_facts(project_memory):
-            blocks.append(_memory_message("Project", "PROJECT.md", project_memory))
+            blocks.append(
+                _memory_message(
+                    "Project",
+                    "PROJECT.md",
+                    project_memory,
+                    len(project_memory),
+                    project_budget,
+                )
+            )
 
     if not blocks:
         return []

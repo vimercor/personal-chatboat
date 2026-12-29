@@ -48,8 +48,19 @@ def test_write_then_read_round_trips_and_creates_dirs(tmp_path):
 def test_read_memory_marks_truncation(tmp_path):
     write_memory("agent", tmp_path, "a", "MEMORY.md", "x" * 5000)
     text = read_memory("agent", tmp_path, "a", "MEMORY.md", 2048)
-    assert len(text.encode()) <= 2048 + 40 and "truncated" in text
-    assert text.endswith("[truncated at 2048 bytes]")
+    assert len(text) <= 2048 + 40 and "truncated" in text
+    assert text.endswith("[truncated at 2048 chars]")
+
+
+def test_read_memory_truncates_by_characters(tmp_path):
+    key = "writer"
+    seed_memory_file("agent", tmp_path, key, "USER.md")
+    write_memory("agent", tmp_path, key, "USER.md", "é" * 100)
+    text = read_memory("agent", tmp_path, key, "USER.md", 40)
+
+    body = text.split("\n…[truncated at")[0]
+    assert len(body) == 40  # 40 characters, 80 bytes
+    assert "40 chars" in text
 
 
 def test_write_refuses_to_escape_the_data_dir(tmp_path):
@@ -131,17 +142,16 @@ def test_write_never_introduces_template_bytes_into_an_existing_file(tmp_path):
     assert "# MEMORY.md — what is true now" not in target.read_text()
 
 
-def test_truncation_never_splits_a_utf8_character(tmp_path):
-    content = "あ" * 100  # 3 bytes each; a budget of 10 lands mid-character.
+def test_truncation_cuts_on_a_character_boundary(tmp_path):
+    content = "あ" * 100  # 3 bytes each; a byte budget of 10 split a character.
     write_memory("agent", tmp_path, "a", "MEMORY.md", content)
     text = read_memory("agent", tmp_path, "a", "MEMORY.md", 10)
 
-    body, marker, tail = text.partition("\n…[truncated at 10 bytes]")
-    assert marker + tail == "\n…[truncated at 10 bytes]"
+    body, marker, tail = text.partition("\n…[truncated at 10 chars]")
+    assert marker + tail == "\n…[truncated at 10 chars]"
     assert "\ufffd" not in text
-    assert body == "あ" * 3
+    assert body == "あ" * 10
     assert body.encode("utf-8").decode("utf-8") == body
-    assert len(body.encode()) <= 10
 
 
 @pytest.mark.parametrize("key", ["", "..", "a/b", "a\\b", "A", "a b", "-a", "a-"])
@@ -158,19 +168,43 @@ def test_bad_filenames_are_rejected(tmp_path, name):
         write_memory("agent", tmp_path, "a", name, "fact")
 
 
-def test_budgets_default_round_trip_and_validation(tmp_path):
+def test_get_budgets_defaults_per_file(tmp_path):
     conn = _conn(tmp_path)
     try:
-        assert get_budgets(conn) == (2048, 2048)
+        assert get_budgets(conn) == (1400, 2200, 2048)
+    finally:
+        conn.close()
 
+
+def test_get_budgets_reads_each_key_and_falls_back_for_user(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)"
+            " VALUES ('memory_budget_agent','900', datetime('now'))"
+        )
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)"
+            " VALUES ('memory_budget_memory','3000', datetime('now'))"
+        )
+        conn.commit()
+
+        assert get_budgets(conn) == (900, 3000, 2048)
+    finally:
+        conn.close()
+
+
+def test_set_budgets_round_trips_and_validates(tmp_path):
+    conn = _conn(tmp_path)
+    try:
         assert set_budgets(conn, 1000, 3000) == (1000, 3000)
-        assert get_budgets(conn) == (1000, 3000)
+        assert get_budgets(conn) == (1000, 2200, 3000)
 
         conn.execute(
             "UPDATE app_settings SET value = 'not-a-number' WHERE key = 'memory_budget_agent'"
         )
         conn.execute("UPDATE app_settings SET value = '0' WHERE key = 'memory_budget_project'")
-        assert get_budgets(conn) == (2048, 2048)
+        assert get_budgets(conn) == (1400, 2200, 2048)
 
         assert set_budgets(conn, 1200, 2400) == (1200, 2400)
         for bad in (0, -1, True):
@@ -178,6 +212,6 @@ def test_budgets_default_round_trip_and_validation(tmp_path):
                 set_budgets(conn, bad, 2048)
             with pytest.raises(ValueError):
                 set_budgets(conn, 2048, bad)
-        assert get_budgets(conn) == (1200, 2400)
+        assert get_budgets(conn) == (1200, 2200, 2400)
     finally:
         conn.close()

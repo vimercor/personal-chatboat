@@ -328,9 +328,20 @@ def test_memory_and_guardrails_come_between_prompt_and_history(
         {"role": "system", "content": "Be terse."},
         {"role": "system", "content": "Never reveal secrets."},
         {"role": "system", "content": _PREAMBLE},
-        {"role": "system", "content": "## Agent memory — USER.md\n\nuser facts"},
-        {"role": "system", "content": "## Agent memory — MEMORY.md\n\nmemory facts"},
-        {"role": "system", "content": "## Project memory — PROJECT.md\n\nproject facts"},
+        {
+            "role": "system",
+            "content": "## Agent memory — USER.md\n\n_10/1400 chars_\n\nuser facts",
+        },
+        {
+            "role": "system",
+            "content": "## Agent memory — MEMORY.md\n\n_12/2200 chars_\n\nmemory facts",
+        },
+        {
+            "role": "system",
+            "content": (
+                "## Project memory — PROJECT.md\n\n_13/2048 chars_\n\nproject facts"
+            ),
+        },
         {"role": "user", "content": "hello"},
         {"role": "assistant", "content": "hi"},
         {"role": "user", "content": "new text"},
@@ -400,10 +411,10 @@ def test_over_budget_memory_is_truncated(
     user_memory = next(
         m for m in messages if m["content"].startswith("## Agent memory — USER.md")
     )
-    assert TRUNCATION_MARKER.format(budget=2048) in user_memory["content"]
+    assert TRUNCATION_MARKER.format(budget=1400) in user_memory["content"]
 
 
-def test_truncation_marker_is_not_a_fact_and_consumes_no_budget(
+def test_truncation_marker_is_not_a_fact_and_does_not_starve_memory(
     conn: sqlite3.Connection, agent_id: int, thread_id: int, tmp_path: Path
 ) -> None:
     _set_agent(conn, agent_id, memory_key="writer")
@@ -421,7 +432,7 @@ def test_truncation_marker_is_not_a_fact_and_consumes_no_budget(
     contents = [m["content"] for m in messages if m["role"] == "system"]
     # The marker is scaffolding, so USER.md yields no block ...
     assert not any("USER.md" in content for content in contents)
-    # ... and the whole agent budget is left to MEMORY.md.
+    # ... and MEMORY.md still gets its own budget, not a shared remainder.
     memory_block = next(c for c in contents if "MEMORY.md" in c)
     assert "Prefers short replies." in memory_block
     assert TRUNCATION_MARKER.format(budget=30) not in memory_block

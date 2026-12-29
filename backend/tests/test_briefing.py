@@ -12,7 +12,11 @@ import app.providers.openrouter as openrouter
 import app.services.agent_memory as agent_memory
 import app.services.chat as chat
 from app.db import init_db
-from app.services.agent_memory import UnsafeMemoryPathError, write_memory
+from app.services.agent_memory import (
+    UnsafeMemoryPathError,
+    set_budgets,
+    write_memory,
+)
 from app.services.chat import _agent_of, _provider_messages, stream_run
 from app.services.recall import (
     _BRIEFING_LIMIT,
@@ -710,6 +714,46 @@ def test_a_file_with_facts_is_injected_and_the_template_consumes_no_budget(
     assert not any("USER.md" in content for content in contents)
     memory_block = next(c for c in contents if "MEMORY.md" in c)
     assert "Prefers terse answers." in memory_block
+
+
+def test_memory_block_reports_usage_in_characters(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int, tmp_path: Path
+) -> None:
+    conn.execute("UPDATE agents SET memory_key = 'writer' WHERE id = ?", (agent_id,))
+    conn.commit()
+    content = "### USER.md\n\nUser is 32."
+    write_memory("agent", tmp_path, "writer", "USER.md", content)
+
+    messages = _provider_messages(
+        conn, thread_id, _agent_of(conn, agent_id), "hi", data_dir=tmp_path
+    )
+
+    block = next(m for m in messages if "User is 32." in m["content"])
+    assert "## Agent memory — USER.md" in block["content"]
+    assert f"_{len(content)}/1400 chars_" in block["content"]
+    assert block["content"].index("_") < block["content"].index("User is 32.")
+
+
+def test_each_memory_file_gets_its_own_budget(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int, tmp_path: Path
+) -> None:
+    conn.execute("UPDATE agents SET memory_key = 'writer' WHERE id = ?", (agent_id,))
+    conn.commit()
+    # A tiny user budget must not starve MEMORY.md, which has its own budget.
+    set_budgets(conn, 15, 2048)
+    write_memory("agent", tmp_path, "writer", "USER.md", "User likes tea and coffee.")
+    write_memory("agent", tmp_path, "writer", "MEMORY.md", "Prefers short replies.")
+
+    messages = _provider_messages(
+        conn, thread_id, _agent_of(conn, agent_id), "hi", data_dir=tmp_path
+    )
+
+    contents = [m["content"] for m in messages if m["role"] == "system"]
+    user_block = next(c for c in contents if "USER.md" in c)
+    memory_block = next(c for c in contents if "MEMORY.md" in c)
+    assert "/15 chars" in user_block
+    assert "Prefers short replies." in memory_block
+    assert "/2200 chars" in memory_block
 
 
 @pytest.mark.parametrize(

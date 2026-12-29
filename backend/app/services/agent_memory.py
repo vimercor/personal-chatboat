@@ -19,9 +19,13 @@ from typing import Literal
 
 MemoryScope = Literal["agent", "project"]
 
+USER_BUDGET_KEY = "memory_budget_user"
+MEMORY_BUDGET_KEY = "memory_budget_memory"
 AGENT_BUDGET_KEY = "memory_budget_agent"
 PROJECT_BUDGET_KEY = "memory_budget_project"
-DEFAULT_MEMORY_BUDGET = 2048
+DEFAULT_USER_BUDGET = 1400
+DEFAULT_MEMORY_BUDGET = 2200
+DEFAULT_PROJECT_BUDGET = 2048
 
 # ``slugify`` + the collision suffix produce lowercase words separated by
 # single hyphens; anything else could escape or alias a directory.
@@ -36,7 +40,7 @@ _SCOPE_DIRS = {"agent": "agents", "project": "projects"}
 # ``backend/app``), matching ``services/data_dir.py``.
 _TEMPLATES_DIR = Path(__file__).parents[1] / "memory_templates"
 
-TRUNCATION_MARKER = "\n…[truncated at {budget} bytes]"
+TRUNCATION_MARKER = "\n…[truncated at {budget} chars]"
 
 
 class UnsafeMemoryPathError(Exception):
@@ -144,28 +148,22 @@ def read_memory(
     filename: str,
     budget: int,
 ) -> str:
-    """Return one memory file, truncated to *budget* UTF-8 bytes.
+    """Return one memory file, truncated to *budget* characters.
 
     Returns ``""`` when the file does not exist. Never writes and never creates
-    directories. Truncation cuts on a UTF-8 character boundary and appends
-    ``"\\n…[truncated at N bytes]"`` where *N* is *budget*.
+    directories. Truncation counts characters, never bytes, so an accented or
+    emoji character is kept whole, and appends
+    ``"\\n…[truncated at N chars]"`` where *N* is *budget*.
     """
     path = _memory_file(scope, data_dir, memory_key, filename)
     _check_target(path, _scope_root(scope, data_dir))
     try:
-        data = path.read_bytes()
+        text = path.read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
         return ""
-    if len(data) <= budget:
-        return data.decode("utf-8", errors="replace")
-
-    cut = max(int(budget), 0)
-    # Never cut in the middle of a multi-byte sequence: back up off any
-    # continuation byte (``10xxxxxx``) until the next character boundary.
-    while cut > 0 and cut < len(data) and (data[cut] & 0xC0) == 0x80:
-        cut -= 1
-    body = data[:cut].decode("utf-8", errors="replace")
-    return body + TRUNCATION_MARKER.format(budget=int(budget))
+    if len(text) <= budget:
+        return text
+    return text[: max(int(budget), 0)] + TRUNCATION_MARKER.format(budget=int(budget))
 
 
 def write_memory(
@@ -214,22 +212,37 @@ def seed_memory_file(
     return path
 
 
-def _stored_budget(conn: sqlite3.Connection, key: str) -> int:
+def _read_budget(conn: sqlite3.Connection, key: str) -> int | None:
+    """Return the stored positive budget for *key*, or ``None`` when unusable."""
     row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
     if row is None:
-        return DEFAULT_MEMORY_BUDGET
+        return None
     try:
         value = int(row[0])
     except (TypeError, ValueError):
-        return DEFAULT_MEMORY_BUDGET
-    return value if value > 0 else DEFAULT_MEMORY_BUDGET
+        return None
+    return value if value > 0 else None
 
 
-def get_budgets(conn: sqlite3.Connection) -> tuple[int, int]:
-    """Return ``(agent_bytes, project_bytes)``, defaulting to 2048 each."""
+def _stored_budget(conn: sqlite3.Connection, key: str, default: int) -> int:
+    value = _read_budget(conn, key)
+    return default if value is None else value
+
+
+def get_budgets(conn: sqlite3.Connection) -> tuple[int, int, int]:
+    """Return ``(user, memory, project)`` character budgets, one per file.
+
+    ``memory_budget_agent`` is only a fallback for ``memory_budget_user``.
+    """
+    user = _read_budget(conn, USER_BUDGET_KEY)
+    if user is None:
+        user = _read_budget(conn, AGENT_BUDGET_KEY)
+    if user is None:
+        user = DEFAULT_USER_BUDGET
     return (
-        _stored_budget(conn, AGENT_BUDGET_KEY),
-        _stored_budget(conn, PROJECT_BUDGET_KEY),
+        user,
+        _stored_budget(conn, MEMORY_BUDGET_KEY, DEFAULT_MEMORY_BUDGET),
+        _stored_budget(conn, PROJECT_BUDGET_KEY, DEFAULT_PROJECT_BUDGET),
     )
 
 
@@ -249,7 +262,7 @@ def _set(conn: sqlite3.Connection, key: str, value: str) -> None:
 
 
 def set_budgets(conn: sqlite3.Connection, agent_bytes: int, project_bytes: int) -> tuple[int, int]:
-    """Persist both memory budgets and return them."""
+    """Persist the USER fallback and project budgets and return them."""
     agent = _require_positive_int("agent_bytes", agent_bytes)
     project = _require_positive_int("project_bytes", project_bytes)
     _set(conn, AGENT_BUDGET_KEY, str(agent))
