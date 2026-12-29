@@ -484,9 +484,13 @@ export function AppRail({
         )}
       </div>
 
-      <div className="mt-[var(--space-2)] flex flex-col gap-[var(--space-1)] px-[var(--space-1)]">
+      {/* No horizontal padding on the wrapper: the heading and each segment
+          carry px-[var(--space-2)] themselves, so text lands at the same
+          16px inset as every rail row (8px rail + 8px item) and the active
+          pill's left edge lines up with the other item backgrounds. */}
+      <div className="mt-[var(--space-2)] flex flex-col gap-[var(--space-1)]">
         <h2
-          className="px-[var(--space-1)] text-xs font-medium uppercase tracking-wide"
+          className="px-[var(--space-2)] text-xs font-medium uppercase tracking-wide"
           style={{ color: 'var(--ink-faint)' }}
         >
           Source
