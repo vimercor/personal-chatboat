@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 import httpx
 
 from app.config import settings
+from app.providers.events import TextDelta, ToolCallDelta
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -33,6 +34,14 @@ def _enhance_content(instruction: str, text: str) -> str:
 
 class ProviderError(Exception):
     """Raised when the OpenRouter API is unreachable, misconfigured, or fails."""
+
+
+class ToolsUnsupportedError(ProviderError):
+    """The provider rejected a tools payload as unsupported.
+
+    A caller may retry such a turn without tools; any other provider error is
+    surfaced to the reader as-is.
+    """
 
 
 def _base_url(override: str | None = None) -> str:
@@ -65,15 +74,19 @@ async def stream_chat(
     messages: list[dict[str, str]],
     model: str,
     *,
+    tools: list[dict] | None = None,
     client: httpx.AsyncClient | None = None,
     api_key: str | None = None,
     base_url: str | None = None,
-) -> AsyncIterator[str]:
-    """Yield content deltas from OpenRouter's streaming chat completions API.
+) -> AsyncIterator[TextDelta | ToolCallDelta]:
+    """Yield typed deltas from OpenRouter's streaming chat completions API.
 
-    ``client``, ``api_key`` and ``base_url`` are injectable for tests; production
-    callers pass none of them. Raises :class:`ProviderError` on missing
-    credentials or HTTP errors.
+    Text arrives as :class:`TextDelta`; tool calls arrive as one or more
+    :class:`ToolCallDelta` fragments. ``tools`` is sent only when passed, so a
+    caller that does not use tools makes the same request as before. ``client``,
+    ``api_key`` and ``base_url`` are injectable for tests; production callers
+    pass none of them. Raises :class:`ProviderError` on missing credentials or
+    HTTP errors, and :class:`ToolsUnsupportedError` when a 400 rejects tools.
     """
     resolved_key = settings.openrouter_api_key if api_key is None else api_key
     if not resolved_key:
@@ -81,6 +94,8 @@ async def stream_chat(
 
     wire_model = _model_on_wire(model, _base_url(base_url))
     payload = {"model": wire_model, "messages": messages, "stream": True}
+    if tools is not None:
+        payload["tools"] = tools
     owns_client = client is None
     http = client or httpx.AsyncClient(timeout=httpx.Timeout(60.0))
     try:
@@ -89,13 +104,20 @@ async def stream_chat(
         ) as response:
             if response.status_code >= 400:
                 body = (await response.aread()).decode(errors="replace")
+                if (
+                    response.status_code == 400
+                    and tools is not None
+                    and "tool" in body.lower()
+                ):
+                    raise ToolsUnsupportedError(
+                        f"OpenRouter request failed with HTTP 400: {body}"
+                    )
                 raise ProviderError(
                     f"OpenRouter request failed with HTTP {response.status_code}: {body}"
                 )
             async for line in response.aiter_lines():
-                delta = _delta_from_sse_line(line)
-                if delta:
-                    yield delta
+                for event in _events_from_sse_line(line):
+                    yield event
     except httpx.HTTPError as exc:
         raise ProviderError(f"OpenRouter request failed: {exc}") from exc
     finally:
@@ -103,20 +125,36 @@ async def stream_chat(
             await http.aclose()
 
 
-def _delta_from_sse_line(line: str) -> str:
-    """Extract the content delta from one SSE line (comments/[DONE] yield '')."""
+def _events_from_sse_line(line: str) -> list[TextDelta | ToolCallDelta]:
+    """Parse one SSE line into events (comments, [DONE] and junk yield none)."""
     if not line.startswith("data:"):
-        return ""
+        return []
     data = line[len("data:") :].strip()
     if data == "[DONE]":
-        return ""
+        return []
     try:
         chunk = json.loads(data)
     except ValueError:
-        return ""
+        return []
     choices = chunk.get("choices") or []
-    delta = (choices[0].get("delta") or {}).get("content") if choices else None
-    return delta or ""
+    if not choices:
+        return []
+    delta = choices[0].get("delta") or {}
+    events: list[TextDelta | ToolCallDelta] = []
+    content = delta.get("content")
+    if content:
+        events.append(TextDelta(content))
+    for fragment in delta.get("tool_calls") or []:
+        function = fragment.get("function") or {}
+        events.append(
+            ToolCallDelta(
+                index=fragment.get("index") or 0,
+                id=fragment.get("id"),
+                name=function.get("name"),
+                arguments=function.get("arguments") or "",
+            )
+        )
+    return events
 
 
 async def complete(

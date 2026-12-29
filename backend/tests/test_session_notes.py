@@ -13,6 +13,7 @@ import app.providers.openrouter as openrouter
 from app.config import Settings
 from app.db import init_db
 from app.main import create_app
+from app.providers.events import TextDelta
 from app.services.app_settings import set_compaction_model
 from app.services.chat import stream_run
 from app.services.session_notes import (
@@ -93,9 +94,9 @@ def _valid_reply(summary: str = "Talked about trees.", facts: list[str] | None =
 
 async def _stream_two_deltas(
     messages: list[dict[str, str]], model: str, **_kwargs: object
-) -> AsyncIterator[str]:
+) -> AsyncIterator[TextDelta]:
     for delta in ["Hello", " there"]:
-        yield delta
+        yield TextDelta(delta)
 
 
 def test_completed_run_marks_the_thread_pending(

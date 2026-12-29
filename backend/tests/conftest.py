@@ -5,12 +5,14 @@ from collections.abc import AsyncIterator
 
 import pytest
 
+from app.providers.events import TextDelta
+
 
 async def _fake_stream_chat(
     messages: list[dict[str, str]], model: str, **_kwargs: object
-) -> AsyncIterator[str]:
+) -> AsyncIterator[TextDelta]:
     for message in messages:
-        yield f"fake-reply({model}):{message.get('content', '')}"
+        yield TextDelta(f"fake-reply({model}):{message.get('content', '')}")
 
 
 def _fake_enhance_text(

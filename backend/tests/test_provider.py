@@ -7,6 +7,7 @@ import pytest
 
 import app.providers.openrouter as openrouter_module
 from app.config import Settings
+from app.providers.events import TextDelta
 from app.providers.openrouter import OPENROUTER_BASE_URL, ProviderError, stream_chat
 
 pytestmark = pytest.mark.anyio
@@ -67,7 +68,7 @@ async def test_stream_chat_yields_deltas(fake_transport: httpx.MockTransport) ->
                 api_key="key-123",
             )
         ]
-    assert chunks == ["Hello", " ", "world"]
+    assert chunks == [TextDelta("Hello"), TextDelta(" "), TextDelta("world")]
 
 
 async def test_stream_chat_ignores_comments_and_done(
@@ -83,8 +84,9 @@ async def test_stream_chat_ignores_comments_and_done(
                 api_key="key-123",
             )
         ]
-    assert "[DONE]" not in chunks
-    assert all(not chunk.startswith(":") for chunk in chunks)
+    assert all(isinstance(chunk, TextDelta) for chunk in chunks)
+    assert "[DONE]" not in [chunk.text for chunk in chunks]
+    assert all(not chunk.text.startswith(":") for chunk in chunks)
 
 
 async def test_stream_chat_missing_api_key_raises() -> None:
@@ -129,7 +131,7 @@ async def test_stream_chat_custom_base_url_strips_model_prefix() -> None:
                 base_url="https://api.deepseek.com",
             )
         ]
-    assert chunks == ["ok"]
+    assert chunks == [TextDelta("ok")]
     assert seen["url"] == "https://api.deepseek.com/chat/completions"
     assert seen["model"] == "deepseek-v4-pro"
 

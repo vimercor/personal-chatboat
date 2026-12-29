@@ -19,6 +19,7 @@ from pathlib import Path
 from app.config import settings
 from app.models import Thread
 from app.providers import openrouter
+from app.providers.events import TextDelta
 from app.services import app_settings
 from app.services.agent_memory import (
     MemoryScope,
@@ -456,16 +457,20 @@ async def stream_run(
     content = ""
     try:
         api_key = app_settings.get_openrouter_key(conn)
-        async for delta in openrouter.stream_chat(
+        async for event in openrouter.stream_chat(
             provider_messages, agent["model"], api_key=api_key
         ):
-            content += delta
+            # Tool-call events are ignored until the round loop lands; only text
+            # is part of the reply, so today's behaviour is unchanged.
+            if not isinstance(event, TextDelta):
+                continue
+            content += event.text
             _update_message(conn, message_id, content, "streaming")
             yield {
                 **base,
                 "type": "TEXT_MESSAGE_CONTENT",
                 "messageId": message_id,
-                "delta": delta,
+                "delta": event.text,
             }
         _update_message(conn, message_id, content, "complete")
         try:

@@ -12,6 +12,7 @@ import app.providers.openrouter as openrouter
 import app.services.agent_memory as agent_memory
 import app.services.chat as chat
 from app.db import init_db
+from app.providers.events import TextDelta
 from app.services.agent_memory import (
     UnsafeMemoryPathError,
     set_budgets,
@@ -146,9 +147,9 @@ def _collect(gen) -> list[dict]:
 def _patch_capture(monkeypatch: pytest.MonkeyPatch, sink: list[list[dict[str, str]]]) -> None:
     async def fake(
         messages: list[dict[str, str]], model: str, **_kwargs: object
-    ) -> AsyncIterator[str]:
+    ) -> AsyncIterator[TextDelta]:
         sink.append(messages)
-        yield "ok"
+        yield TextDelta("ok")
 
     monkeypatch.setattr(openrouter, "stream_chat", fake)
 

@@ -13,6 +13,7 @@ import app.providers.openrouter as openrouter
 from app.config import Settings
 from app.db import get_db, init_db
 from app.main import create_app
+from app.providers.events import TextDelta, ToolCallDelta
 from app.services.agent_memory import TRUNCATION_MARKER, set_budgets, write_memory
 from app.services.chat import _agent_of, _provider_messages, stream_run
 from app.services.threads import create_thread, get_messages
@@ -68,25 +69,34 @@ def _patch_stream(monkeypatch: pytest.MonkeyPatch, fake) -> None:
 
 async def _ok_fake(
     messages: list[dict[str, str]], model: str, **_kwargs: object
-) -> AsyncIterator[str]:
+) -> AsyncIterator[TextDelta]:
     assert model == "openai/gpt-4o"
     assert messages[0]["role"] == "system"
     assert messages[0]["content"] == "Be terse."
     for delta in ["Hello", " world"]:
-        yield delta
+        yield TextDelta(delta)
+
+
+async def _tool_call_fake(
+    messages: list[dict[str, str]], model: str, **_kwargs: object
+) -> AsyncIterator[TextDelta | ToolCallDelta]:
+    yield TextDelta("I will save that.")
+    yield ToolCallDelta(
+        index=0, id="call_1", name="memory", arguments='{"target":"user"}'
+    )
 
 
 async def _error_fake(
     messages: list[dict[str, str]], model: str, **_kwargs: object
-) -> AsyncIterator[str]:
-    yield "partial "
+) -> AsyncIterator[TextDelta]:
+    yield TextDelta("partial ")
     raise openrouter.ProviderError("upstream exploded")
 
 
 async def _buggy_fake(
     messages: list[dict[str, str]], model: str, **_kwargs: object
-) -> AsyncIterator[str]:
-    yield "partial "
+) -> AsyncIterator[TextDelta]:
+    yield TextDelta("partial ")
     raise AttributeError("'NoneType' object has no attribute 'foo'")
 
 
@@ -142,6 +152,21 @@ def test_message_persisted_as_complete(
     assert messages[0].content == "hi there"
     assert messages[1].status == "complete"
     assert messages[1].content == "Hello world"
+
+
+def test_tool_call_events_are_ignored_until_the_round_loop(
+    conn: sqlite3.Connection, thread_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_stream(monkeypatch, _tool_call_fake)
+    events = _collect(stream_run(conn, thread_id, "store that"))
+
+    contents = [
+        event["delta"]
+        for event in events
+        if event["type"] == "TEXT_MESSAGE_CONTENT"
+    ]
+    assert contents == ["I will save that."]
+    assert _assistant_row(conn, thread_id).content == "I will save that."
 
 
 def test_abort_mid_content_persists_interrupted_partial(
