@@ -164,18 +164,27 @@ def _execute(
         text = read_memory_exact(scope, data_dir, memory_key, filename)
     except UnicodeDecodeError:
         return _error(f"{filename} is not valid UTF-8; the file was not modified")
-    result = apply_operations(text, budget, target, operations)
+
+    # Refresh first: the budget must be judged against the header that will be
+    # written, or a legacy store is refused when it would fit and written when
+    # it would not.
+    header, entries = split_file(text)
+    try:
+        header = _refresh_header(header, filename)
+    except (OSError, ValueError) as exc:
+        return _error(f"could not read the template's header lines: {exc}")
+    result = apply_operations(join_file(header, entries), budget, target, operations)
 
     if result["success"] and result["applied"]:
         # A duplicate-only batch changes nothing: writing its reported usage
         # back would still add the newline ``join_file`` appends.
-        header, _entries = split_file(text)
-        try:
-            rendered = join_file(_refresh_header(header, filename), result["entries"])
-        except (OSError, ValueError) as exc:
-            return _error(f"could not read the template's header lines: {exc}")
-        result["usage"] = f"{len(rendered)}/{budget}"
-        write_memory(scope, data_dir, memory_key, filename, rendered)
+        write_memory(
+            scope,
+            data_dir,
+            memory_key,
+            filename,
+            join_file(header, result["entries"]),
+        )
     return json.dumps(_public(result))
 
 

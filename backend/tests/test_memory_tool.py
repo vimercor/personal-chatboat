@@ -396,6 +396,76 @@ def test_execute_refreshes_a_stale_title_line_from_the_template(
     assert "Old fact." in text and "New fact." in text
 
 
+def test_execute_rechecks_the_budget_after_a_header_refresh(conn, thread_id, tmp_path):
+    from app.services.agent_memory import template_budget_line
+
+    path = tmp_path / "memory/agents/writer/USER.md"
+    path.parent.mkdir(parents=True)
+    old_header = (
+        "# USER.md — who the user is\n"
+        "\n"
+        "# Budget: 2048 bytes (app setting memory_budget_agent), shared with"
+        " MEMORY.md.\n"
+    )
+    new_header = old_header.replace(
+        "# Budget: 2048 bytes (app setting memory_budget_agent), shared with"
+        " MEMORY.md.",
+        template_budget_line("USER.md"),
+    )
+    fact = "User is 32."
+    # The add renders to 1405 with the old header — over the 1400 budget — but
+    # to 1381 once the header is refreshed. It must be accepted.
+    filler = "x" * (1405 - len(join_file(old_header, ["", fact])))
+    text = join_file(old_header, [filler])
+    assert len(join_file(old_header, [filler, fact])) == 1405
+    assert len(join_file(new_header, [filler, fact])) == 1381
+    path.write_text(text, encoding="utf-8")
+
+    result = json.loads(execute(conn, thread_id, tmp_path, _user_arguments(fact)))
+
+    assert result["success"] is True
+    written = path.read_text(encoding="utf-8")
+    assert template_budget_line("USER.md") in written
+    assert fact in written
+
+
+def test_execute_refuses_a_save_the_refreshed_header_would_push_over_budget(
+    conn, thread_id, tmp_path
+):
+    path = tmp_path / "memory/agents/writer/MEMORY.md"
+    path.parent.mkdir(parents=True)
+    old_header = (
+        "# MEMORY.md — what is true now\n"
+        "\n"
+        "# Budget: 2200 chars (app setting memory_budget_memory).\n"
+    )
+    fact = "New fact."
+    # 2196 with the old title, 2218 with the refreshed one (+22): it fits
+    # before the refresh and must be refused after it.
+    filler = "x" * (2196 - len(join_file(old_header, ["", fact])))
+    text = join_file(old_header, [filler])
+    assert len(join_file(old_header, [filler, fact])) == 2196
+    path.write_text(text, encoding="utf-8")
+
+    result = json.loads(
+        execute(
+            conn,
+            thread_id,
+            tmp_path,
+            json.dumps(
+                {
+                    "target": "memory",
+                    "operations": [{"action": "add", "content": fact}],
+                }
+            ),
+        )
+    )
+
+    assert result["success"] is False
+    assert "memory is full: 2218/2200" in result["error"]
+    assert path.read_text(encoding="utf-8") == text
+
+
 def test_execute_refuses_to_rewrite_a_non_utf8_file(conn, thread_id, tmp_path):
     path = tmp_path / "memory/agents/writer/USER.md"
     path.parent.mkdir(parents=True)
