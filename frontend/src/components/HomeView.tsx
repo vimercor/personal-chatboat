@@ -2,7 +2,8 @@
 import { useMemo, useRef, useState } from 'react'
 import { formatRelativeTime, groupThreads } from '../lib/dates'
 import { STARTERS } from '../lib/starters'
-import type { Folder, Project, Thread } from '../types'
+import type { Agent, Folder, Project, Thread } from '../types'
+import { NewChatMenu } from './NewChatMenu'
 import { SessionRow } from './SessionRow'
 import { Breadcrumb } from './Breadcrumb'
 
@@ -22,7 +23,10 @@ export interface HomeViewProps {
   onMoveThread: (threadId: number, folderId: number | null) => void | Promise<void>
   onSelectThread: (threadId: number) => void
   onNewSession: () => void
-  onNewChat: () => void
+  /** Chat agents offered when starting a chat; never the internal OpenCode one. */
+  agents: Agent[]
+  /** Starts a local chat, with the agent picked here when there is a choice. */
+  onNewChat: (agent?: Agent) => void
   onRenameThread: (threadId: number, title: string) => void | Promise<void>
   onDeleteThread: (threadId: number) => void | Promise<void>
   /** Ids of the threads opened most recently, newest first. */
@@ -59,6 +63,7 @@ export function HomeView({
   onMoveThread,
   onSelectThread,
   onNewSession,
+  agents,
   onNewChat,
   onRenameThread,
   onDeleteThread,
@@ -223,14 +228,14 @@ export function HomeView({
             )}
           </div>
           <div className="flex gap-[var(--space-2)]">
-            <button
-              type="button"
-              className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm"
-              style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
-              onClick={onNewChat}
+            <NewChatMenu
+              agents={agents}
+              onNewChat={onNewChat}
+              triggerClassName="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm"
+              triggerStyle={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
             >
               + New chat
-            </button>
+            </NewChatMenu>
             <button
               type="button"
               className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-sm font-medium"
@@ -258,14 +263,17 @@ export function HomeView({
               Start a chat, or add a project to give OpenCode a workspace.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-[var(--space-2)]">
-              <button
-                type="button"
-                className="rounded-[var(--radius-md)] px-[var(--space-3)] py-[var(--space-2)] text-sm font-medium"
-                style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
-                onClick={onNewChat}
+              <NewChatMenu
+                agents={agents}
+                onNewChat={onNewChat}
+                triggerClassName="rounded-[var(--radius-md)] px-[var(--space-3)] py-[var(--space-2)] text-sm font-medium"
+                triggerStyle={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--on-accent)',
+                }}
               >
                 Start a chat
-              </button>
+              </NewChatMenu>
               <button
                 type="button"
                 className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-sm"

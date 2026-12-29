@@ -1,6 +1,7 @@
 /** Left rail: projects, their folders, add project, settings, and help. */
 import { useState, type ReactNode } from 'react'
-import type { Folder, Project } from '../types'
+import type { Agent, Folder, Project } from '../types'
+import { NewChatMenu } from './NewChatMenu'
 
 export type RailSection = 'home' | 'settings' | 'help'
 
@@ -13,9 +14,11 @@ export interface AppRailProps {
   unfiledCounts: Record<number, number>
   selectedFolderId: number | null
   folderFilter: number | 'unfiled' | null
+  /** Chat agents offered when starting a chat; never the internal OpenCode one. */
+  agents: Agent[]
   onHome: () => void
-  /** Starts a local chat from the rail's intent zone. */
-  onNewChat: () => void
+  /** Starts a local chat, with the agent picked here when there is a choice. */
+  onNewChat: (agent?: Agent) => void
   /** Opens the OpenCode session dialog from the rail's intent zone. */
   onNewSession: () => void
   onSelectProject: (projectId: number | null) => void
@@ -45,6 +48,7 @@ export function AppRail({
   unfiledCounts,
   selectedFolderId,
   folderFilter,
+  agents,
   onHome,
   onNewChat,
   onNewSession,
@@ -110,17 +114,17 @@ export function AppRail({
       style={{ backgroundColor: 'var(--sidebar)', borderColor: 'var(--edge)' }}
     >
       <div className="mb-[var(--space-1)] flex flex-col gap-[1px]">
-        <button
-          type="button"
-          className={itemClass}
-          style={{ color: 'var(--ink)' }}
-          onClick={onNewChat}
+        <NewChatMenu
+          agents={agents}
+          onNewChat={onNewChat}
+          triggerClassName={itemClass}
+          triggerStyle={{ color: 'var(--ink)' }}
         >
           <span aria-hidden="true" style={{ color: 'var(--ink-faint)' }}>
             +
           </span>
           <span className="truncate">New chat</span>
-        </button>
+        </NewChatMenu>
         <button
           type="button"
           className={itemClass}

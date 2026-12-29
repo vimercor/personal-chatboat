@@ -3,7 +3,25 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HomeView } from './HomeView'
 import { STARTERS } from '../lib/starters'
-import type { Folder, Project, Thread } from '../types'
+import type { Agent, Folder, Project, Thread } from '../types'
+
+const assistantAgent: Agent = {
+  id: 1,
+  name: 'Assistant',
+  system_prompt: 'Be helpful.',
+  model: 'deepseek/deepseek-v4.1-flash',
+  temperature: 0.7,
+  created_at: '2026-01-01T00:00:00Z',
+}
+
+const peerAgent: Agent = {
+  id: 12,
+  name: '42 peer',
+  system_prompt: 'Be a peer.',
+  model: 'deepseek/deepseek-flash-latest',
+  temperature: 0.7,
+  created_at: '2026-01-01T00:00:00Z',
+}
 
 const now = new Date().toISOString()
 
@@ -81,6 +99,7 @@ function setup(overrides: Partial<Parameters<typeof HomeView>[0]> = {}) {
     activeThreadId: null,
     folders: [] as Folder[],
     folderFilter: null as number | 'unfiled' | null,
+    agents: [] as Agent[],
     onClearProject: vi.fn(),
     onSelectFolder: vi.fn(),
     onSelectUnfiled: vi.fn(),
@@ -186,6 +205,15 @@ describe('HomeView', () => {
 
     expect(props.onNewSession).toHaveBeenCalled()
     expect(props.onNewChat).toHaveBeenCalled()
+  })
+
+  it('offers each chat agent when starting a chat', async () => {
+    const props = setup({ agents: [assistantAgent, peerAgent] })
+
+    await userEvent.click(screen.getByRole('button', { name: '+ New chat' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /42 peer/ }))
+
+    expect(props.onNewChat).toHaveBeenCalledWith(peerAgent)
   })
 
   it('test_groups_sessions_by_folder_when_a_project_is_selected', () => {

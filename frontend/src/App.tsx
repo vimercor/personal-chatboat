@@ -415,6 +415,10 @@ export default function App() {
     }
   }, [engine])
 
+  // The agents a chat can be started with: never the internal OpenCode row,
+  // which is created through its own dialog and keeps its own agent picker.
+  const chatAgents = useMemo(() => agents.filter((item) => !item.system), [agents])
+
   // Starts a local chat, optionally with a starter prompt already in the
   // composer. `initialDraft` is only kept once the thread exists.
   const createChat = useCallback(
@@ -423,7 +427,7 @@ export default function App() {
       // new thread is visible and selected.
       setSelectedProjectId(null)
       setFolderFilter(null)
-      const chosen = agent ?? agents[0]
+      const chosen = agent ?? chatAgents[0]
       if (!chosen) {
         setModal({ agent: null }) // No agents yet — create one first.
         return
@@ -440,7 +444,7 @@ export default function App() {
         // Thread creation failed; keep the current view.
       }
     },
-    [agents, refreshThreads],
+    [chatAgents, refreshThreads],
   )
 
   const handleNewChat = useCallback(
@@ -834,7 +838,8 @@ export default function App() {
       }
       onHome={handleHome}
       onSelectProject={handleSelectProject}
-      onNewChat={() => void handleNewChat()}
+      agents={chatAgents}
+      onNewChat={(agent) => void handleNewChat(agent)}
       onNewSession={() => setOpenCodeModal(true)}
       onAddProject={() => {
         setAddProjectOpen(true)
@@ -1105,7 +1110,8 @@ export default function App() {
                 }}
                 onSelectThread={handleSelectThread}
                 onNewSession={() => setOpenCodeModal(true)}
-                onNewChat={() => void handleNewChat()}
+                agents={chatAgents}
+                onNewChat={(agent) => void handleNewChat(agent)}
                 onRenameThread={handleRenameThread}
                 onDeleteThread={handleDeleteThread}
                 recentThreadIds={recentThreadIds}

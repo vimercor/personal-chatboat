@@ -143,6 +143,14 @@ const agent: Agent = {
   temperature: 0.7,
   created_at: '2026-01-01T00:00:00Z',
 }
+const peerAgent: Agent = {
+  id: 12,
+  name: '42 peer',
+  system_prompt: 'You are a peer.',
+  model: 'deepseek/deepseek-flash-latest',
+  temperature: 0.7,
+  created_at: '2026-01-01T00:00:00Z',
+}
 const thread: Thread = {
   id: 10,
   agent_id: 1,
@@ -960,6 +968,24 @@ describe('App', () => {
     await waitFor(() => expect(vi.mocked(createThread)).toHaveBeenCalled())
     await userEvent.click(within(screen.getByLabelText('Projects')).getByRole('button', { name: 'Home' }))
     expect(screen.getByRole('heading', { name: 'Sessions' })).toBeTruthy()
+  })
+
+  it('test_rail_new_chat_creates_the_thread_with_the_picked_agent', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, createThread } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([agent, peerAgent])
+    vi.mocked(listThreads).mockResolvedValue([])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(createThread).mockResolvedValue({ ...thread, id: 21, agent_id: 12 })
+
+    render(<App />)
+
+    const rail = await screen.findByLabelText('Projects')
+    await userEvent.click(within(rail).getByRole('button', { name: 'New chat' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /42 peer/ }))
+
+    await waitFor(() => expect(vi.mocked(createThread)).toHaveBeenCalledWith(12))
   })
 
   it('test_starter_creates_a_thread_and_prefills_the_draft', async () => {

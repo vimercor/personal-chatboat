@@ -2,7 +2,25 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AppRail } from './AppRail'
-import type { Folder, Project } from '../types'
+import type { Agent, Folder, Project } from '../types'
+
+const assistantAgent: Agent = {
+  id: 1,
+  name: 'Assistant',
+  system_prompt: 'Be helpful.',
+  model: 'deepseek/deepseek-v4.1-flash',
+  temperature: 0.7,
+  created_at: '2026-01-01T00:00:00Z',
+}
+
+const peerAgent: Agent = {
+  id: 12,
+  name: '42 peer',
+  system_prompt: 'Be a peer.',
+  model: 'deepseek/deepseek-flash-latest',
+  temperature: 0.7,
+  created_at: '2026-01-01T00:00:00Z',
+}
 
 const project: Project = {
   id: 1,
@@ -41,6 +59,7 @@ function setup(overrides: Partial<Parameters<typeof AppRail>[0]> = {}) {
     unfiledCounts: {} as Record<number, number>,
     selectedFolderId: null,
     folderFilter: null,
+    agents: [] as Agent[],
     onHome: vi.fn(),
     onNewChat: vi.fn(),
     onNewSession: vi.fn(),
@@ -219,6 +238,15 @@ describe('AppRail', () => {
 
     expect(props.onNewChat).toHaveBeenCalled()
     expect(props.onNewSession).toHaveBeenCalled()
+  })
+
+  it('offers each chat agent when starting a chat', async () => {
+    const props = setup({ agents: [assistantAgent, peerAgent] })
+
+    await userEvent.click(screen.getByRole('button', { name: 'New chat' }))
+    await userEvent.click(screen.getByRole('menuitem', { name: /42 peer/ }))
+
+    expect(props.onNewChat).toHaveBeenCalledWith(peerAgent)
   })
 
   it('test_intent_zone_sits_above_the_projects_heading', () => {
