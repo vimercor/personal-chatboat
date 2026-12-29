@@ -355,6 +355,8 @@ Also update `_patch_capture` in `test_briefing.py` and any `stream_chat` mock to
 
 - `_provider_messages(..., include_tools: bool = False)`: when `include_tools` and the agent is not `system` and `memory_key` is set, append `{"role": "system", "content": MEMORY_GUIDANCE}` after the briefing block.
 - `stream_run`: build payload with `include_tools`; loop over rounds; accumulate text and tool calls; on calls, execute each, append assistant `tool_calls` message plus one `tool` message per call; after the third execution make one final request with `include_tools=False`; `ToolsUnsupportedError` → rebuild payload without tools and without guidance, then retry once; everything else unchanged (statuses, `mark_pending`, `RUN_ERROR`, cancellation).
+- A `ToolCall` whose `name` is empty (an argument fragment arrived with no first fragment for that index) is **not executed**: its `tool` message carries a readable error telling the model the call was malformed, and the round still counts. Never call `execute` with an empty name, and never let a nameless call vanish silently.
+- A round's tool results are `execute`'s JSON string as-is, including `success: false` and its `error`; the loop never rewrites or summarises them. A duplicate-only success writes nothing (Task 3's rule), so the loop must not assume a `success: true` changed the file.
 
 - [ ] **Step 4: Run to green** — `uv run pytest tests/test_chat.py tests/test_briefing.py -q`.
 
