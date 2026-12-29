@@ -126,3 +126,65 @@ def test_entry_over_500_chars_is_refused():
 def test_control_characters_are_refused():
     out = apply_operations("# H", 1400, "user", [{"action": "add", "content": "bad\x00fact"}])
     assert out["success"] is False
+
+
+def test_add_rejects_content_containing_the_separator():
+    text = "# H\n\nUser is 32."
+    out = apply_operations(text, 1400, "user", [{"action": "add", "content": "a§b"}])
+    assert out["success"] is False
+    assert "cannot contain §" in out["error"]
+    assert out["current_entries"] == ["User is 32."]
+
+
+def test_patch_rejects_content_containing_the_separator():
+    text = "# H\n\nUser is 32."
+    out = apply_operations(
+        text, 1400, "user", [{"action": "patch", "old_text": "32", "content": "3§3"}]
+    )
+    assert out["success"] is False
+    assert "cannot contain §" in out["error"]
+    assert out["current_entries"] == ["User is 32."]
+
+
+def test_add_rejects_a_line_that_starts_with_a_header_marker():
+    out = apply_operations("# H", 1400, "user", [{"action": "add", "content": "#Fact"}])
+    assert out["success"] is False
+    assert "starting with '#'" in out["error"]
+
+
+def test_patch_rejects_content_with_a_header_marker_after_whitespace():
+    text = "# H\n\nUser is 32."
+    out = apply_operations(
+        text,
+        1400,
+        "user",
+        [{"action": "patch", "old_text": "32", "content": "33\n  # hidden"}],
+    )
+    assert out["success"] is False
+    assert "starting with '#'" in out["error"]
+    assert out["current_entries"] == ["User is 32."]
+
+
+def test_adding_to_a_header_only_store_round_trips():
+    header = "# H\n\n"
+    assert split_file(header) == (header, [])
+    out = apply_operations(header, 1400, "user", [{"action": "add", "content": "Fact."}])
+    assert out["success"] is True
+    assert split_file(join_file(header, out["entries"])) == (header, ["Fact."])
+
+
+def test_usage_counts_characters_not_bytes():
+    text = "# H\n\nCafé fact."
+    header, entries = split_file(text)
+    out = apply_operations(text, 1400, "user", [{"action": "add", "content": "Loves 🎉"}])
+    assert out["success"] is True
+    rendered = join_file(header, out["entries"])
+    assert len(rendered.encode("utf-8")) > len(rendered)
+    assert out["usage"] == f"{len(rendered)}/1400"
+
+
+def test_join_file_adds_a_missing_newline_after_the_header():
+    text = join_file("# H", ["fact"])
+    header, entries = split_file(text)
+    assert header == "# H\n"
+    assert entries == ["fact"]

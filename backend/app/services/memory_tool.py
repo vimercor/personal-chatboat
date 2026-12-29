@@ -42,6 +42,8 @@ def join_file(header: str, entries: list[str]) -> str:
     """
     if not entries:
         return header
+    if header and not header.endswith("\n"):
+        header += "\n"
     return header + SEPARATOR.join(entries) + "\n"
 
 
@@ -52,6 +54,16 @@ def _has_control_characters(value: str) -> bool:
 def _validate_entry_text(where: str, name: str, value: object) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return f"{where}: {name} must be a non-empty string"
+    if "§" in value:
+        return (
+            f"{where}: {name} cannot contain § (it separates entries); "
+            "store one fact per entry"
+        )
+    if any(line.lstrip().startswith("#") for line in value.splitlines()):
+        return (
+            f"{where}: {name} cannot contain a line starting with '#' "
+            "(that is the file header); write the fact as plain text"
+        )
     if _has_control_characters(value):
         return f"{where}: {name} contains control characters; only newline and tab are allowed"
     if len(value) > MAX_ENTRY_CHARS:
