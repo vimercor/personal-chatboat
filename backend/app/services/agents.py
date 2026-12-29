@@ -3,6 +3,7 @@
 import sqlite3
 from datetime import UTC, datetime
 
+from app.db import next_memory_key
 from app.models import Agent, AgentCreate, AgentUpdate
 
 
@@ -14,7 +15,10 @@ class AgentNotFoundError(Exception):
     """No agent exists with the requested id."""
 
 
-_AGENT_COLUMNS = "id, name, system_prompt, model, temperature, system, created_at, updated_at"
+_AGENT_COLUMNS = (
+    "id, name, system_prompt, model, temperature, system, memory_key,"
+    " created_at, updated_at"
+)
 
 
 def _utc_now() -> str:
@@ -45,13 +49,26 @@ def list_agents(conn: sqlite3.Connection) -> list[Agent]:
 
 def create_agent(conn: sqlite3.Connection, data: AgentCreate) -> Agent:
     now = _utc_now()
+    # Computed against this connection before the insert: the startup backfill
+    # never runs again, so an agent created while the server is up would
+    # otherwise keep an empty key and never get a memory tool.
+    memory_key = next_memory_key(conn, "agents", "name", data.name)
     cursor = conn.execute(
         """
         INSERT INTO agents
-            (name, system_prompt, model, temperature, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+            (name, system_prompt, model, temperature, memory_key,
+             created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
-        (data.name, data.system_prompt, data.model, data.temperature, now, now),
+        (
+            data.name,
+            data.system_prompt,
+            data.model,
+            data.temperature,
+            memory_key,
+            now,
+            now,
+        ),
     )
     conn.commit()
     row = _get_row(conn, cursor.lastrowid)

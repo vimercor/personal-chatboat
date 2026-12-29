@@ -70,6 +70,37 @@ def test_create_and_list_agent(client: TestClient, conn: sqlite3.Connection) -> 
     assert created["id"] in {agent.id for agent in list_agents(conn)}
 
 
+def test_agent_created_while_running_gets_a_memory_key(
+    conn: sqlite3.Connection,
+) -> None:
+    # Startup backfill never sees this row: the server is already running.
+    agent = create_agent(
+        conn,
+        AgentCreate(
+            name="42 peer",
+            system_prompt="",
+            model="openai/gpt-4o",
+            temperature=0.7,
+        ),
+    )
+    assert agent.memory_key == "42-peer"
+
+
+def test_agents_created_with_the_same_name_get_distinct_memory_keys(
+    conn: sqlite3.Connection,
+) -> None:
+    first = create_agent(
+        conn,
+        AgentCreate(name="Sales Team", system_prompt="", model="openai/gpt-4o", temperature=0.7),
+    )
+    second = create_agent(
+        conn,
+        AgentCreate(name="sales-team", system_prompt="", model="openai/gpt-4o", temperature=0.7),
+    )
+    assert first.memory_key == "sales-team"
+    assert second.memory_key == "sales-team-2"
+
+
 def test_update_system_prompt(client: TestClient, conn: sqlite3.Connection) -> None:
     agent = create_agent(
         conn,

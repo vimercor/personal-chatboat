@@ -46,6 +46,7 @@ class Agent(BaseModel):
     model: str
     temperature: float
     system: bool = False
+    memory_key: str = ""
     created_at: str
     updated_at: str
 

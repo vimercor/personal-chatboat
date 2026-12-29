@@ -375,6 +375,32 @@ def _backfill_projects(conn: sqlite3.Connection) -> None:
         )
 
 
+def next_memory_key(
+    conn: sqlite3.Connection, table: str, source_column: str, source: str
+) -> str:
+    """Return the first free memory key for ``source`` in ``table``.
+
+    The rule is :func:`backfill_memory_keys`': slugify the source, then add
+    ``-2``, ``-3``, ... while the candidate is already taken in that table, so
+    two agents or projects never share a memory directory. ``source_column``
+    names the column the backfill reads; callers pass it to make both paths
+    derive keys the same way.
+    """
+    base = slugify(str(source))
+    taken = {
+        row[0]
+        for row in conn.execute(
+            f"SELECT memory_key FROM {table} WHERE memory_key != ''"
+        )
+    }
+    key = base
+    suffix = 2
+    while key in taken:
+        key = f"{base}-{suffix}"
+        suffix += 1
+    return key
+
+
 def backfill_memory_keys(conn: sqlite3.Connection) -> None:
     """Derive memory keys for rows that do not have one yet.
 
@@ -387,17 +413,10 @@ def backfill_memory_keys(conn: sqlite3.Connection) -> None:
         rows = conn.execute(
             f"SELECT id, {source_column}, memory_key FROM {table} ORDER BY id"
         ).fetchall()
-        taken = {row[2] for row in rows if row[2]}
         for row_id, source, memory_key in rows:
             if memory_key:
                 continue
-            base = slugify(str(source))
-            key = base
-            suffix = 2
-            while key in taken:
-                key = f"{base}-{suffix}"
-                suffix += 1
-            taken.add(key)
+            key = next_memory_key(conn, table, source_column, str(source))
             conn.execute(
                 f"UPDATE {table} SET memory_key = ? WHERE id = ?", (key, row_id)
             )

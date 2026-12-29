@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.db import _migrate, backfill_memory_keys, init_db, slugify
+from app.db import _migrate, backfill_memory_keys, init_db, next_memory_key, slugify
 
 
 def test_schema_created_and_default_agent_seeded(tmp_path: Path) -> None:
@@ -191,6 +191,18 @@ def test_memory_key_survives_rename(tmp_path: Path) -> None:
 def test_slugify_handles_root_and_punctuation() -> None:
     assert slugify("/") == "root"
     assert slugify("Personal Chatbot!") == "personal-chatbot"
+
+
+def test_next_memory_key_avoids_taken_slugs(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    init_db(db)
+    conn = sqlite3.connect(db)
+    try:
+        # The seeded agent already owns "assistant".
+        assert next_memory_key(conn, "agents", "name", "Assistant") == "assistant-2"
+        assert next_memory_key(conn, "agents", "name", "Fresh Name") == "fresh-name"
+    finally:
+        conn.close()
 
 
 def test_backfill_keeps_keys_unique_per_table(tmp_path: Path) -> None:
