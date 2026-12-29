@@ -8,6 +8,7 @@ content as ``interrupted``; provider failure marks it ``failed`` and emits
 """
 
 import asyncio
+import json
 import logging
 import re
 import sqlite3
@@ -19,7 +20,12 @@ from pathlib import Path
 from app.config import settings
 from app.models import Thread
 from app.providers import openrouter
-from app.providers.events import TextDelta
+from app.providers.events import (
+    TextDelta,
+    ToolCall,
+    ToolCallAccumulator,
+    ToolCallDelta,
+)
 from app.services import app_settings
 from app.services.agent_memory import (
     MemoryScope,
@@ -28,6 +34,7 @@ from app.services.agent_memory import (
     read_memory,
     seed_memory_file,
 )
+from app.services.memory_tool import MEMORY_TOOL, execute
 from app.services.recall import build_briefing
 from app.services.session_notes import mark_pending, sweep_notes
 from app.services.threads import get_messages, is_opencode_thread, maybe_autotitle, rewind
@@ -53,6 +60,24 @@ BRIEFING_PREAMBLE = (
 # The line ``read_memory`` appends to a truncated file. It is scaffolding, not
 # a fact, so ``_has_facts`` ignores it exactly like a ``#`` comment.
 _TRUNCATION_LINE_RE = re.compile(r"…\[truncated at \d+ chars\]\Z")
+
+# A turn may execute the memory tool this many times. The cap counts tool
+# rounds, not requests: the final request goes out with tools withheld so the
+# model can still answer instead of the turn ending on a tool result.
+MAX_TOOL_ROUNDS = 3
+
+# Sits after the memory and briefing blocks, only when the tool is offered: an
+# instruction to use a tool the request does not carry would invite a claim the
+# turn cannot keep.
+MEMORY_GUIDANCE = (
+    "You can save durable facts with the `memory` tool. Save user preferences,"
+    " identity facts and corrections to `user`; save environment facts, project"
+    " conventions and lessons to `memory`. Save when you learn something durable"
+    " or when asked. Do not save trivia, one-off context, or anything already in"
+    " the files above. Keep entries short and self-contained; merge instead of"
+    " duplicating. If the tool reports the store is full, remove or shorten"
+    " entries in the same turn and retry."
+)
 
 
 class ThreadNotFoundError(Exception):
@@ -238,12 +263,14 @@ def _provider_messages(
     agent: sqlite3.Row,
     user_text: str,
     data_dir: Path | None = None,
+    include_tools: bool = False,
 ) -> list[dict[str, str]]:
     """Build the provider payload: prompt, guardrails, memory, briefing, history.
 
     ``system=1`` agents (the OpenCode row) get only their prompt. Memory files
     and the session briefing are reference data, introduced by
-    :data:`MEMORY_PREAMBLE` and :data:`BRIEFING_PREAMBLE`.
+    :data:`MEMORY_PREAMBLE` and :data:`BRIEFING_PREAMBLE`. The memory-tool
+    guidance follows them only while the tool is actually offered.
     """
     if data_dir is None:
         data_dir = settings.app_data_dir
@@ -259,6 +286,8 @@ def _provider_messages(
         briefing = _briefing_message(conn, thread_id)
         if briefing:
             system.append(briefing)
+        if include_tools and (agent["memory_key"] or ""):
+            system.append({"role": "system", "content": MEMORY_GUIDANCE})
 
     # Whitelist, never pass-through: the ``context`` briefing reaches the model
     # as the system block above, never as a replayed turn, and an unexpected
@@ -426,6 +455,49 @@ def _insert_briefing(
         log.exception("could not build briefing for thread %s", thread_id)
 
 
+def _tool_error(message: str) -> str:
+    return json.dumps({"success": False, "error": message})
+
+
+def _tool_result(
+    conn: sqlite3.Connection, thread_id: int, data_dir: Path, call: ToolCall
+) -> str:
+    """Answer one tool call, including a call that cannot be executed.
+
+    A call whose name never arrived is answered with a readable error instead
+    of being run or silently dropped; its round still counts.
+    """
+    if not call.name:
+        return _tool_error(
+            "the tool call was malformed: its function name was missing;"
+            " call the memory tool again with a name and JSON arguments"
+        )
+    if call.name != "memory":
+        return _tool_error(
+            f"unknown tool {call.name!r}; the only tool available is memory"
+        )
+    # The store writes immediately, so a cancelled or failed turn keeps a fact
+    # the user asked to save. The JSON goes back to the model verbatim.
+    return execute(conn, thread_id, data_dir, call.arguments)
+
+
+def _assistant_tool_call_message(
+    content: str, calls: list[ToolCall], call_ids: list[str]
+) -> dict[str, object]:
+    return {
+        "role": "assistant",
+        "content": content,
+        "tool_calls": [
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": call.arguments},
+            }
+            for call, call_id in zip(calls, call_ids, strict=True)
+        ],
+    }
+
+
 async def stream_run(
     conn: sqlite3.Connection, thread_id: int, user_text: str
 ) -> AsyncIterator[dict]:
@@ -433,6 +505,10 @@ async def stream_run(
     validate_run(conn, thread_id, user_text)
     thread = get_thread(conn, thread_id)
     agent = _agent_of(conn, thread.agent_id)
+    # One read for the whole run: the prompt and the tool must agree on where
+    # memory lives.
+    data_dir = settings.app_data_dir
+    offers_memory = not agent["system"] and bool(agent["memory_key"] or "")
 
     run_id = uuid.uuid4().hex
     base = {"runId": run_id, "threadId": thread_id}
@@ -446,7 +522,14 @@ async def stream_run(
         log.exception("session note sweep failed before run for thread %s", thread_id)
 
     _insert_briefing(conn, thread_id, agent, user_text)
-    provider_messages = _provider_messages(conn, thread_id, agent, user_text)
+    provider_messages = _provider_messages(
+        conn,
+        thread_id,
+        agent,
+        user_text,
+        data_dir=data_dir,
+        include_tools=offers_memory,
+    )
     _insert_message(conn, thread_id, "user", user_text, "complete")
     maybe_autotitle(conn, thread_id, user_text)
     yield {**base, "type": "RUN_STARTED"}
@@ -455,23 +538,79 @@ async def stream_run(
     yield {**base, "type": "TEXT_MESSAGE_START", "messageId": message_id}
 
     content = ""
+    executed = 0
+    tools_offered = offers_memory
+    retried_without_tools = False
     try:
         api_key = app_settings.get_openrouter_key(conn)
-        async for event in openrouter.stream_chat(
-            provider_messages, agent["model"], api_key=api_key
-        ):
-            # Tool-call events are ignored until the round loop lands; only text
-            # is part of the reply, so today's behaviour is unchanged.
-            if not isinstance(event, TextDelta):
+        while True:
+            # Once the cap is spent, one more request goes out without tools so
+            # the model can answer instead of the turn ending on a tool result.
+            if executed >= MAX_TOOL_ROUNDS:
+                tools_offered = False
+            request: dict[str, object] = {"api_key": api_key}
+            if tools_offered:
+                request["tools"] = [MEMORY_TOOL]
+
+            accumulator = ToolCallAccumulator()
+            round_text = ""
+            try:
+                async for event in openrouter.stream_chat(
+                    provider_messages, agent["model"], **request
+                ):
+                    if isinstance(event, TextDelta):
+                        content += event.text
+                        round_text += event.text
+                        _update_message(conn, message_id, content, "streaming")
+                        yield {
+                            **base,
+                            "type": "TEXT_MESSAGE_CONTENT",
+                            "messageId": message_id,
+                            "delta": event.text,
+                        }
+                    elif isinstance(event, ToolCallDelta):
+                        accumulator.feed(event)
+            except openrouter.ToolsUnsupportedError:
+                if not tools_offered or retried_without_tools:
+                    raise
+                log.warning(
+                    "provider rejected tools; retrying thread %s tool-less",
+                    thread_id,
+                )
+                retried_without_tools = True
+                tools_offered = False
+                # Rebuild from scratch: guidance and any tool traffic belong to
+                # a request this provider will not accept.
+                provider_messages = _provider_messages(
+                    conn,
+                    thread_id,
+                    agent,
+                    user_text,
+                    data_dir=data_dir,
+                    include_tools=False,
+                )
                 continue
-            content += event.text
-            _update_message(conn, message_id, content, "streaming")
-            yield {
-                **base,
-                "type": "TEXT_MESSAGE_CONTENT",
-                "messageId": message_id,
-                "delta": event.text,
-            }
+
+            calls = accumulator.calls()
+            if not calls or not tools_offered:
+                break
+            results = [
+                _tool_result(conn, thread_id, data_dir, call) for call in calls
+            ]
+            # A call that lost its first fragment has no id, but the follow-up
+            # request still needs a non-empty id shared by the call and result.
+            call_ids = [
+                call.id or f"call_{executed}_{position}"
+                for position, call in enumerate(calls)
+            ]
+            provider_messages.append(
+                _assistant_tool_call_message(round_text, calls, call_ids)
+            )
+            provider_messages.extend(
+                {"role": "tool", "tool_call_id": call_id, "content": result}
+                for call_id, result in zip(call_ids, results, strict=True)
+            )
+            executed += 1
         _update_message(conn, message_id, content, "complete")
         try:
             # Only a normally finished run is worth annotating; the note itself

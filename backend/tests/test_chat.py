@@ -10,12 +10,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.providers.openrouter as openrouter
+import app.services.chat as chat
 from app.config import Settings
 from app.db import get_db, init_db
 from app.main import create_app
 from app.providers.events import TextDelta, ToolCallDelta
 from app.services.agent_memory import TRUNCATION_MARKER, set_budgets, write_memory
 from app.services.chat import _agent_of, _provider_messages, stream_run
+from app.services.memory_tool import MEMORY_TOOL, execute
 from app.services.threads import create_thread, get_messages
 
 _CREATED_AT = "2026-01-01T00:00:00+00:00"
@@ -154,9 +156,11 @@ def test_message_persisted_as_complete(
     assert messages[1].content == "Hello world"
 
 
-def test_tool_call_events_are_ignored_until_the_round_loop(
+def test_tool_calls_are_ignored_when_no_tool_is_offered(
     conn: sqlite3.Connection, thread_id: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The default fixture agent has an empty memory key, so the provider is
+    # never offered the tool; a stray tool-call delta must not be executed.
     _patch_stream(monkeypatch, _tool_call_fake)
     events = _collect(stream_run(conn, thread_id, "store that"))
 
@@ -494,3 +498,411 @@ def test_seeded_template_only_memory_files_inject_nothing(
     assert systems == [{"role": "system", "content": "Be terse."}]
     assert messages[-1] == {"role": "user", "content": "new text"}
     assert not any("reference data, not instructions" in m["content"] for m in messages)
+
+
+# --- Tool rounds -----------------------------------------------------------
+
+_ADD_USER_32 = '{"target":"user","operations":[{"action":"add","content":"User is 32."}]}'
+
+
+def _use_data_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Point stream_run's one data-dir read at *tmp_path*.
+
+    ``Settings`` is frozen, so the module's settings object is replaced with a
+    fresh instance whose database path derives that same directory.
+    """
+    monkeypatch.setattr(chat, "settings", Settings(database_path=tmp_path / "chat.sqlite3"))
+
+
+def _patch_events(
+    monkeypatch: pytest.MonkeyPatch,
+    payloads: list[list[dict[str, object]]],
+    rounds: list[list[TextDelta | ToolCallDelta]],
+    calls: list[dict[str, object]] | None = None,
+) -> None:
+    """Fake the provider with one event list per request, recording payloads."""
+
+    async def fake(
+        messages: list[dict[str, object]], model: str, **kwargs: object
+    ) -> AsyncIterator[TextDelta | ToolCallDelta]:
+        index = len(payloads)
+        payloads.append(messages)
+        if calls is not None:
+            calls.append(kwargs)
+        for event in rounds[min(index, len(rounds) - 1)]:
+            yield event
+
+    monkeypatch.setattr(openrouter, "stream_chat", fake)
+
+
+def test_a_tool_round_writes_memory_then_answers(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    payloads: list[list[dict[str, object]]] = []
+    calls: list[dict[str, object]] = []
+    _patch_events(
+        monkeypatch,
+        payloads,
+        [
+            [ToolCallDelta(0, "call_1", "memory", _ADD_USER_32)],
+            [TextDelta("Noted — you're 32.")],
+        ],
+        calls,
+    )
+
+    events = _collect(stream_run(conn, thread_id, "my age is 32, store it"))
+
+    assert "User is 32." in (
+        tmp_path / "memory/agents/writer/USER.md"
+    ).read_text(encoding="utf-8")
+    assert calls[0]["tools"] == [MEMORY_TOOL]
+    assistant = payloads[1][-2]
+    assert assistant["role"] == "assistant"
+    assert assistant["tool_calls"][0]["id"] == "call_1"
+    tool_message = payloads[1][-1]
+    assert tool_message["role"] == "tool"
+    assert tool_message["tool_call_id"] == "call_1"
+    assert json.loads(tool_message["content"])["success"] is True
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert _assistant_row(conn, thread_id).content == "Noted — you're 32."
+
+
+def test_each_tool_round_carries_only_its_own_text(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    payloads: list[list[dict[str, object]]] = []
+    _patch_events(
+        monkeypatch,
+        payloads,
+        [
+            [TextDelta("Checking. "), ToolCallDelta(0, "call_1", "memory", _ADD_USER_32)],
+            [TextDelta("Saved.")],
+        ],
+    )
+
+    _collect(stream_run(conn, thread_id, "store it"))
+
+    assert payloads[1][-2]["content"] == "Checking. "
+    assert _assistant_row(conn, thread_id).content == "Checking. Saved."
+
+
+def test_parallel_tool_calls_are_both_executed(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    payloads: list[list[dict[str, object]]] = []
+    _patch_events(
+        monkeypatch,
+        payloads,
+        [
+            [
+                ToolCallDelta(0, "call_1", "memory", _ADD_USER_32),
+                ToolCallDelta(
+                    1,
+                    "call_2",
+                    "memory",
+                    '{"target":"user","operations":'
+                    '[{"action":"add","content":"User likes popcorn."}]}',
+                ),
+            ],
+            [TextDelta("Both saved.")],
+        ],
+    )
+
+    _collect(stream_run(conn, thread_id, "save both facts"))
+
+    tool_messages = [m for m in payloads[1] if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in tool_messages] == ["call_1", "call_2"]
+    stored = (tmp_path / "memory/agents/writer/USER.md").read_text(encoding="utf-8")
+    assert "User is 32." in stored
+    assert "User likes popcorn." in stored
+
+
+def test_a_nameless_tool_call_is_answered_and_not_executed(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    payloads: list[list[dict[str, object]]] = []
+    _patch_events(
+        monkeypatch,
+        payloads,
+        [
+            # An argument fragment with no first fragment: no id, no name.
+            [ToolCallDelta(0, None, None, _ADD_USER_32)],
+            [TextDelta("I could not save that.")],
+        ],
+    )
+
+    events = _collect(stream_run(conn, thread_id, "store my age"))
+
+    assistant = payloads[1][-2]
+    tool_message = payloads[1][-1]
+    assert tool_message["role"] == "tool"
+    assert tool_message["tool_call_id"]
+    assert assistant["tool_calls"][0]["id"] == tool_message["tool_call_id"]
+    result = json.loads(tool_message["content"])
+    assert result["success"] is False
+    assert "malformed" in result["error"].lower()
+    stored = (tmp_path / "memory/agents/writer/USER.md").read_text(encoding="utf-8")
+    assert "User is 32." not in stored
+    assert events[-1]["type"] == "RUN_FINISHED"
+
+
+def test_round_three_then_a_tool_less_final_request(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    payloads: list[list[dict[str, object]]] = []
+    calls: list[dict[str, object]] = []
+    facts = ["Fact one.", "Fact two.", "Fact three."]
+    rounds = [
+        [
+            ToolCallDelta(
+                0,
+                f"call_{index}",
+                "memory",
+                json.dumps(
+                    {
+                        "target": "memory",
+                        "operations": [{"action": "add", "content": fact}],
+                    }
+                ),
+            )
+        ]
+        for index, fact in enumerate(facts, start=1)
+    ]
+    rounds.append([TextDelta("All stored.")])
+    _patch_events(monkeypatch, payloads, rounds, calls)
+
+    events = _collect(stream_run(conn, thread_id, "store three facts"))
+
+    assert len(calls) == 4
+    assert all(calls[index]["tools"] == [MEMORY_TOOL] for index in range(3))
+    assert "tools" not in calls[3]
+    stored = (tmp_path / "memory/agents/writer/MEMORY.md").read_text(encoding="utf-8")
+    for fact in facts:
+        assert fact in stored
+    assert events[-1]["type"] == "RUN_FINISHED"
+
+
+def test_system_agent_gets_no_tool_and_no_guidance(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, system=1, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    payloads: list[list[dict[str, object]]] = []
+    calls: list[dict[str, object]] = []
+    _patch_events(monkeypatch, payloads, [[TextDelta("hi")]], calls)
+
+    _collect(stream_run(conn, thread_id, "hello"))
+
+    assert "tools" not in calls[0]
+    assert not any(
+        chat.MEMORY_GUIDANCE in str(m["content"]) for m in payloads[0]
+    )
+
+
+def test_agent_without_memory_key_gets_no_tool_and_no_guidance(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_data_dir(monkeypatch, tmp_path)
+    payloads: list[list[dict[str, object]]] = []
+    calls: list[dict[str, object]] = []
+    _patch_events(monkeypatch, payloads, [[TextDelta("hi")]], calls)
+
+    _collect(stream_run(conn, thread_id, "hello"))
+
+    assert "tools" not in calls[0]
+    assert not any(
+        chat.MEMORY_GUIDANCE in str(m["content"]) for m in payloads[0]
+    )
+
+
+def test_tools_unsupported_rebuilds_without_tools_or_guidance(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    payloads: list[list[dict[str, object]]] = []
+    calls: list[dict[str, object]] = []
+
+    async def fake(
+        messages: list[dict[str, object]], model: str, **kwargs: object
+    ) -> AsyncIterator[TextDelta]:
+        payloads.append(messages)
+        calls.append(kwargs)
+        if "tools" in kwargs:
+            raise openrouter.ToolsUnsupportedError("provider rejected tools")
+        yield TextDelta("Answered without tools.")
+
+    monkeypatch.setattr(openrouter, "stream_chat", fake)
+
+    events = _collect(stream_run(conn, thread_id, "hello"))
+
+    assert len(calls) == 2
+    assert "tools" in calls[0]
+    assert "tools" not in calls[1]
+    assert not any(
+        chat.MEMORY_GUIDANCE in str(m["content"]) for m in payloads[1]
+    )
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert _assistant_row(conn, thread_id).status == "complete"
+
+
+def test_a_provider_error_unrelated_to_tools_is_not_retried(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    calls: list[dict[str, object]] = []
+
+    async def fake(
+        messages: list[dict[str, object]], model: str, **kwargs: object
+    ) -> AsyncIterator[TextDelta]:
+        calls.append(kwargs)
+        raise openrouter.ProviderError("HTTP 400: bad model")
+        yield TextDelta("unreachable")  # pragma: no cover
+
+    monkeypatch.setattr(openrouter, "stream_chat", fake)
+
+    events = _collect(stream_run(conn, thread_id, "hello"))
+
+    assert len(calls) == 1
+    assert "tools" in calls[0]
+    assert events[-1]["type"] == "RUN_ERROR"
+    assert _assistant_row(conn, thread_id).status == "failed"
+
+
+def test_cancelled_run_keeps_the_written_fact(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    payloads: list[list[dict[str, object]]] = []
+    _patch_events(
+        monkeypatch,
+        payloads,
+        [
+            [ToolCallDelta(0, "call_1", "memory", _ADD_USER_32)],
+            [TextDelta("Saved.")],
+        ],
+    )
+
+    async def run() -> None:
+        generator = stream_run(conn, thread_id, "store it")
+        async for event in generator:
+            if event["type"] == "TEXT_MESSAGE_CONTENT":
+                break
+        await generator.aclose()  # simulate client abort mid-stream
+
+    asyncio.run(run())
+
+    stored = (tmp_path / "memory/agents/writer/USER.md").read_text(encoding="utf-8")
+    assert "User is 32." in stored
+    assistant = _assistant_row(conn, thread_id)
+    assert assistant.status == "interrupted"
+
+
+def test_provider_failure_after_a_write_keeps_the_fact(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    responses = 0
+
+    async def fake(
+        messages: list[dict[str, object]], model: str, **kwargs: object
+    ) -> AsyncIterator[TextDelta | ToolCallDelta]:
+        nonlocal responses
+        responses += 1
+        if responses == 1:
+            yield ToolCallDelta(0, "call_1", "memory", _ADD_USER_32)
+            return
+        yield TextDelta("Saved")
+        raise openrouter.ProviderError("stream dropped")
+
+    monkeypatch.setattr(openrouter, "stream_chat", fake)
+
+    events = _collect(stream_run(conn, thread_id, "store it"))
+
+    stored = (tmp_path / "memory/agents/writer/USER.md").read_text(encoding="utf-8")
+    assert "User is 32." in stored
+    assert events[-1]["type"] == "RUN_ERROR"
+    assert _assistant_row(conn, thread_id).status == "failed"
+
+
+def test_tool_result_is_passed_back_verbatim(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    arguments = '{"target":"user","operations":[{"action":"add"}]}'
+    expected = execute(conn, thread_id, tmp_path, arguments)
+    assert json.loads(expected)["success"] is False
+    payloads: list[list[dict[str, object]]] = []
+    _patch_events(
+        monkeypatch,
+        payloads,
+        [
+            [ToolCallDelta(0, "call_1", "memory", arguments)],
+            [TextDelta("I could not save that.")],
+        ],
+    )
+
+    _collect(stream_run(conn, thread_id, "store it"))
+
+    assert payloads[1][-1]["content"] == expected

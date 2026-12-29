@@ -817,3 +817,50 @@ def test_context_row_is_not_indexed(
 
     assert search_messages(conn, q="zebraword") == []
 
+
+# --- Guidance for the memory tool ------------------------------------------
+
+
+def test_memory_guidance_follows_the_briefing_block(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int, tmp_path: Path
+) -> None:
+    conn.execute("UPDATE agents SET memory_key = 'writer' WHERE id = ?", (agent_id,))
+    conn.commit()
+    _insert_briefing(conn, thread_id, "BRIEFING-MARKER-TOPSECRET")
+    write_memory("agent", tmp_path, "writer", "USER.md", "User is 32.")
+
+    messages = _provider_messages(
+        conn,
+        thread_id,
+        _agent_of(conn, agent_id),
+        "new text",
+        data_dir=tmp_path,
+        include_tools=True,
+    )
+
+    contents = [m["content"] for m in messages]
+    briefing = next(i for i, c in enumerate(contents) if "BRIEFING-MARKER" in c)
+    guidance = contents.index(chat.MEMORY_GUIDANCE)
+    assert briefing < guidance
+    # The guidance is the last system block before the conversation resumes.
+    assert messages[guidance + 1] == {"role": "user", "content": "new text"}
+
+
+def test_memory_guidance_is_withheld_without_tools(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int, tmp_path: Path
+) -> None:
+    conn.execute("UPDATE agents SET memory_key = 'writer' WHERE id = ?", (agent_id,))
+    conn.commit()
+    write_memory("agent", tmp_path, "writer", "USER.md", "User is 32.")
+
+    messages = _provider_messages(
+        conn,
+        thread_id,
+        _agent_of(conn, agent_id),
+        "new text",
+        data_dir=tmp_path,
+        include_tools=False,
+    )
+
+    assert not any(chat.MEMORY_GUIDANCE in m["content"] for m in messages)
+
