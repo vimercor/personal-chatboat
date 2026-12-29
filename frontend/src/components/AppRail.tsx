@@ -1,6 +1,6 @@
 /** Left rail: projects, their folders, add project, settings, and help. */
 import { useState, type ReactNode } from 'react'
-import type { Folder, Project, ThreadSource } from '../types'
+import type { Folder, Project } from '../types'
 
 export type RailSection = 'home' | 'settings' | 'help'
 
@@ -13,10 +13,6 @@ export interface AppRailProps {
   unfiledCounts: Record<number, number>
   selectedFolderId: number | null
   folderFilter: number | 'unfiled' | null
-  /** Active source filter; null means every source is shown. */
-  sourceFilter: ThreadSource | null
-  /** Sets the source filter; null clears it back to all sources. */
-  onSelectSource: (source: ThreadSource | null) => void
   onHome: () => void
   /** Starts a local chat from the rail's intent zone. */
   onNewChat: () => void
@@ -41,12 +37,6 @@ export interface AppRailProps {
 const itemClass =
   'flex h-8 w-full min-w-0 items-center gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-2)] text-left text-sm'
 
-const SOURCE_SEGMENTS: { value: ThreadSource; label: string }[] = [
-  { value: 'chat', label: 'Human' },
-  { value: 'scheduled', label: 'Scheduled' },
-  { value: 'imported', label: 'Imported' },
-]
-
 export function AppRail({
   projects,
   selectedProjectId,
@@ -55,8 +45,6 @@ export function AppRail({
   unfiledCounts,
   selectedFolderId,
   folderFilter,
-  sourceFilter,
-  onSelectSource,
   onHome,
   onNewChat,
   onNewSession,
@@ -484,43 +472,9 @@ export function AppRail({
         )}
       </div>
 
-      {/* No horizontal padding on the wrapper: the heading and each segment
-          carry px-[var(--space-2)] themselves, so text lands at the same
-          16px inset as every rail row (8px rail + 8px item) and the active
-          pill's left edge lines up with the other item backgrounds. */}
-      <div className="mt-[var(--space-2)] flex flex-col gap-[var(--space-1)]">
-        <h2
-          className="px-[var(--space-2)] text-xs font-medium uppercase tracking-wide"
-          style={{ color: 'var(--ink-faint)' }}
-        >
-          Source
-        </h2>
-        <div
-          role="group"
-          aria-label="Filter by source"
-          className="flex items-center gap-[1px]"
-        >
-          {SOURCE_SEGMENTS.map(({ value, label }) => {
-            const active = sourceFilter === value
-            return (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={active}
-                className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[1px] text-xs"
-                style={{
-                  backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                  color: active ? 'var(--ink)' : 'var(--ink-faint)',
-                }}
-                onClick={() => onSelectSource(active ? null : value)}
-              >
-                {label}
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
+      {/* The rail's source filter is deferred until threads.source holds more
+          than one populated value (a scheduler or an import); every source is
+          listed meanwhile. The API keeps its `source` parameter. */}
       <div
         className="mt-[var(--space-3)] flex flex-col gap-[var(--space-1)] border-t pt-[var(--space-2)]"
         style={{ borderColor: 'var(--edge)' }}

@@ -4,6 +4,7 @@ import { del, getJSON, postJSON, request } from './client'
 
 export type { ThreadSource } from '../types'
 
+/** `source` mirrors the backend contract; the rail's filter is deferred until a scheduler or an import produces more than one source. */
 export function listThreads(source?: ThreadSource | null): Promise<Thread[]> {
   const query = source ? `?${new URLSearchParams({ source })}` : ''
   return getJSON<Thread[]>(`/api/threads${query}`)

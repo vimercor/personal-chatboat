@@ -77,7 +77,7 @@ import {
   type PaneLayout,
 } from './lib/paneLayout'
 import { currentRunCalls } from './lib/toolCalls'
-import type { Agent, Folder, Project, Thread, ThreadSource } from './types'
+import type { Agent, Folder, Project, Thread } from './types'
 
 /** Open agent modal: `agent` is the agent to edit, or null to create one. */
 interface ModalState {
@@ -93,14 +93,11 @@ type View =
 export default function App() {
   const [agents, setAgents] = useState<Agent[]>([])
   const [threads, setThreads] = useState<Thread[]>([])
-  /** Every thread regardless of the source filter; the rail's counts use it. */
-  const [allThreads, setAllThreads] = useState<Thread[]>([])
   const [projects, setProjects] = useState<Project[]>([])
   const [homeStatus, setHomeStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [folders, setFolders] = useState<Folder[]>([])
   const [folderFilter, setFolderFilter] = useState<number | 'unfiled' | null>(null)
-  const [sourceFilter, setSourceFilter] = useState<ThreadSource | null>(null)
   const [config, setConfig] = useState<OpenCodeConfig | null>(null)
   const [theme, setTheme] = useState<ThemeId>(() => readCachedTheme())
   const [themeError, setThemeError] = useState<string | null>(null)
@@ -210,16 +207,9 @@ export default function App() {
     setSidebarCollapsed(collapsed)
     writeSidebarCollapsed(collapsed)
   }, [])
-  // The rail filter narrows what Home lists, never which thread is open. A
-  // filtered list can be missing the very session on screen (its source was
-  // switched), and falling back to the engine default would drop the code pane
-  // and send the next turn to the local chat endpoint.
   const activeThread = useMemo(
-    () =>
-      threads.find((thread) => thread.id === activeThreadId) ??
-      allThreads.find((thread) => thread.id === activeThreadId) ??
-      null,
-    [activeThreadId, threads, allThreads],
+    () => threads.find((thread) => thread.id === activeThreadId) ?? null,
+    [activeThreadId, threads],
   )
   const activeProjectId = activeThread?.project_id ?? null
   const engine = activeThread?.engine ?? 'openrouter'
@@ -268,13 +258,13 @@ export default function App() {
     typeof folderFilter === 'number' ? folderFilter : null
   const unfiledCounts = useMemo(() => {
     const counts: Record<number, number> = {}
-    for (const item of allThreads) {
+    for (const item of threads) {
       if (item.project_id != null && item.folder_id == null) {
         counts[item.project_id] = (counts[item.project_id] ?? 0) + 1
       }
     }
     return counts
-  }, [allThreads])
+  }, [threads])
 
   const refreshAgents = useCallback(async () => {
     try {
@@ -284,24 +274,13 @@ export default function App() {
     }
   }, [])
 
-  // The optional source overrides the rail filter for one refresh, so a caller
-  // that has just cleared the filter does not refetch with the stale value.
-  const refreshThreads = useCallback(
-    async (source: ThreadSource | null = sourceFilter) => {
-      try {
-        // While filtering, also keep the unfiltered list so rail counts stay honest.
-        const [visible, everything] = await Promise.all([
-          listThreads(source),
-          source === null ? Promise.resolve<Thread[] | null>(null) : listThreads(),
-        ])
-        setThreads(visible)
-        setAllThreads(everything ?? visible)
-      } catch {
-        // Kept empty on failure; the UI degrades gracefully.
-      }
-    },
-    [sourceFilter],
-  )
+  const refreshThreads = useCallback(async () => {
+    try {
+      setThreads(await listThreads())
+    } catch {
+      // Kept empty on failure; the UI degrades gracefully.
+    }
+  }, [])
 
   const refreshProjects = useCallback(async () => {
     try {
@@ -323,17 +302,11 @@ export default function App() {
   // Only a complete snapshot can establish that Home is empty.
   useEffect(() => {
     let cancelled = false
-    void Promise.all([
-      listAgents(),
-      listThreads(sourceFilter),
-      listProjects(),
-      sourceFilter === null ? Promise.resolve<Thread[] | null>(null) : listThreads(),
-    ]).then(
-      ([fetchedAgents, fetchedThreads, fetchedProjects, fetchedAll]) => {
+    void Promise.all([listAgents(), listThreads(), listProjects()]).then(
+      ([fetchedAgents, fetchedThreads, fetchedProjects]) => {
         if (cancelled) return
         setAgents(fetchedAgents)
         setThreads(fetchedThreads)
-        setAllThreads(fetchedAll ?? fetchedThreads)
         setProjects(fetchedProjects)
         setHomeStatus('ready')
         void refreshFolders(fetchedProjects)
@@ -343,7 +316,7 @@ export default function App() {
       },
     )
     return () => { cancelled = true }
-  }, [loadAttempt, refreshFolders, sourceFilter])
+  }, [loadAttempt, refreshFolders])
 
   useEffect(() => {
     void getOpenCodeConfig().then(setConfig).catch(() => setConfig(null))
@@ -446,11 +419,10 @@ export default function App() {
   // composer. `initialDraft` is only kept once the thread exists.
   const createChat = useCallback(
     async (agent?: Agent, initialDraft?: string) => {
-      // A local chat is unfiled; leave any folder- or source-scoped list
-      // behind so the new thread is visible and selected.
+      // A local chat is unfiled; leave any folder-scoped list behind so the
+      // new thread is visible and selected.
       setSelectedProjectId(null)
       setFolderFilter(null)
-      setSourceFilter(null)
       const chosen = agent ?? agents[0]
       if (!chosen) {
         setModal({ agent: null }) // No agents yet — create one first.
@@ -458,7 +430,7 @@ export default function App() {
       }
       try {
         const thread = await createThread(chosen.id)
-        await refreshThreads(null)
+        await refreshThreads()
         if (initialDraft) {
           setDrafts((prev) => setDraft(prev, thread.id, initialDraft))
         }
@@ -495,9 +467,8 @@ export default function App() {
 
   const handleCreateOpenCodeThread = useCallback(
     async (input: OpenCodeThreadInput) => {
-      setSourceFilter(null)
       const thread = await createOpenCodeThread(input)
-      await Promise.all([refreshThreads(null), refreshProjects()])
+      await Promise.all([refreshThreads(), refreshProjects()])
       setView({ kind: 'session', threadId: thread.id })
       setSidebarOpen(false)
     },
@@ -849,8 +820,6 @@ export default function App() {
       unfiledCounts={unfiledCounts}
       selectedFolderId={selectedFolderId}
       folderFilter={folderFilter}
-      sourceFilter={sourceFilter}
-      onSelectSource={setSourceFilter}
       onSelectFolder={handleSelectFolder}
       onSelectUnfiled={handleSelectUnfiled}
       onCreateFolder={handleCreateFolder}
@@ -1126,7 +1095,6 @@ export default function App() {
                 activeThreadId={activeThreadId}
                 folders={folders}
                 folderFilter={folderFilter}
-                sourceFilter={sourceFilter}
                 onSelectFolder={(folderId) => setFolderFilter(folderId)}
                 onSelectUnfiled={() => setFolderFilter('unfiled')}
                 onCreateFolder={handleCreateFolder}
