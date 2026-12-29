@@ -400,6 +400,13 @@ def test_briefing_keeps_technical_tokens_and_drops_short_function_words() -> Non
     assert '"a"' not in expression
 
 
+def test_briefing_filters_accented_spanish_stopwords() -> None:
+    """FTS5 normalises diacritics, so ``qué`` would match as ``que`` unfiltered."""
+    assert _briefing_tokens("¿qué es la física cuántica?") == ["física", "cuántica"]
+    assert _briefing_tokens("cómo funciona el agente") == ["funciona", "agente"]
+    assert _briefing_tokens("dónde está el archivo") == ["archivo"]
+
+
 def test_briefing_token_cap_counts_content_tokens_after_filtering() -> None:
     text = "the and of " + " ".join(f"word{n}" for n in range(20))
 

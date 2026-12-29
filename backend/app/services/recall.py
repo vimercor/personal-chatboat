@@ -13,6 +13,7 @@ in one past message finds nothing. The briefing filters function words first
 import json
 import re
 import sqlite3
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -38,11 +39,26 @@ _SHORT_CONTENT_WORDS = frozenset({"ok", "id", "db", "os", "ai", "ui"})
 # Punctuation trimmed from a token's edges before the stopword comparison, so
 # "the," and "¿que?" are caught without discarding the content after a dash.
 _TOKEN_EDGES = ".,;:!?¿¡\"'()[]{}«»…—–"
-# English and Spanish function words. The user writes both, sometimes in one
-# sentence, so a briefing query is filtered against the union. This is not a
-# stemming list: content words such as get, make, need, want and know stay.
-_STOPWORDS = frozenset(
+def _fold(text: str) -> str:
+    """Lower-case *text* and strip its accents, so ``qué`` and ``que`` match.
+
+    The FTS index normalises diacritics itself, so a stopword written with an
+    accent would otherwise slip through the filter and then match as its
+    unaccented form — which is precisely the stopword noise this filter exists
+    to remove.
     """
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+
+# English and Spanish function words. The user writes both, sometimes in one
+# sentence, so a briefing query is filtered against the union. Folded, so the
+# accented spellings (qué, cómo, dónde, está) are covered without listing each
+# one. This is not a stemming list: content words such as get, make, need, want
+# and know stay.
+_STOPWORDS = frozenset(
+    _fold(word)
+    for word in """
     a an the and or but if of in on at to for from by with about into is are was
     were be been being do does did have has had will would can could should may
     might must i me my we us our you your he him his she her it its they them
@@ -311,10 +327,10 @@ def _briefing_tokens(text: str) -> list[str]:
         token = raw.strip(_TOKEN_EDGES)
         if not token or not any(char.isalnum() for char in token):
             continue
-        lowered = token.lower()
-        if lowered in _STOPWORDS:
+        folded = _fold(token)
+        if folded in _STOPWORDS:
             continue
-        if len(token) < _MIN_CONTENT_LENGTH and lowered not in _SHORT_CONTENT_WORDS:
+        if len(folded) < _MIN_CONTENT_LENGTH and folded not in _SHORT_CONTENT_WORDS:
             continue
         tokens.append(token)
     return tokens
