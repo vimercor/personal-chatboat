@@ -22,6 +22,9 @@ _BRIEFING_NOTES = 3
 _BRIEFING_HITS = 5
 _BRIEFING_QUERY_TOKENS = 12
 _BRIEFING_LIMIT = 1024
+# Below this many bytes a cut line says nothing worth reading, so it is dropped
+# instead of being emitted as a fragment such as a bare "-".
+_MIN_PARTIAL_LINE = 24
 _MARK_RE = re.compile(r"</?b>")
 _WORD_INDEX = "messages_fts"
 _TRIGRAM_INDEX = "messages_fts_trigram"
@@ -301,6 +304,57 @@ def _cap_utf8(text: str, limit_bytes: int) -> str:
     return data[:cut].decode("utf-8", errors="replace").rstrip()
 
 
+def _cap_lines(lines: list[str], limit_bytes: int) -> str:
+    """Join whole lines while they fit; shorten the first one that does not.
+
+    Cutting the joined text at a byte offset lands mid-word and once left a
+    briefing whose last line was a bare "-", the remnant of a hit line. Keeping
+    line boundaries and marking a shortened line keeps every line readable.
+    """
+    kept: list[str] = []
+    used = 0
+    for line in lines:
+        separator = 1 if kept else 0
+        cost = len(line.encode("utf-8")) + separator
+        if used + cost <= limit_bytes:
+            kept.append(line)
+            used += cost
+            continue
+        partial = _truncate_line(line, limit_bytes - used - separator)
+        if partial:
+            kept.append(partial)
+        break
+    return "\n".join(kept)
+
+
+def _truncate_line(line: str, room: int) -> str:
+    """Cut *line* to *room* bytes, ending in an ellipsis, or ``""``.
+
+    A fragment too short to carry meaning — or one with no word in it — is
+    worse than a clean stop, so it is dropped.
+    """
+    ellipsis = "…"
+    budget = room - len(ellipsis.encode("utf-8"))
+    if budget < _MIN_PARTIAL_LINE:
+        return ""
+    head = _cap_utf8(line, budget)
+    if not any(char.isalnum() for char in head):
+        return ""
+    last_space = head.rstrip().rfind(" ")
+    # Only break on a word when the break still leaves most of the room used.
+    if last_space >= len(head) * 0.6:
+        head = head[:last_space]
+    head = head.rstrip()
+    if not any(char.isalnum() for char in head):
+        return ""
+    return f"{head}{ellipsis}"
+
+
+def _note_date(created_at: str) -> str:
+    """The note's calendar date, so same-titled notes can be told apart."""
+    return created_at[:10]
+
+
 def _note_facts(raw: str) -> list[str]:
     """Decode a note's JSON facts, ignoring anything malformed."""
     try:
@@ -345,7 +399,7 @@ def _related_notes(
     per scope. The current thread is always excluded.
     """
     sql = (
-        "SELECT t.title AS thread_title, sn.summary, sn.facts"
+        "SELECT t.title AS thread_title, sn.summary, sn.facts, sn.created_at"
         " FROM session_notes sn JOIN threads t ON t.id = sn.thread_id"
         " WHERE sn.thread_id != ? AND (t.agent_id = ?"
     )
@@ -386,7 +440,12 @@ def build_briefing(
     if notes:
         lines.append("Recent session notes:")
         for note in notes:
-            lines.append(f"- {note['thread_title']}: {note['summary'].strip()}")
+            # The date tells apart two notes that share a title — the same
+            # question asked twice reads very differently a day apart.
+            lines.append(
+                f"- {_note_date(str(note['created_at']))} {note['thread_title']}:"
+                f" {note['summary'].strip()}"
+            )
             lines.extend(f"  - {fact}" for fact in _note_facts(note["facts"]))
 
     hit_lines = []
@@ -406,7 +465,5 @@ def build_briefing(
         lines.append("Related messages:")
         lines.extend(hit_lines)
 
-    text = "\n".join(lines).strip()
-    if not text:
-        return None
-    return _cap_utf8(text, limit_bytes)
+    text = _cap_lines(lines, limit_bytes).strip()
+    return text or None

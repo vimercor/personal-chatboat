@@ -17,6 +17,7 @@ from app.services.chat import _agent_of, _provider_messages, stream_run
 from app.services.recall import (
     _any_expression,
     _briefing_tokens,
+    _cap_lines,
     _cap_utf8,
     build_briefing,
     search_messages,
@@ -226,6 +227,62 @@ def test_cap_utf8_never_splits_a_character(limit: int) -> None:
     assert len(capped.encode("utf-8")) <= limit
     assert "\ufffd" not in capped
     assert text.startswith(capped)
+
+
+def test_cap_lines_keeps_the_lines_that_fit() -> None:
+    # 3 + newline + 3 = 7 bytes for the first two lines; the third has no room.
+    assert _cap_lines(["- a", "- b", "- c"], 7) == "- a\n- b"
+
+
+def test_cap_lines_marks_a_cut_line_with_an_ellipsis() -> None:
+    out = _cap_lines(
+        [
+            "Related messages:",
+            "- where we was (assistant): you said you were interested",
+        ],
+        60,
+    )
+
+    lines = out.splitlines()
+    assert lines[0] == "Related messages:"
+    assert lines[-1].startswith("- where")
+    assert lines[-1].endswith("…")
+    assert len(out.encode("utf-8")) <= 60
+
+
+def test_cap_lines_refuses_a_fragment_too_short_to_say_anything() -> None:
+    # A lone "-" is what a blanket byte cut produced; better to stop cleanly.
+    assert _cap_lines(["Related messages:", "- where we was"], 22) == "Related messages:"
+
+
+def test_briefing_never_ends_in_a_bare_marker(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _note(conn, other, "x" * 800)
+    for index in range(5):
+        _message(conn, other, "user", f"oak trees message {index} " + "y" * 60)
+
+    text = build_briefing(conn, thread_id, "oak trees")
+
+    assert text is not None
+    assert len(text.encode("utf-8")) <= 1024
+    for line in text.splitlines():
+        assert any(char.isalnum() for char in line), repr(line)
+        assert line.strip() not in ("-",), repr(line)
+
+
+def test_briefing_note_lines_carry_the_note_date(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _note(conn, other, "Discussed oak trees.", ["User likes oaks."])
+
+    text = build_briefing(conn, thread_id, "unmatched")
+
+    assert text is not None
+    assert f"- {_CREATED_AT[:10]} " in text
+    assert "Discussed oak trees." in text
 
 
 def test_briefing_is_none_when_there_is_nothing_to_say(
