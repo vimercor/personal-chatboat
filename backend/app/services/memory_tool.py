@@ -20,6 +20,7 @@ from app.services.agent_memory import (
     read_memory_exact,
     seed_memory_file,
     template_budget_line,
+    template_title_line,
     write_memory,
 )
 from app.services.threads import get_thread
@@ -90,22 +91,30 @@ def _public(result: dict) -> dict:
     return public
 
 
-def _refresh_budget(header: str, filename: str) -> str:
-    """Replace a stale ``# Budget:`` line in *header* with the template's.
+def _refresh_header(header: str, filename: str) -> str:
+    """Replace the template-owned lines in *header* with the template's.
 
-    Headers that never had one are returned verbatim: a hand-written store is
-    not given new prose behind its owner's back. Raises ``ValueError`` when the
-    template has no budget line, which ``execute`` turns into a tool error.
+    Only a ``# Budget:`` line and a ``# <filename> — …`` title line are
+    rewritten. Headers that carry neither are returned verbatim: a
+    hand-written store is not given new prose behind its owner's back. Raises
+    ``ValueError`` when the template lacks a line, which ``execute`` turns into
+    a tool error.
     """
-    if not any(line.startswith("# Budget:") for line in header.splitlines()):
+    title_prefix = f"# {filename} — "
+    lines = header.splitlines(keepends=True)
+    if not any(line.startswith(("# Budget:", title_prefix)) for line in lines):
         return header
     budget = template_budget_line(filename)
-    refreshed = [
-        budget + ("\n" if line.endswith("\n") else "")
-        if line.startswith("# Budget:")
-        else line
-        for line in header.splitlines(keepends=True)
-    ]
+    title = template_title_line(filename)
+    refreshed = []
+    for line in lines:
+        eol = "\n" if line.endswith("\n") else ""
+        if line.startswith("# Budget:"):
+            refreshed.append(budget + eol)
+        elif line.startswith(title_prefix):
+            refreshed.append(title + eol)
+        else:
+            refreshed.append(line)
     return "".join(refreshed)
 
 
@@ -162,9 +171,9 @@ def _execute(
         # back would still add the newline ``join_file`` appends.
         header, _entries = split_file(text)
         try:
-            rendered = join_file(_refresh_budget(header, filename), result["entries"])
+            rendered = join_file(_refresh_header(header, filename), result["entries"])
         except (OSError, ValueError) as exc:
-            return _error(f"could not read the template's budget line: {exc}")
+            return _error(f"could not read the template's header lines: {exc}")
         result["usage"] = f"{len(rendered)}/{budget}"
         write_memory(scope, data_dir, memory_key, filename, rendered)
     return json.dumps(_public(result))

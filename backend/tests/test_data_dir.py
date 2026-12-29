@@ -98,7 +98,7 @@ def test_template_headings_and_format_note():
     memory = (TEMPLATES / "MEMORY.md").read_text()
     project = (TEMPLATES / "PROJECT.md").read_text()
     assert user.startswith("# USER.md — who the user is")
-    assert memory.startswith("# MEMORY.md — what is true now")
+    assert memory.startswith("# MEMORY.md — your notes on working with this person")
     assert project.startswith("# PROJECT.md")
     for text in (user, memory, project):
         assert "# One fact per block, separated by §. Third person, terse, no narrative." in text

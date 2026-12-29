@@ -199,6 +199,22 @@ def template_budget_line(filename: str) -> str:
     raise ValueError(f"template {filename} has no '# Budget:' line")
 
 
+def template_title_line(filename: str) -> str:
+    """Return the shipped template's ``# <filename> — …`` title line.
+
+    The write path reuses it so an existing store stops carrying an older
+    template's title. Raises when the template or its title line is absent, so
+    a missing line is never silent.
+    """
+    _require_filename(filename)
+    text = (_TEMPLATES_DIR / filename).read_text(encoding="utf-8")
+    prefix = f"# {filename} — "
+    for line in text.splitlines():
+        if line.startswith(prefix):
+            return line
+    raise ValueError(f"template {filename} has no title line")
+
+
 def write_memory(
     scope: MemoryScope,
     data_dir: Path,

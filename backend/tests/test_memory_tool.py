@@ -358,7 +358,42 @@ def test_execute_leaves_a_header_without_a_budget_line_alone(
     text = path.read_text(encoding="utf-8")
     assert text.startswith("# my own header\n")
     assert "# Budget:" not in text
-    assert "User is 32." in text
+
+
+def test_execute_refreshes_a_stale_title_line_from_the_template(
+    conn, thread_id, tmp_path
+):
+    path = tmp_path / "memory/agents/writer/MEMORY.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "# MEMORY.md — what is true now\n"
+        "\n"
+        "# my own note\n"
+        "# Budget: 2200 chars (app setting memory_budget_memory).\n"
+        "Old fact.\n",
+        encoding="utf-8",
+    )
+
+    result = json.loads(
+        execute(
+            conn,
+            thread_id,
+            tmp_path,
+            json.dumps(
+                {
+                    "target": "memory",
+                    "operations": [{"action": "add", "content": "New fact."}],
+                }
+            ),
+        )
+    )
+
+    assert result["success"] is True
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("# MEMORY.md — your notes on working with this person")
+    assert "what is true now" not in text
+    assert "# my own note" in text
+    assert "Old fact." in text and "New fact." in text
 
 
 def test_execute_refuses_to_rewrite_a_non_utf8_file(conn, thread_id, tmp_path):

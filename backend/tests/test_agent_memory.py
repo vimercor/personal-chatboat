@@ -139,7 +139,7 @@ def test_write_never_introduces_template_bytes_into_an_existing_file(tmp_path):
     write_memory("agent", tmp_path, "a", "MEMORY.md", "new text")
 
     assert target.read_bytes() == b"new text"
-    assert "# MEMORY.md — what is true now" not in target.read_text()
+    assert "# MEMORY.md — your notes on working with this person" not in target.read_text()
 
 
 def test_truncation_cuts_on_a_character_boundary(tmp_path):
