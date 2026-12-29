@@ -15,6 +15,7 @@ from app.db import init_db
 from app.services.agent_memory import UnsafeMemoryPathError, write_memory
 from app.services.chat import _agent_of, _provider_messages, stream_run
 from app.services.recall import (
+    _BRIEFING_LIMIT,
     _any_expression,
     _briefing_tokens,
     _cap_lines,
@@ -266,7 +267,7 @@ def test_briefing_never_ends_in_a_bare_marker(
     text = build_briefing(conn, thread_id, "oak trees")
 
     assert text is not None
-    assert len(text.encode("utf-8")) <= 1024
+    assert len(text.encode("utf-8")) <= _BRIEFING_LIMIT
     for line in text.splitlines():
         assert any(char.isalnum() for char in line), repr(line)
         assert line.strip() not in ("-",), repr(line)
@@ -283,6 +284,80 @@ def test_briefing_note_lines_carry_the_note_date(
     assert text is not None
     assert f"- {_CREATED_AT[:10]} " in text
     assert "Discussed oak trees." in text
+
+
+def test_briefing_prefers_a_matching_note_over_newer_unrelated_ones(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    age = _thread_for(conn, agent_id)
+    _note(
+        conn,
+        age,
+        "The user's age came up.",
+        ["User is 32 years old"],
+        created_at="2026-01-01T00:00:00+00:00",
+    )
+    for day in (2, 3, 4, 5):
+        noise = _thread_for(conn, agent_id)
+        _note(
+            conn,
+            noise,
+            f"Unrelated topic {day}.",
+            [f"Fact {day}."],
+            created_at=f"2026-01-0{day}T00:00:00+00:00",
+        )
+
+    text = build_briefing(conn, thread_id, "what is my age")
+
+    assert text is not None
+    # The old note answers the question; the newest unrelated one is dropped.
+    assert "User is 32 years old" in text
+    assert "Unrelated topic 2." not in text
+
+
+def test_briefing_falls_back_to_the_newest_notes_when_nothing_matches(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    for day in (1, 2, 3, 4):
+        other = _thread_for(conn, agent_id)
+        _note(
+            conn,
+            other,
+            f"Topic {day}.",
+            created_at=f"2026-01-0{day}T00:00:00+00:00",
+        )
+
+    text = build_briefing(conn, thread_id, "zzz")
+
+    assert text is not None
+    assert "Topic 4." in text
+    assert "Topic 1." not in text
+
+
+def test_briefing_prints_facts_before_the_summary(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _note(conn, other, "Long talk about oak trees and soil.", ["User likes oaks."])
+
+    text = build_briefing(conn, thread_id, "unmatched")
+
+    assert text is not None
+    assert text.index("User likes oaks.") < text.index("Long talk about oak trees")
+
+
+def test_briefing_caps_each_summary(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    other = _thread_for(conn, agent_id)
+    _note(conn, other, "z" * 600, ["User likes oaks."])
+
+    text = build_briefing(conn, thread_id, "unmatched")
+
+    assert text is not None
+    assert "z" * 200 not in text
+    assert "z" * 100 in text
+    assert "User likes oaks." in text
 
 
 def test_briefing_is_none_when_there_is_nothing_to_say(

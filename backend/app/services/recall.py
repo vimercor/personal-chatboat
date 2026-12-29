@@ -21,7 +21,12 @@ SOURCES = frozenset({"chat", "scheduled", "imported"})
 _BRIEFING_NOTES = 3
 _BRIEFING_HITS = 5
 _BRIEFING_QUERY_TOKENS = 12
-_BRIEFING_LIMIT = 1024
+_BRIEFING_LIMIT = 2048
+# A note's narrative is cut this short so its facts survive the budget; the
+# facts are the durable lines, the summary is context for them.
+_NOTE_SUMMARY_CHARS = 160
+# How many notes to score when choosing the three that get shown.
+_NOTE_CANDIDATES = 20
 # Below this many bytes a cut line says nothing worth reading, so it is dropped
 # instead of being emitted as a fragment such as a bare "-".
 _MIN_PARTIAL_LINE = 24
@@ -390,16 +395,31 @@ def _briefing_tokens(text: str) -> list[str]:
     return tokens
 
 
+def _note_score(row: sqlite3.Row, tokens: set[str]) -> int:
+    """How many of *tokens* the note mentions, folded so accents do not hide a match."""
+    haystack = _fold(
+        " ".join(str(row[key]) for key in ("thread_title", "summary", "facts"))
+    )
+    return sum(1 for token in tokens if token in haystack)
+
+
 def _related_notes(
-    conn: sqlite3.Connection, thread_id: int, agent_id: int, project_id: int | None
+    conn: sqlite3.Connection,
+    thread_id: int,
+    agent_id: int,
+    project_id: int | None,
+    first_message: str,
 ) -> list[sqlite3.Row]:
-    """The newest notes for the thread's agent, plus its project when scoped.
+    """The notes worth showing for this thread: matching ones first, then the newest.
 
     One query over the union means the limit is three notes overall, not three
-    per scope. The current thread is always excluded.
+    per scope. The current thread is always excluded. Ranking by the session's
+    first message is what lets an older note answer a question that the three
+    newest notes have since pushed aside; when nothing matches, recency is the
+    whole order, which is the continuity case.
     """
     sql = (
-        "SELECT t.title AS thread_title, sn.summary, sn.facts, sn.created_at"
+        "SELECT t.title AS thread_title, sn.summary, sn.facts, sn.created_at, sn.id"
         " FROM session_notes sn JOIN threads t ON t.id = sn.thread_id"
         " WHERE sn.thread_id != ? AND (t.agent_id = ?"
     )
@@ -408,8 +428,31 @@ def _related_notes(
         sql += " OR t.project_id = ?"
         params.append(project_id)
     sql += ") ORDER BY sn.created_at DESC, sn.id DESC LIMIT ?"
-    params.append(_BRIEFING_NOTES)
-    return conn.execute(sql, params).fetchall()
+    params.append(_NOTE_CANDIDATES)
+    rows = conn.execute(sql, params).fetchall()
+
+    tokens = {_fold(token) for token in _briefing_tokens(first_message)}
+    if not tokens:
+        return rows[:_BRIEFING_NOTES]
+
+    ranked = sorted(
+        rows,
+        key=lambda row: (_note_score(row, tokens), row["created_at"], row["id"]),
+        reverse=True,
+    )[:_BRIEFING_NOTES]
+    # Chosen by relevance, then shown newest first: the briefing reads as time.
+    return sorted(ranked, key=lambda row: (row["created_at"], row["id"]), reverse=True)
+
+
+def _cap_summary(text: str) -> str:
+    """Shorten a note's narrative, keeping its facts inside the budget."""
+    if len(text) <= _NOTE_SUMMARY_CHARS:
+        return text
+    head = text[:_NOTE_SUMMARY_CHARS]
+    cut = head.rfind(" ")
+    if cut >= len(head) * 0.6:
+        head = head[:cut]
+    return f"{head.rstrip()}…"
 
 
 def build_briefing(
@@ -435,18 +478,25 @@ def build_briefing(
 
     lines: list[str] = []
     notes = _related_notes(
-        conn, thread_id, int(thread["agent_id"]), thread["project_id"]
+        conn, thread_id, int(thread["agent_id"]), thread["project_id"], first_message
     )
     if notes:
         lines.append("Recent session notes:")
         for note in notes:
             # The date tells apart two notes that share a title — the same
             # question asked twice reads very differently a day apart.
-            lines.append(
-                f"- {_note_date(str(note['created_at']))} {note['thread_title']}:"
-                f" {note['summary'].strip()}"
-            )
-            lines.extend(f"  - {fact}" for fact in _note_facts(note["facts"]))
+            head = f"- {_note_date(str(note['created_at']))} {note['thread_title']}"
+            summary = _cap_summary(note["summary"].strip())
+            facts = _note_facts(note["facts"])
+            if facts:
+                # Facts first: they are the durable lines, and a long summary
+                # above them is exactly what pushed an age off the budget.
+                lines.append(f"{head}:")
+                lines.extend(f"  - {fact}" for fact in facts)
+                if summary:
+                    lines.append(f"  - Summary: {summary}")
+            else:
+                lines.append(f"{head}: {summary}" if summary else head)
 
     hit_lines = []
     tokens = _briefing_tokens(first_message)
