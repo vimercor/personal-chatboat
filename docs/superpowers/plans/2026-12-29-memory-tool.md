@@ -196,7 +196,8 @@ git commit -m "apply memory operations to a store text"
 
 **Files:**
 - Modify: `backend/app/services/memory_tool.py`
-- Test: `backend/tests/test_memory_tool.py`
+- Modify: `backend/app/memory_templates/USER.md`, `MEMORY.md`, `PROJECT.md`
+- Test: `backend/tests/test_memory_tool.py`, `backend/tests/test_agent_memory.py`
 
 **Interfaces:**
 - Consumes: `apply_operations`, `split_file`, `join_file` (Task 2); `agent_memory.get_budgets`, `write_memory`, `seed_memory_file`; `threads.get_thread`.
@@ -232,11 +233,28 @@ def test_empty_memory_key_refuses(conn, tmp_path):
 
 - [ ] **Step 4: Run to green.**
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 5: Fix the template prose and pin the budget precedence (carried from Task 1's review)**
+
+The shipped templates still tell the model `Budget: 2048 bytes (app setting memory_budget_agent), shared with …`, which now contradicts the `_24/1400 chars_` header injected beside it. Update the budget comment line in `memory_templates/USER.md` (1400 chars, `memory_budget_user`), `MEMORY.md` (2200 chars, `memory_budget_memory`) and `PROJECT.md` (2048 chars, `memory_budget_project`), keeping the `§` sentence and the template-only shape (no facts), so `_has_facts` still yields no block for a fresh file.
+
+Also add the missing precedence test in `test_agent_memory.py`, because a swap of the two reads would currently pass the suite:
+
+```python
+def test_stored_user_budget_wins_over_the_agent_fallback(conn):
+    conn.execute("INSERT INTO app_settings (key, value, updated_at) VALUES ('memory_budget_agent','900', datetime('now'))")
+    conn.execute("INSERT INTO app_settings (key, value, updated_at) VALUES ('memory_budget_user','1500', datetime('now'))")
+    conn.commit()
+    assert get_budgets(conn)[0] == 1500
+```
+
+Run: `cd backend && uv run pytest tests/test_agent_memory.py tests/test_briefing.py -q`
+Expected: PASS, including the template-only-no-block tests.
+
+- [ ] **Step 6: Commit**
 
 ```bash
-git add backend/app/services/memory_tool.py backend/tests/test_memory_tool.py
-git commit -m "execute the memory tool against an agent's files"
+git add backend/app/services/memory_tool.py backend/app/memory_templates/USER.md backend/app/memory_templates/MEMORY.md backend/app/memory_templates/PROJECT.md backend/tests/test_memory_tool.py backend/tests/test_agent_memory.py
+git commit -m "execute the memory tool and fix the template budget prose"
 ```
 
 ---
