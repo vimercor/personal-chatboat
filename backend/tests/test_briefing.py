@@ -864,3 +864,17 @@ def test_memory_guidance_is_withheld_without_tools(
 
     assert not any(chat.MEMORY_GUIDANCE in m["content"] for m in messages)
 
+
+def test_guidance_asks_for_proactive_saving():
+    text = chat.MEMORY_GUIDANCE
+    assert "Save without being asked" in text
+    assert "`user`" in text and "`memory`" in text
+    assert "2026-12-29:" in text
+    assert "patch or remove" in text
+    assert "remove it once it stops being true" in text
+    assert "not their therapist" in text
+    assert "professional" in text
+    # A ceiling, not a target: the approved block is 1240 characters and its
+    # wording is fixed, so anything materially longer is the defect.
+    assert len(text) <= 1400
+

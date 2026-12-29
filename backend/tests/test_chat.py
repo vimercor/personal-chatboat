@@ -711,8 +711,16 @@ def test_round_three_then_a_tool_less_final_request(
     assert all(calls[index]["tools"] == [MEMORY_TOOL] for index in range(3))
     assert "tools" not in calls[3]
     # The guidance only belongs to a request that actually offers the tool.
-    assert chat.MEMORY_GUIDANCE in json.dumps(payloads[0])
-    assert chat.MEMORY_GUIDANCE not in json.dumps(payloads[3])
+    # Compared as the system block itself: a serialized substring would compare
+    # escaping rather than text.
+    assert any(
+        m["role"] == "system" and m["content"] == chat.MEMORY_GUIDANCE
+        for m in payloads[0]
+    )
+    assert not any(
+        m["role"] == "system" and m["content"] == chat.MEMORY_GUIDANCE
+        for m in payloads[3]
+    )
     stored = (tmp_path / "memory/agents/writer/MEMORY.md").read_text(encoding="utf-8")
     for fact in facts:
         assert fact in stored
