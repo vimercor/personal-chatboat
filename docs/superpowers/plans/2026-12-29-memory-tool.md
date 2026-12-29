@@ -125,29 +125,31 @@ git commit -m "count memory budgets in characters, one per file"
 - Produces:
   - `memory_tool.split_file(text: str) -> tuple[str, list[str]]` — header block (leading `#`/blank lines) and entries.
   - `memory_tool.join_file(header: str, entries: list[str]) -> str`
-  - `memory_tool.apply_operations(text: str, budget: int, target: str, operations: list[dict]) -> dict` — result keys `success`, `target`, `applied`, `usage`, and on failure `error`, `current_entries`.
+  - `memory_tool.apply_operations(text: str, budget: int, target: str, operations: list[dict]) -> dict` — result keys `success`, `target`, `applied`, `usage`, `entries` (the resulting entry list), and on failure `error`, `current_entries`.
+  - `usage` and the budget are both the **rendered file's** length in characters: `len(join_file(header, entries))`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-def test_add_then_usage_reports_characters():
+def test_add_then_usage_reports_the_rendered_file_length():
+    # "# USER.md\n\n" (12) + "User is 32." (11) + "\n§\n" (3) + "User likes popcorn." (19)
     text = "# USER.md\n\nUser is 32."
     out = apply_operations(text, 1400, "user", [{"action": "add", "content": "User likes popcorn."}])
     assert out["success"] is True
-    assert out["usage"] == "26/1400"
-    assert "User likes popcorn." in join_file(*split_file(text)) + ""
+    assert out["usage"] == "45/1400"
+    assert out["entries"] == ["User is 32.", "User likes popcorn."]
 
 def test_exact_duplicate_is_a_no_op():
     out = apply_operations("# H\n\nUser is 32.", 1400, "user", [{"action": "add", "content": "User is 32."}])
     assert out["success"] is True
     assert out["duplicate"] is True
-    assert out["usage"] == "11/1400"
+    assert out["usage"] == "16/1400"
 
 def test_patch_replaces_only_the_span():
     text = "# H\n\nUser is 32.§User likes popcorn."
     out = apply_operations(text, 1400, "user", [{"action": "patch", "old_text": "32", "content": "33"}])
     assert out["success"] is True
-    assert "User is 33.§User likes popcorn." in out["entries"][0] or out["entries"] == ["User is 33.", "User likes popcorn."]
+    assert out["entries"] == ["User is 33.", "User likes popcorn."]
 
 def test_ambiguous_old_text_errors():
     text = "# H\n\nUser likes tea.§User likes tea a lot."
@@ -300,6 +302,7 @@ git commit -m "stream typed events and tool-call fragments from the provider"
 **Interfaces:**
 - Consumes: Task 3 `execute`, `MEMORY_TOOL`; Task 4 events.
 - Produces: `chat.MAX_TOOL_ROUNDS = 3`; `chat.MEMORY_GUIDANCE: str`; `chat.stream_run` unchanged signature.
+- `stream_run` resolves `settings.app_data_dir` **once** per run and passes that same path to `_provider_messages(data_dir=…)` and to `execute(data_dir=…)`; tests monkeypatch `app.services.chat.settings.app_data_dir` to `tmp_path`, which is how the loop and the tool agree on where memory lives.
 
 - [ ] **Step 1: Write the failing tests**
 
