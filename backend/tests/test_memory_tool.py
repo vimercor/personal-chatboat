@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from app.db import init_db
+from app.services import memory_tool
 from app.services.memory_tool import (
     MEMORY_TOOL,
     apply_operations,
@@ -265,13 +266,14 @@ def test_join_file_adds_a_missing_newline_after_the_header():
 # --- the model-facing tool --------------------------------------------------
 
 
-def test_memory_tool_schema_names_the_three_targets_and_actions():
+def test_memory_tool_schema_names_the_two_writable_targets_and_actions():
     function = MEMORY_TOOL["function"]
     assert MEMORY_TOOL["type"] == "function"
     assert function["name"] == "memory"
+    assert "target=project" not in function["description"]
     parameters = function["parameters"]
     assert parameters["required"] == ["target", "operations"]
-    assert parameters["properties"]["target"]["enum"] == ["user", "memory", "project"]
+    assert parameters["properties"]["target"]["enum"] == ["user", "memory"]
     item = parameters["properties"]["operations"]["items"]
     assert item["properties"]["action"]["enum"] == ["add", "patch", "remove"]
     assert item["required"] == ["action"]
@@ -314,28 +316,22 @@ def test_execute_seeds_a_missing_file_from_the_template(conn, thread_id, tmp_pat
     assert text.count("User is 32.") == 1
 
 
-def test_execute_writes_the_shared_project_file(conn, thread_id, tmp_path):
+def test_execute_refuses_to_write_the_project_store(conn, thread_id, tmp_path):
+    # A real project is attached: the refusal must come from the tool's phase
+    # rule, not from a missing project row.
     project = _new_project(conn)
     conn.execute("UPDATE threads SET project_id = ? WHERE id = ?", (project, thread_id))
-    conn.execute(
-        "INSERT INTO app_settings (key, value, updated_at)"
-        " VALUES ('memory_budget_project', '4000', datetime('now'))"
-    )
     conn.commit()
 
-    result = json.loads(
-        execute(conn, thread_id, tmp_path, _user_arguments("Repo uses uv.", target="project"))
+    raw = execute(
+        conn, thread_id, tmp_path, _user_arguments("Repo uses uv.", target="project")
     )
-    assert result["success"] is True
-    text = (tmp_path / "memory/projects/demo/PROJECT.md").read_text()
-    assert "Repo uses uv." in text
-    assert result["usage"] == f"{len(text)}/4000"
 
-
-def test_execute_refuses_project_without_a_project(conn, thread_id, tmp_path):
-    out = json.loads(execute(conn, thread_id, tmp_path, _user_arguments("Fact.", "project")))
+    assert isinstance(raw, str)
+    out = json.loads(raw)
     assert out["success"] is False
-    assert "project" in out["error"]
+    assert "not writable" in out["error"]
+    assert not (tmp_path / "memory").exists()
 
 
 def test_execute_uses_the_configured_budget_per_target(conn, thread_id, tmp_path):
@@ -397,19 +393,57 @@ def test_system_agent_refuses(conn, tmp_path):
     assert not (tmp_path / "memory").exists()
 
 
-def test_duplicate_only_batch_succeeds_without_rewriting_the_file(
-    conn, thread_id, tmp_path
+def test_duplicate_only_batch_makes_no_write_call_but_a_change_makes_one(
+    conn, thread_id, tmp_path, monkeypatch
 ):
+    # Seed with a real write, then record (and suppress) every later write: a
+    # duplicate-only batch renders byte-identically, so counters, not bytes,
+    # are what can tell a skipped write from a redundant one.
     execute(conn, thread_id, tmp_path, _user_arguments("User is 32."))
-    path = tmp_path / "memory/agents/writer/USER.md"
-    before = path.read_bytes()
+    calls: list[tuple] = []
 
-    out = json.loads(execute(conn, thread_id, tmp_path, _user_arguments("User is 32.")))
+    def record(*args, **kwargs):
+        calls.append((args, kwargs))
 
-    assert out["success"] is True
-    assert out["applied"] == []
-    assert out["duplicate"] is True
-    assert path.read_bytes() == before
+    monkeypatch.setattr(memory_tool, "write_memory", record)
+
+    duplicate = json.loads(execute(conn, thread_id, tmp_path, _user_arguments("User is 32.")))
+
+    assert duplicate["success"] is True
+    assert duplicate["applied"] == []
+    assert duplicate["duplicate"] is True
+    assert calls == []
+
+    changed = json.loads(execute(conn, thread_id, tmp_path, _user_arguments("User is 33.")))
+
+    assert changed["success"] is True
+    assert len(calls) == 1
+
+
+def test_unexpected_exception_becomes_a_json_error(conn, thread_id, tmp_path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(memory_tool, "apply_operations", boom)
+
+    raw = execute(conn, thread_id, tmp_path, _user_arguments("Fact."))
+
+    assert isinstance(raw, str)
+    out = json.loads(raw)
+    assert out["success"] is False
+    assert "boom" in out["error"]
+
+
+@pytest.mark.parametrize("arguments", [None, {"target": "user", "operations": []}])
+def test_non_string_arguments_return_a_json_error(
+    conn, thread_id, tmp_path, arguments
+):
+    raw = execute(conn, thread_id, tmp_path, arguments)
+
+    assert isinstance(raw, str)
+    out = json.loads(raw)
+    assert out["success"] is False
+    assert out["error"]
 
 
 def test_overflow_passes_the_store_error_through_and_writes_nothing(

@@ -27,21 +27,20 @@ SEPARATOR = "\n§\n"
 MAX_ENTRY_CHARS = 500
 ACTIONS = ("add", "patch", "remove")
 
-# The schema offered to the model. The spec's two stores are joined by the
-# shared ``project`` store, which the tool can write and ``PROJECT.md`` reads.
+# The schema offered to the model. ``PROJECT.md`` is read into the prompt but
+# stays out of the writable targets in this phase.
 MEMORY_TOOL: dict = {
     "type": "function",
     "function": {
         "name": "memory",
         "description": (
             "Save, change or remove durable facts about the user (target=user) "
-            "or about this project and how you work in it (target=memory). "
-            "Facts true for the whole workspace go to target=project."
+            "or about this project and how you work in it (target=memory)."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "target": {"type": "string", "enum": ["user", "memory", "project"]},
+                "target": {"type": "string", "enum": ["user", "memory"]},
                 "operations": {
                     "type": "array",
                     "items": {
@@ -71,9 +70,8 @@ _READ_WHOLE_FILE = 1_000_000_000
 _TARGETS: dict[str, tuple[str, str]] = {
     "user": ("agent", "USER.md"),
     "memory": ("agent", "MEMORY.md"),
-    "project": ("project", "PROJECT.md"),
 }
-_BUDGET_INDEX = {"user": 0, "memory": 1, "project": 2}
+_BUDGET_INDEX = {"user": 0, "memory": 1}
 
 
 def _error(message: str) -> str:
@@ -109,8 +107,13 @@ def _execute(
         return _error("arguments must be a JSON object with target and operations")
 
     target = parsed.get("target")
+    if target == "project":
+        return _error(
+            "target 'project' is not writable; PROJECT.md is read-only in this phase, "
+            "expected user or memory"
+        )
     if not isinstance(target, str) or target not in _TARGETS:
-        return _error(f"unknown target {target!r}; expected user, memory or project")
+        return _error(f"unknown target {target!r}; expected user or memory")
     operations = parsed.get("operations")
     if not isinstance(operations, list):
         return _error("operations must be a list of objects")
@@ -130,22 +133,8 @@ def _execute(
     scope, filename = _TARGETS[target]
     budget = get_budgets(conn)[_BUDGET_INDEX[target]]
 
-    if target == "project":
-        row = conn.execute(
-            "SELECT p.memory_key FROM threads t"
-            " JOIN projects p ON p.id = t.project_id WHERE t.id = ?",
-            (thread_id,),
-        ).fetchone()
-        key = (row["memory_key"] if row is not None else "") or ""
-        if not key:
-            return _error(
-                "this thread has no project, so project memory is unavailable"
-            )
-    else:
-        key = memory_key
-
-    seed_memory_file(scope, data_dir, key, filename)
-    text = read_memory(scope, data_dir, key, filename, _READ_WHOLE_FILE)
+    seed_memory_file(scope, data_dir, memory_key, filename)
+    text = read_memory(scope, data_dir, memory_key, filename, _READ_WHOLE_FILE)
     result = apply_operations(text, budget, target, operations)
 
     if result["success"] and result["applied"]:
@@ -153,7 +142,11 @@ def _execute(
         # back would still add the newline ``join_file`` appends.
         header, _entries = split_file(text)
         write_memory(
-            scope, data_dir, key, filename, join_file(header, result["entries"])
+            scope,
+            data_dir,
+            memory_key,
+            filename,
+            join_file(header, result["entries"]),
         )
     return json.dumps(_public(result))
 
