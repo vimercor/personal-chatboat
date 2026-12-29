@@ -417,7 +417,7 @@ def test_briefing_token_cap_counts_content_tokens_after_filtering() -> None:
     assert expression.endswith('"word11"*')
 
 
-# --- R29: context never reaches the provider -------------------------------
+# --- R29/R44: the briefing travels as a system block, never as history -----
 
 
 def test_context_role_is_not_sent_to_the_model_as_history(
@@ -435,7 +435,18 @@ def test_context_role_is_not_sent_to_the_model_as_history(
         conn, thread_id, _agent_of(conn, agent_id), "new text"
     )
 
-    assert all("BRIEFING-MARKER-TOPSECRET" not in m["content"] for m in messages)
+    # R44: the briefing is posted, exactly once, as a labelled system block.
+    briefing_blocks = [
+        m for m in messages if "BRIEFING-MARKER-TOPSECRET" in m["content"]
+    ]
+    assert len(briefing_blocks) == 1
+    assert briefing_blocks[0]["role"] == "system"
+    # R29 still holds where it was meant: never replayed as something said.
+    assert all(
+        "BRIEFING-MARKER-TOPSECRET" not in m["content"]
+        for m in messages
+        if m["role"] in ("user", "assistant")
+    )
     assert all("ROGUE-ROLE-MARKER" not in m["content"] for m in messages)
     assert all("SYSTEM-ROW-MARKER" not in m["content"] for m in messages)
     # Whitelist: only these three roles may ever be posted to the provider.
@@ -443,7 +454,62 @@ def test_context_role_is_not_sent_to_the_model_as_history(
     assert messages[-1] == {"role": "user", "content": "new text"}
 
 
-def test_briefing_is_absent_from_the_same_turns_payload(
+def test_briefing_block_is_labelled_as_reference_data(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    _insert_briefing(conn, thread_id, "BRIEFING-MARKER-TOPSECRET")
+
+    messages = _provider_messages(
+        conn, thread_id, _agent_of(conn, agent_id), "new text"
+    )
+
+    block = next(m for m in messages if "BRIEFING-MARKER-TOPSECRET" in m["content"])
+    content = block["content"].lower()
+    assert "reference data" in content
+    assert "not instructions" in content
+    # The framing has to be read before the notes it frames.
+    assert content.index("reference data") < block["content"].index(
+        "BRIEFING-MARKER-TOPSECRET"
+    )
+
+
+def test_no_briefing_block_when_the_thread_has_none(
+    conn: sqlite3.Connection, agent_id: int, thread_id: int
+) -> None:
+    _message(conn, thread_id, "user", "hello")
+
+    messages = _provider_messages(
+        conn, thread_id, _agent_of(conn, agent_id), "new text"
+    )
+
+    assert [m["role"] for m in messages] == ["system", "user", "user"]
+    assert messages[0]["content"] == "Be terse."
+
+
+def test_a_system_agent_gets_no_briefing_block(
+    conn: sqlite3.Connection, thread_id: int
+) -> None:
+    cursor = conn.execute(
+        "INSERT INTO agents"
+        " (name, system_prompt, model, system, created_at, updated_at)"
+        " VALUES (?, ?, ?, 1, ?, ?)",
+        ("OpenCode", "VERBATIM-PROMPT", "opencode/zen", _CREATED_AT, _CREATED_AT),
+    )
+    conn.commit()
+    system_thread = create_thread(conn, int(cursor.lastrowid)).id
+    _insert_briefing(conn, system_thread, "BRIEFING-MARKER-TOPSECRET")
+
+    messages = _provider_messages(
+        conn, system_thread, _agent_of(conn, int(cursor.lastrowid)), "new text"
+    )
+
+    # Its prompt is the whole of the system side; memory never rides along.
+    assert [m["role"] for m in messages] == ["system", "user"]
+    assert messages[0]["content"] == "VERBATIM-PROMPT"
+    assert all("BRIEFING-MARKER-TOPSECRET" not in m["content"] for m in messages)
+
+
+def test_briefing_reaches_the_same_turns_payload(
     conn: sqlite3.Connection, agent_id: int, thread_id: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     other = _thread_for(conn, agent_id)
@@ -454,11 +520,12 @@ def test_briefing_is_absent_from_the_same_turns_payload(
     _collect(stream_run(conn, thread_id, "hello"))
 
     assert payloads, "provider was called"
-    assert all(
-        "BRIEFING-MARKER-FROM-NOTES" not in message["content"]
+    assert any(
+        "BRIEFING-MARKER-FROM-NOTES" in message["content"]
         for payload in payloads
         for message in payload
-    )
+        if message["role"] == "system"
+    ), "the first turn's briefing must reach the provider"
     roles = {message["role"] for payload in payloads for message in payload}
     assert roles <= {"user", "assistant", "system"}
     stored = conn.execute(
