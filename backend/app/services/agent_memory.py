@@ -166,6 +166,39 @@ def read_memory(
     return text[: max(int(budget), 0)] + TRUNCATION_MARKER.format(budget=int(budget))
 
 
+def read_memory_exact(
+    scope: MemoryScope,
+    data_dir: Path,
+    memory_key: str,
+    filename: str,
+) -> str:
+    """Return one memory file decoded strictly, for the write path.
+
+    ``read_memory`` replaces invalid bytes so a prompt always receives text,
+    but a write must never persist that replacement. Raises
+    ``UnicodeDecodeError`` for bytes that are not UTF-8, and
+    ``FileNotFoundError`` when the file is absent.
+    """
+    path = _memory_file(scope, data_dir, memory_key, filename)
+    _check_target(path, _scope_root(scope, data_dir))
+    return path.read_bytes().decode("utf-8")
+
+
+def template_budget_line(filename: str) -> str:
+    """Return the shipped template's ``# Budget:`` line for *filename*.
+
+    The budget prose lives in the template; the write path copies it into an
+    existing header rather than keeping a second copy in code. Raises when the
+    template or its budget line is absent, so a missing line is never silent.
+    """
+    _require_filename(filename)
+    text = (_TEMPLATES_DIR / filename).read_text(encoding="utf-8")
+    for line in text.splitlines():
+        if line.startswith("# Budget:"):
+            return line
+    raise ValueError(f"template {filename} has no '# Budget:' line")
+
+
 def write_memory(
     scope: MemoryScope,
     data_dir: Path,

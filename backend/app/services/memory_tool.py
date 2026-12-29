@@ -17,8 +17,9 @@ from pathlib import Path
 
 from app.services.agent_memory import (
     get_budgets,
-    read_memory,
+    read_memory_exact,
     seed_memory_file,
+    template_budget_line,
     write_memory,
 )
 from app.services.threads import get_thread
@@ -62,11 +63,6 @@ MEMORY_TOOL: dict = {
     },
 }
 
-# ``read_memory`` caps what it returns at a budget because that is what a
-# prompt can afford. A write must see every character, or a store that grew
-# past its budget (a hand edit, a lowered setting) would lose its tail.
-_READ_WHOLE_FILE = 1_000_000_000
-
 _TARGETS: dict[str, tuple[str, str]] = {
     "user": ("agent", "USER.md"),
     "memory": ("agent", "MEMORY.md"),
@@ -92,6 +88,25 @@ def _public(result: dict) -> dict:
     if result.get("duplicate"):
         public["duplicate"] = True
     return public
+
+
+def _refresh_budget(header: str, filename: str) -> str:
+    """Replace a stale ``# Budget:`` line in *header* with the template's.
+
+    Headers that never had one are returned verbatim: a hand-written store is
+    not given new prose behind its owner's back. Raises ``ValueError`` when the
+    template has no budget line, which ``execute`` turns into a tool error.
+    """
+    if not any(line.startswith("# Budget:") for line in header.splitlines()):
+        return header
+    budget = template_budget_line(filename)
+    refreshed = [
+        budget + ("\n" if line.endswith("\n") else "")
+        if line.startswith("# Budget:")
+        else line
+        for line in header.splitlines(keepends=True)
+    ]
+    return "".join(refreshed)
 
 
 def _execute(
@@ -134,20 +149,24 @@ def _execute(
     budget = get_budgets(conn)[_BUDGET_INDEX[target]]
 
     seed_memory_file(scope, data_dir, memory_key, filename)
-    text = read_memory(scope, data_dir, memory_key, filename, _READ_WHOLE_FILE)
+    try:
+        # Strict on the write path: replacing an invalid byte with U+FFFD and
+        # writing it back would destroy the original forever.
+        text = read_memory_exact(scope, data_dir, memory_key, filename)
+    except UnicodeDecodeError:
+        return _error(f"{filename} is not valid UTF-8; the file was not modified")
     result = apply_operations(text, budget, target, operations)
 
     if result["success"] and result["applied"]:
         # A duplicate-only batch changes nothing: writing its reported usage
         # back would still add the newline ``join_file`` appends.
         header, _entries = split_file(text)
-        write_memory(
-            scope,
-            data_dir,
-            memory_key,
-            filename,
-            join_file(header, result["entries"]),
-        )
+        try:
+            rendered = join_file(_refresh_budget(header, filename), result["entries"])
+        except (OSError, ValueError) as exc:
+            return _error(f"could not read the template's budget line: {exc}")
+        result["usage"] = f"{len(rendered)}/{budget}"
+        write_memory(scope, data_dir, memory_key, filename, rendered)
     return json.dumps(_public(result))
 
 

@@ -264,6 +264,7 @@ def _provider_messages(
     user_text: str,
     data_dir: Path | None = None,
     include_tools: bool = False,
+    exclude_message_id: int | None = None,
 ) -> list[dict[str, str]]:
     """Build the provider payload: prompt, guardrails, memory, briefing, history.
 
@@ -271,6 +272,10 @@ def _provider_messages(
     and the session briefing are reference data, introduced by
     :data:`MEMORY_PREAMBLE` and :data:`BRIEFING_PREAMBLE`. The memory-tool
     guidance follows them only while the tool is actually offered.
+
+    ``exclude_message_id`` drops one stored row from the history: the retry
+    path rebuilds after inserting the user's row, and :paramref:`user_text`
+    already carries that turn.
     """
     if data_dir is None:
         data_dir = settings.app_data_dir
@@ -295,7 +300,9 @@ def _provider_messages(
     history = [
         {"role": message.role, "content": message.content}
         for message in get_messages(conn, thread_id)
-        if message.status == "complete" and message.role in ("user", "assistant")
+        if message.status == "complete"
+        and message.role in ("user", "assistant")
+        and message.id != exclude_message_id
     ]
     return [*system, *history, {"role": "user", "content": user_text}]
 
@@ -552,7 +559,7 @@ async def stream_run(
         data_dir=data_dir,
         include_tools=offers_memory,
     )
-    _insert_message(conn, thread_id, "user", user_text, "complete")
+    user_message_id = _insert_message(conn, thread_id, "user", user_text, "complete")
     maybe_autotitle(conn, thread_id, user_text)
     yield {**base, "type": "RUN_STARTED"}
 
@@ -621,6 +628,7 @@ async def stream_run(
                     user_text,
                     data_dir=data_dir,
                     include_tools=False,
+                    exclude_message_id=user_message_id,
                 )
                 continue
 

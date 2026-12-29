@@ -6,6 +6,7 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.db import next_memory_key
 from app.models import Project
 from app.services import workspaces
 
@@ -55,10 +56,14 @@ def add_project(conn: sqlite3.Connection, path: str) -> Project:
         conn.commit()
         return get_project(conn, int(existing["id"]))
 
+    # Computed before the insert: the startup backfill never runs again, so a
+    # project added while the server is up would otherwise keep an empty key
+    # and never get a PROJECT.md.
+    memory_key = next_memory_key(conn, "projects", "path", canonical)
     cursor = conn.execute(
-        "INSERT INTO projects (name, path, created_at, last_opened_at)"
-        " VALUES (?, ?, ?, ?)",
-        (resolved.name or canonical, canonical, now, now),
+        "INSERT INTO projects (name, path, memory_key, created_at, last_opened_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (resolved.name or canonical, canonical, memory_key, now, now),
     )
     conn.commit()
     return get_project(conn, int(cursor.lastrowid))

@@ -790,6 +790,11 @@ def test_tools_unsupported_rebuilds_without_tools_or_guidance(
     assert not any(
         chat.MEMORY_GUIDANCE in str(m["content"]) for m in payloads[1]
     )
+    # The user's row is in history by now; the retry must send it once, not
+    # twice (history plus the explicit trailing turn).
+    user_turns = [m for m in payloads[1] if m["role"] == "user"]
+    assert len(user_turns) == 1
+    assert user_turns[0]["content"] == "hello"
     assert events[-1]["type"] == "RUN_FINISHED"
     assert _assistant_row(conn, thread_id).status == "complete"
 

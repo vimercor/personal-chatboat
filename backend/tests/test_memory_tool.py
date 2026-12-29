@@ -316,6 +316,64 @@ def test_execute_seeds_a_missing_file_from_the_template(conn, thread_id, tmp_pat
     assert text.count("User is 32.") == 1
 
 
+def test_execute_refreshes_a_stale_budget_line_from_the_template(
+    conn, thread_id, tmp_path
+):
+    path = tmp_path / "memory/agents/writer/USER.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "# USER.md — who the user is\n"
+        "\n"
+        "# Budget: 2048 bytes (app setting memory_budget_agent), shared with"
+        " MEMORY.md.\n"
+        "Old fact one.\n"
+        "§\n"
+        "Old fact two.\n",
+        encoding="utf-8",
+    )
+    before_entries = split_file(path.read_text(encoding="utf-8"))[1]
+
+    result = json.loads(execute(conn, thread_id, tmp_path, _user_arguments("User is 32.")))
+
+    assert result["success"] is True
+    text = path.read_text(encoding="utf-8")
+    assert "# Budget: 1400 chars (app setting memory_budget_user)." in text
+    assert "2048 bytes" not in text
+    assert "User is 32." in text
+    # The facts the file held are untouched and in place; only the header's
+    # stale budget prose changed.
+    assert split_file(text)[1] == [*before_entries, "User is 32."]
+
+
+def test_execute_leaves_a_header_without_a_budget_line_alone(
+    conn, thread_id, tmp_path
+):
+    path = tmp_path / "memory/agents/writer/USER.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("# my own header\nOld fact.\n", encoding="utf-8")
+
+    result = json.loads(execute(conn, thread_id, tmp_path, _user_arguments("User is 32.")))
+
+    assert result["success"] is True
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("# my own header\n")
+    assert "# Budget:" not in text
+    assert "User is 32." in text
+
+
+def test_execute_refuses_to_rewrite_a_non_utf8_file(conn, thread_id, tmp_path):
+    path = tmp_path / "memory/agents/writer/USER.md"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"\xff")
+
+    result = json.loads(execute(conn, thread_id, tmp_path, _user_arguments("User is 32.")))
+
+    assert result["success"] is False
+    assert "UTF-8" in result["error"]
+    assert "not modified" in result["error"]
+    assert path.read_bytes() == b"\xff"
+
+
 def test_execute_refuses_to_write_the_project_store(conn, thread_id, tmp_path):
     # A real project is attached: the refusal must come from the tool's phase
     # rule, not from a missing project row.

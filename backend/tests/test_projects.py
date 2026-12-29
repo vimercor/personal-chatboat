@@ -12,6 +12,10 @@ from app.db import get_db, init_db
 from app.main import create_app
 from app.services import opencode_threads as opencode_threads_service
 from app.services import workspaces
+from app.services.agent_memory import write_memory
+from app.services.chat import _agent_of, _provider_messages
+from app.services.projects import add_project
+from app.services.threads import create_thread
 
 
 @pytest.fixture
@@ -71,6 +75,39 @@ def test_add_project_is_idempotent(client: TestClient, root: Path) -> None:
 
     assert first["id"] == second["id"]
     assert len(client.get("/api/projects").json()) == 1
+
+
+def test_add_project_assigns_a_memory_key_without_a_restart(
+    conn: sqlite3.Connection, root: Path, tmp_path: Path
+) -> None:
+    # No restart and no backfill: the key must be set by the insert itself.
+    project = add_project(conn, str(root / "project-a"))
+    row = conn.execute(
+        "SELECT memory_key FROM projects WHERE id = ?", (project.id,)
+    ).fetchone()
+    assert row["memory_key"]
+
+    write_memory(
+        "project", tmp_path, row["memory_key"], "PROJECT.md", "Repo uses uv.\n"
+    )
+    thread = create_thread(conn, 1)
+    conn.execute(
+        "UPDATE threads SET project_id = ? WHERE id = ?", (project.id, thread.id)
+    )
+    conn.commit()
+
+    messages = _provider_messages(
+        conn, thread.id, _agent_of(conn, 1), "hello", data_dir=tmp_path
+    )
+
+    project_blocks = [
+        message["content"]
+        for message in messages
+        if message["role"] == "system"
+        and "## Project memory — PROJECT.md" in message["content"]
+    ]
+    assert len(project_blocks) == 1
+    assert "Repo uses uv." in project_blocks[0]
 
 
 def test_add_project_rejects_path_outside_roots(client: TestClient) -> None:
