@@ -1,18 +1,177 @@
-"""Pure text operations on one memory store file.
+"""Memory store text operations and the model-facing ``memory`` tool.
 
 A store is Markdown: a header made of the leading ``#`` and blank lines, then
-entries separated by a line that holds only ``§``. Nothing here touches the
-database or the filesystem; callers supply the text and its character budget,
-and every length below counts characters, never bytes.
+entries separated by a line that holds only ``§``. ``split_file``,
+``join_file`` and ``apply_operations`` are pure: callers supply the text and
+its character budget, and every length counts characters, never bytes.
+``execute`` is the tool itself: it resolves a thread's agent, seeds and reads
+the store, applies a batch, and writes the result through ``agent_memory``.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import sqlite3
+from pathlib import Path
+
+from app.services.agent_memory import (
+    get_budgets,
+    read_memory,
+    seed_memory_file,
+    write_memory,
+)
+from app.services.threads import get_thread
 
 SEPARATOR = "\n§\n"
 MAX_ENTRY_CHARS = 500
 ACTIONS = ("add", "patch", "remove")
+
+# The schema offered to the model. The spec's two stores are joined by the
+# shared ``project`` store, which the tool can write and ``PROJECT.md`` reads.
+MEMORY_TOOL: dict = {
+    "type": "function",
+    "function": {
+        "name": "memory",
+        "description": (
+            "Save, change or remove durable facts about the user (target=user) "
+            "or about this project and how you work in it (target=memory). "
+            "Facts true for the whole workspace go to target=project."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string", "enum": ["user", "memory", "project"]},
+                "operations": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "action": {
+                                "type": "string",
+                                "enum": ["add", "patch", "remove"],
+                            },
+                            "content": {"type": "string"},
+                            "old_text": {"type": "string"},
+                        },
+                        "required": ["action"],
+                    },
+                },
+            },
+            "required": ["target", "operations"],
+        },
+    },
+}
+
+# ``read_memory`` caps what it returns at a budget because that is what a
+# prompt can afford. A write must see every character, or a store that grew
+# past its budget (a hand edit, a lowered setting) would lose its tail.
+_READ_WHOLE_FILE = 1_000_000_000
+
+_TARGETS: dict[str, tuple[str, str]] = {
+    "user": ("agent", "USER.md"),
+    "memory": ("agent", "MEMORY.md"),
+    "project": ("project", "PROJECT.md"),
+}
+_BUDGET_INDEX = {"user": 0, "memory": 1, "project": 2}
+
+
+def _error(message: str) -> str:
+    return json.dumps({"success": False, "error": message})
+
+
+def _public(result: dict) -> dict:
+    """Shape ``apply_operations``' result for the model, dropping internals.
+
+    ``entries`` is the parsed store and stays in the process; the model gets
+    what it needs to decide the next call: what happened, how full it is, and
+    on failure the untouched entries it can patch or remove.
+    """
+    public = {key: result[key] for key in ("success", "target", "applied", "usage")}
+    if "error" in result:
+        public["error"] = result["error"]
+        public["current_entries"] = result.get("current_entries", [])
+    if result.get("duplicate"):
+        public["duplicate"] = True
+    return public
+
+
+def _execute(
+    conn: sqlite3.Connection, thread_id: int, data_dir: Path, arguments: object
+) -> str:
+    if not isinstance(arguments, str):
+        return _error("arguments must be a JSON object string")
+    try:
+        parsed = json.loads(arguments)
+    except json.JSONDecodeError as exc:
+        return _error(f"arguments are not valid JSON: {exc.msg}")
+    if not isinstance(parsed, dict):
+        return _error("arguments must be a JSON object with target and operations")
+
+    target = parsed.get("target")
+    if not isinstance(target, str) or target not in _TARGETS:
+        return _error(f"unknown target {target!r}; expected user, memory or project")
+    operations = parsed.get("operations")
+    if not isinstance(operations, list):
+        return _error("operations must be a list of objects")
+
+    thread = get_thread(conn, thread_id)
+    agent = conn.execute(
+        "SELECT memory_key, system FROM agents WHERE id = ?", (thread.agent_id,)
+    ).fetchone()
+    if agent is None:
+        return _error(f"Agent {thread.agent_id} does not exist.")
+    if agent["system"]:
+        return _error("memory is not available for system agents")
+    memory_key = agent["memory_key"] or ""
+    if not memory_key:
+        return _error("this agent has no memory key, so memory is unavailable")
+
+    scope, filename = _TARGETS[target]
+    budget = get_budgets(conn)[_BUDGET_INDEX[target]]
+
+    if target == "project":
+        row = conn.execute(
+            "SELECT p.memory_key FROM threads t"
+            " JOIN projects p ON p.id = t.project_id WHERE t.id = ?",
+            (thread_id,),
+        ).fetchone()
+        key = (row["memory_key"] if row is not None else "") or ""
+        if not key:
+            return _error(
+                "this thread has no project, so project memory is unavailable"
+            )
+    else:
+        key = memory_key
+
+    seed_memory_file(scope, data_dir, key, filename)
+    text = read_memory(scope, data_dir, key, filename, _READ_WHOLE_FILE)
+    result = apply_operations(text, budget, target, operations)
+
+    if result["success"] and result["applied"]:
+        # A duplicate-only batch changes nothing: writing its reported usage
+        # back would still add the newline ``join_file`` appends.
+        header, _entries = split_file(text)
+        write_memory(
+            scope, data_dir, key, filename, join_file(header, result["entries"])
+        )
+    return json.dumps(_public(result))
+
+
+def execute(
+    conn: sqlite3.Connection, thread_id: int, data_dir: Path, arguments: str
+) -> str:
+    """Run one ``memory`` tool call and return its JSON result.
+
+    Every failure — unparsable arguments, an unknown thread, a system agent, an
+    empty memory key, a full store — comes back as ``{"success": false,
+    "error": ...}``. This function never raises, so the run loop can hand the
+    result straight back to the model.
+    """
+    try:
+        return _execute(conn, thread_id, Path(data_dir), arguments)
+    except Exception as exc:  # noqa: BLE001 - the tool contract is JSON, not raises
+        return _error(str(exc))
 
 
 def split_file(text: str) -> tuple[str, list[str]]:

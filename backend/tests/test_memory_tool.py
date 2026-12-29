@@ -1,6 +1,78 @@
-"""Pure text operations on one memory store."""
+"""Pure text operations on one memory store, and the tool that drives them."""
 
-from app.services.memory_tool import apply_operations, join_file, split_file
+import json
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from app.db import init_db
+from app.services.memory_tool import (
+    MEMORY_TOOL,
+    apply_operations,
+    execute,
+    join_file,
+    split_file,
+)
+from app.services.threads import create_thread
+
+CREATED_AT = "2026-01-01T00:00:00+00:00"
+
+
+@pytest.fixture
+def db_path(tmp_path: Path) -> Path:
+    path = tmp_path / "memory-tool.sqlite3"
+    init_db(path)
+    return path
+
+
+@pytest.fixture
+def conn(db_path: Path):
+    connection = sqlite3.connect(db_path, check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+@pytest.fixture
+def agent_id(conn: sqlite3.Connection) -> int:
+    return _new_agent(conn, "Writer", memory_key="writer")
+
+
+@pytest.fixture
+def thread_id(conn: sqlite3.Connection, agent_id: int) -> int:
+    return create_thread(conn, agent_id).id
+
+
+def _new_agent(
+    conn: sqlite3.Connection, name: str, memory_key: str = "", system: int = 0
+) -> int:
+    cursor = conn.execute(
+        "INSERT INTO agents"
+        " (name, system_prompt, model, memory_key, system, created_at, updated_at)"
+        " VALUES (?, '', 'openai/gpt-4o', ?, ?, ?, ?)",
+        (name, memory_key, system, CREATED_AT, CREATED_AT),
+    )
+    conn.commit()
+    return int(cursor.lastrowid)
+
+
+def _new_project(conn: sqlite3.Connection, name: str = "demo") -> int:
+    cursor = conn.execute(
+        "INSERT INTO projects (name, path, memory_key, created_at, last_opened_at)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (name, f"/tmp/{name}", name, CREATED_AT, CREATED_AT),
+    )
+    conn.commit()
+    return int(cursor.lastrowid)
+
+
+def _user_arguments(content: str, target: str = "user", action: str = "add") -> str:
+    return json.dumps(
+        {"target": target, "operations": [{"action": action, "content": content}]}
+    )
 
 
 def test_split_file_separates_the_header_from_entries():
@@ -188,3 +260,177 @@ def test_join_file_adds_a_missing_newline_after_the_header():
     header, entries = split_file(text)
     assert header == "# H\n"
     assert entries == ["fact"]
+
+
+# --- the model-facing tool --------------------------------------------------
+
+
+def test_memory_tool_schema_names_the_three_targets_and_actions():
+    function = MEMORY_TOOL["function"]
+    assert MEMORY_TOOL["type"] == "function"
+    assert function["name"] == "memory"
+    parameters = function["parameters"]
+    assert parameters["required"] == ["target", "operations"]
+    assert parameters["properties"]["target"]["enum"] == ["user", "memory", "project"]
+    item = parameters["properties"]["operations"]["items"]
+    assert item["properties"]["action"]["enum"] == ["add", "patch", "remove"]
+    assert item["required"] == ["action"]
+
+
+def test_execute_writes_the_agent_user_file(conn, thread_id, tmp_path):
+    result = json.loads(
+        execute(
+            conn,
+            thread_id,
+            tmp_path,
+            '{"target":"user","operations":[{"action":"add","content":"User is 32."}]}',
+        )
+    )
+    assert result["success"] is True
+    path = tmp_path / "memory/agents/writer/USER.md"
+    text = path.read_text()
+    assert "User is 32." in text
+    assert result["usage"] == f"{len(text)}/1400"
+
+
+def test_execute_targets_memory_file(conn, thread_id, tmp_path):
+    execute(
+        conn,
+        thread_id,
+        tmp_path,
+        '{"target":"memory","operations":[{"action":"add","content":"Repo uses uv."}]}',
+    )
+    text = (tmp_path / "memory/agents/writer/MEMORY.md").read_text()
+    assert "Repo uses uv." in text
+
+
+def test_execute_seeds_a_missing_file_from_the_template(conn, thread_id, tmp_path):
+    execute(conn, thread_id, tmp_path, _user_arguments("User is 32."))
+    text = (tmp_path / "memory/agents/writer/USER.md").read_text()
+    assert text.startswith("# USER.md — who the user is")
+    assert "One fact per block, separated by §" in text
+    assert "memory_budget_user" in text
+    # The template stays template-only: the sole fact is the one just added.
+    assert text.count("User is 32.") == 1
+
+
+def test_execute_writes_the_shared_project_file(conn, thread_id, tmp_path):
+    project = _new_project(conn)
+    conn.execute("UPDATE threads SET project_id = ? WHERE id = ?", (project, thread_id))
+    conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at)"
+        " VALUES ('memory_budget_project', '4000', datetime('now'))"
+    )
+    conn.commit()
+
+    result = json.loads(
+        execute(conn, thread_id, tmp_path, _user_arguments("Repo uses uv.", target="project"))
+    )
+    assert result["success"] is True
+    text = (tmp_path / "memory/projects/demo/PROJECT.md").read_text()
+    assert "Repo uses uv." in text
+    assert result["usage"] == f"{len(text)}/4000"
+
+
+def test_execute_refuses_project_without_a_project(conn, thread_id, tmp_path):
+    out = json.loads(execute(conn, thread_id, tmp_path, _user_arguments("Fact.", "project")))
+    assert out["success"] is False
+    assert "project" in out["error"]
+
+
+def test_execute_uses_the_configured_budget_per_target(conn, thread_id, tmp_path):
+    conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at)"
+        " VALUES ('memory_budget_memory', '2600', datetime('now'))"
+    )
+    conn.commit()
+    out = json.loads(
+        execute(conn, thread_id, tmp_path, _user_arguments("Fact.", target="memory"))
+    )
+    assert out["success"] is True
+    assert out["usage"].endswith("/2600")
+
+
+def test_bad_arguments_return_an_error_string(conn, thread_id, tmp_path):
+    for arguments in ("not json", "", "[]", "null", '"text"'):
+        raw = execute(conn, thread_id, tmp_path, arguments)
+        assert isinstance(raw, str)
+        out = json.loads(raw)
+        assert out["success"] is False
+        assert out["error"]
+
+
+def test_missing_target_or_operations_is_an_error(conn, thread_id, tmp_path):
+    cases = (
+        '{"operations":[]}',
+        '{"target":"user"}',
+        '{"target":"nope","operations":[]}',
+        '{"target":[],"operations":[]}',
+    )
+    for arguments in cases:
+        out = json.loads(execute(conn, thread_id, tmp_path, arguments))
+        assert out["success"] is False
+        assert out["error"]
+
+
+def test_unknown_thread_is_an_error_not_an_exception(conn, tmp_path):
+    out = json.loads(execute(conn, 9999, tmp_path, _user_arguments("Fact.")))
+    assert out["success"] is False
+    assert "does not exist" in out["error"]
+
+
+def test_empty_memory_key_refuses(conn, tmp_path):
+    agent = _new_agent(conn, "Bare")
+    tid = create_thread(conn, agent).id
+    out = json.loads(execute(conn, tid, tmp_path, '{"target":"user","operations":[]}'))
+    assert out["success"] is False
+    assert "memory key" in out["error"]
+    assert not (tmp_path / "memory").exists()
+
+
+def test_system_agent_refuses(conn, tmp_path):
+    agent = _new_agent(conn, "OpenCode", memory_key="opencode", system=1)
+    tid = create_thread(conn, agent).id
+    out = json.loads(execute(conn, tid, tmp_path, _user_arguments("Fact.")))
+    assert out["success"] is False
+    assert "system" in out["error"]
+    assert not (tmp_path / "memory").exists()
+
+
+def test_duplicate_only_batch_succeeds_without_rewriting_the_file(
+    conn, thread_id, tmp_path
+):
+    execute(conn, thread_id, tmp_path, _user_arguments("User is 32."))
+    path = tmp_path / "memory/agents/writer/USER.md"
+    before = path.read_bytes()
+
+    out = json.loads(execute(conn, thread_id, tmp_path, _user_arguments("User is 32.")))
+
+    assert out["success"] is True
+    assert out["applied"] == []
+    assert out["duplicate"] is True
+    assert path.read_bytes() == before
+
+
+def test_overflow_passes_the_store_error_through_and_writes_nothing(
+    conn, thread_id, tmp_path
+):
+    conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at)"
+        " VALUES ('memory_budget_user', '40', datetime('now'))"
+    )
+    conn.commit()
+
+    out = json.loads(execute(conn, thread_id, tmp_path, _user_arguments("User is 32.")))
+
+    assert out["success"] is False
+    assert "memory is full" in out["error"]
+    assert "free at least" in out["error"]
+    path = tmp_path / "memory/agents/writer/USER.md"
+    assert "User is 32." not in path.read_text()
+
+
+def test_separator_rejection_passes_through(conn, thread_id, tmp_path):
+    out = json.loads(execute(conn, thread_id, tmp_path, _user_arguments("a§b")))
+    assert out["success"] is False
+    assert "cannot contain §" in out["error"]

@@ -102,7 +102,10 @@ def test_template_headings_and_format_note():
     assert project.startswith("# PROJECT.md")
     for text in (user, memory, project):
         assert "# One fact per block, separated by §. Third person, terse, no narrative." in text
-        assert "2048" in text  # the budget is spelled out
+    # Each file names its own character budget, not one shared byte budget.
+    assert "Budget: 1400 chars (app setting memory_budget_user)" in user
+    assert "Budget: 2200 chars (app setting memory_budget_memory)" in memory
+    assert "Budget: 2048 chars (app setting memory_budget_project)" in project
 
 
 def test_templates_carry_no_persona_text():

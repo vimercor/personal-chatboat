@@ -194,6 +194,23 @@ def test_get_budgets_reads_each_key_and_falls_back_for_user(tmp_path):
         conn.close()
 
 
+def test_stored_user_budget_wins_over_the_agent_fallback(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)"
+            " VALUES ('memory_budget_agent','900', datetime('now'))"
+        )
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)"
+            " VALUES ('memory_budget_user','1500', datetime('now'))"
+        )
+        conn.commit()
+        assert get_budgets(conn)[0] == 1500
+    finally:
+        conn.close()
+
+
 def test_set_budgets_round_trips_and_validates(tmp_path):
     conn = _conn(tmp_path)
     try:
