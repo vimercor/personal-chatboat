@@ -264,7 +264,9 @@ git commit -m "execute the memory tool and fix the template budget prose"
 **Files:**
 - Create: `backend/app/providers/events.py`
 - Modify: `backend/app/providers/openrouter.py`
+- Modify: `backend/app/services/chat.py` — the single consumer: unwrap `TextDelta.text`, ignore tool-call events (Task 5 replaces this loop with the round loop)
 - Test: `backend/tests/test_openrouter.py` (create if absent; otherwise extend)
+- Test: `backend/tests/test_chat.py`, `backend/tests/test_briefing.py` — their `stream_chat` fakes must yield `TextDelta` rather than a bare string
 
 **Interfaces:**
 - Produces:
@@ -300,13 +302,15 @@ def test_400_mentioning_tools_raises_tools_unsupported(monkeypatch):
 
 - [ ] **Step 3: Implement** — `_events_from_sse_line(line) -> list[event]`; `stream_chat` adds `tools` to the payload only when passed; on HTTP 400 whose body contains `tool`, raise `ToolsUnsupportedError`; other 4xx/5xx keep raising `ProviderError`.
 
-- [ ] **Step 4: Run to green** — `uv run pytest tests/test_openrouter.py -q`.
+- [ ] **Step 3b: Adapt the one caller.** `chat.stream_run` iterates `stream_chat(...)` and currently treats every item as text. After this task it iterates events and appends only `TextDelta.text`, ignoring tool-call events until Task 5, so runtime behaviour is unchanged and the existing chat tests stay green. Their `stream_chat` fakes must yield `TextDelta`. Do not add the round loop, the guidance block or tool execution here — that is Task 5.
+
+- [ ] **Step 4: Run to green** — `uv run pytest tests/test_openrouter.py tests/test_chat.py tests/test_briefing.py -q`, then the full backend suite once.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add backend/app/providers/events.py backend/app/providers/openrouter.py backend/tests/test_openrouter.py
-git commit -m "stream typed events and tool-call fragments from the provider"
+git add backend/app/providers/events.py backend/app/providers/openrouter.py backend/app/services/chat.py backend/tests/test_openrouter.py backend/tests/test_chat.py backend/tests/test_briefing.py
+git commit -m "stream typed events from the provider and unwrap them in the chat loop"
 ```
 
 ---
