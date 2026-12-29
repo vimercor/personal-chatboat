@@ -96,6 +96,13 @@ the user's own files (1,048 B / 2,025 B live). Keys:
 `memory_budget_agent` is read once as a fallback for `memory_budget_user` when
 the new key is absent, then left alone.
 
+**The unit is characters all the way through, reader included.** `read_memory`
+truncates at N characters, its marker reads `…[truncated at N chars]`, and the
+usage header counts characters. If the writer counted characters while the
+reader counted bytes, a fact with an accent could pass the tool and still be cut
+before it reached the prompt — the silent-truncation anti-goal wearing a
+different hat. `_has_facts` keeps ignoring header and marker lines.
+
 Entries are separated by `§` on its own line, exactly as the templates already
 say. Lines starting with `#` are the file's header and are never entries.
 
@@ -136,8 +143,13 @@ Rules, all enforced server-side:
   requires `old_text`.
 - `old_text` matches an entry by case-folded substring. Zero matches → error
   listing the closest entries. More than one match → error asking for a more
-  specific substring. `patch` additionally requires `old_text` to occur once
-  inside the chosen entry.
+  specific substring. `patch` replaces **only the `old_text` span inside the
+  matched entry**, keeping the rest, and requires that span to occur exactly
+  once there — whole-entry replacement is what `replace` was, and it is gone.
+- A batch is **all-or-nothing**: every operation is resolved against a working
+  copy of the store first; any error rejects the batch with `applied: []` and
+  writes nothing. The limit is checked once, on the batch's final state, so a
+  batch that removes and adds fits even when either half alone would not.
 - Adding content that already exists exactly → success, `"duplicate": true`,
   nothing written.
 - The limit is checked on the **batch result**, so removing and adding in one
@@ -159,8 +171,17 @@ enhance path keep their current signatures.
 
 `tools` is added to the request payload only when the caller passes them, so
 existing callers are untouched. If the provider answers HTTP 400 whose body
-mentions tools, retry once without them and mark the run as tool-less for that
-turn (log it); this is the compatibility valve for models that reject the field.
+mentions tools, the retry **rebuilds** the payload without `tools` *and* without
+the guidance block — resending an instruction to use a tool that is no longer
+offered would invite the model to claim a save it cannot make. The run is marked
+tool-less for that turn and the fallback is logged.
+
+**The tool is offered only when the thread's agent has a `memory_key`.** With
+`''` there is no directory to resolve, and `_memory_messages` already injects
+nothing; offering the tool would be a promise the turn cannot keep. Because
+`backfill_memory_keys` runs only inside `init_db`, an agent created while the
+server is up can have `''` — so this work also derives `memory_key` at agent
+creation, using the same rule as the backfill.
 
 ### Run loop
 
@@ -178,9 +199,20 @@ turn (log it); this is the compatibility valve for models that reject the field.
    `mark_pending`, emit `TEXT_MESSAGE_END` and `RUN_FINISHED`.
 
 Only the final assistant text is stored in `messages`; tool traffic stays in
-memory for the turn. Cancellation keeps the partial text and status
-`interrupted`, as today. A tool error is returned to the model as its result,
-not raised.
+memory for the turn. A tool error is returned to the model as its result, not
+raised.
+
+**The third round is not a dead end.** Calls made in round three are executed,
+then one final request goes out with tools withheld, so the model always gets a
+chance to answer instead of the turn ending on a tool result. The cap counts
+tool rounds, not requests: at most three executions and at most four requests.
+
+**Memory writes survive a turn that did not finish.** They are file writes made
+when the tool runs, not part of the message transaction, so a cancelled or
+failed run leaves the fact saved while its row reads `interrupted` or `failed`.
+That is the deliberate choice: the user said "store it", and losing it because
+the stream dropped would be the worse surprise. The alternative — buffering
+writes until `RUN_FINISHED` — is what phase 2's approval gate gives us properly.
 
 ### Prompt guidance
 
@@ -233,21 +265,33 @@ header lines.
 - Tool unit: add / patch / remove happy paths; zero-match and multi-match
   errors; duplicate no-op; overflow error with `current_entries` and the exact
   chars to free; batch remove+add fits; oversize single entry; control chars.
+- Tool batch: a batch whose third operation fails writes **nothing** and reports
+  `applied: []`; a batch that removes and adds reports the final usage.
+- `patch` replaces only the `old_text` span: a two-fact entry stays a two-fact
+  entry with one clause changed, and an `old_text` occurring twice in the entry
+  is rejected.
 - Provider: SSE fixtures for text-only, tool-only, and interleaved streams;
-  fragmented arguments reassembled by index; 400-with-tools fallback.
-- Run loop: two rounds (tool then text); three-round cap; tool error surfaced to
-  the model; cancellation mid-tool; `system=1` agent gets no tool and no
-  guidance; message roles in every payload stay within
-  `{system, user, assistant, tool}` and never include `context`.
-- Injection: budgets are per file and counted in characters; usage header
-  renders; existing budget tests updated.
+  fragmented arguments reassembled by index; the 400-with-tools retry drops both
+  `tools` and the guidance block from the rebuilt payload.
+- Run loop: two rounds (tool then text); three rounds execute and a fourth
+  request goes out with tools withheld; tool error surfaced to the model;
+  cancellation mid-tool leaves the write on disk and the row `interrupted`;
+  provider failure after a write does the same; `system=1` agent gets no tool and
+  no guidance; an agent with an empty `memory_key` gets neither; message roles in
+  every payload stay within `{system, user, assistant, tool}` and never include
+  `context`.
+- Creation: an agent created while the server runs gets a `memory_key` derived
+  from its name, the same rule the backfill uses.
+- Injection: budgets are per file and counted in characters; the reader's
+  truncation marker says chars; usage header renders; existing budget tests
+  updated.
 - Regression: 519 backend tests stay green; export and restore unchanged.
 
 ## Left to the builder
 
 - Exact dataclass shapes for events and the accumulator.
-- Whether the fallback-without-tools retry should be recorded on the message row
-  or only logged.
 - Wording of the usage header and whether each store gets its own line.
 - Whether `PROJECT.md` joins the tool as a third target (it is read but not
   writable today; the design keeps it out).
+- Whether the derived `memory_key` rule lives beside `backfill_memory_keys` or in
+  `agents.py` (it must not fork into two subtly different implementations).
