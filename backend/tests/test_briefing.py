@@ -872,9 +872,12 @@ def test_guidance_asks_for_proactive_saving():
     assert "2026-12-29:" in text
     assert "patch or remove" in text
     assert "remove it once it stops being true" in text
+    assert "the technical ground you share" in text
+    assert "what you tried and what fixed it" in text
+    assert "save a one-line note of it" in text
     assert "not their therapist" in text
     assert "professional" in text
-    # A ceiling, not a target: the approved block is 1240 characters and its
+    # A ceiling, not a target: the approved block is 1478 characters and its
     # wording is fixed, so anything materially longer is the defect.
-    assert len(text) <= 1400
+    assert len(text) <= 1600
 
