@@ -89,25 +89,34 @@ def mark_swept(conn: sqlite3.Connection, thread_id: int, message_id: int) -> Non
 def _transcript(
     conn: sqlite3.Connection, thread_id: int, after_id: int
 ) -> list[dict[str, object]]:
-    """The complete user/assistant rows the sweep has not seen yet.
+    """The complete user/assistant rows to review, oldest first.
+
+    A thread the sweep has never seen starts from its newest messages: after
+    the upgrade every marker is 0, and reading a long thread from its oldest
+    end would defer exactly the conversation the sweep exists to catch. Once
+    the marker is set, only newer messages are read, so nothing new is
+    skipped.
 
     ``role='context'`` briefings are machine-generated and must never be
     summarized as something the conversation said, and a row still streaming
     is not finished.
     """
+    order = "DESC" if after_id == 0 else "ASC"
     rows = conn.execute(
-        """
+        f"""
         SELECT id, role, content
         FROM messages
         WHERE thread_id = ?
           AND id > ?
           AND role IN ('user', 'assistant')
           AND status = 'complete'
-        ORDER BY id
+        ORDER BY id {order}
         LIMIT ?
         """,
         (thread_id, after_id, SWEEP_TRANSCRIPT_LIMIT),
     ).fetchall()
+    if order == "DESC":
+        rows = list(reversed(rows))
     return [
         {
             "id": int(row["id"]),
@@ -206,7 +215,7 @@ async def sweep_memory(
             transcript = _transcript(conn, thread_id, after)
             if not transcript:
                 continue
-            newest = int(transcript[-1]["id"])
+            newest = max(int(row["id"]) for row in transcript)
             user_text, memory_text, user_budget, memory_budget = _store_texts(
                 conn, thread_id, data_dir
             )
@@ -247,7 +256,10 @@ async def sweep_memory(
                         result.get("error"),
                     )
         except Exception:
+            # A crash here is a bug, not an unusable reply: leave the marker so
+            # the next sweep retries instead of skipping these messages forever.
             log.exception("memory sweep for thread %s could not apply", thread_id)
+            continue
 
         mark_swept(conn, thread_id, newest)
         swept += 1

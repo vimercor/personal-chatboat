@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import app.providers.openrouter as openrouter
+import app.services.memory_sweep as memory_sweep
 from app.db import init_db
 from app.services.agent_memory import (
     template_budget_line,
@@ -304,7 +305,7 @@ def test_sweep_never_sends_context_or_streaming_rows(
     assert "Where to?" in prompt
 
 
-def test_sweep_caps_the_transcript(
+def test_sweep_bootstraps_from_the_newest_messages(
     conn: sqlite3.Connection, thread_id: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for index in range(45):
@@ -320,19 +321,79 @@ def test_sweep_caps_the_transcript(
     monkeypatch.setattr(openrouter, "complete", fake_complete)
 
     _sweep(conn, tmp_path)
-    _sweep(conn, tmp_path)
 
+    # A thread the sweep has never seen starts from its newest messages, so a
+    # long thread's recent conversation is reviewed on the first sweep.
     first = captured[0][1]["content"]
-    assert "msg-00" in first
-    assert "msg-39" in first
-    assert "msg-40" not in first
+    assert "msg-00" not in first
+    assert "msg-05" in first
+    assert "msg-44" in first
     assert first.count("user: ") == 40
 
-    # The next sweep continues where the first stopped: nothing is skipped.
+
+def test_sweep_reads_only_new_messages_after_the_first(
+    conn: sqlite3.Connection, thread_id: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_message(conn, thread_id, "user", "old question")
+    captured: list[list[dict[str, str]]] = []
+
+    async def fake_complete(
+        messages: list[dict[str, str]], model: str, **_kwargs: object
+    ) -> str:
+        captured.append(messages)
+        return json.dumps({"user": [], "memory": []})
+
+    monkeypatch.setattr(openrouter, "complete", fake_complete)
+
+    _sweep(conn, tmp_path)
+    _insert_message(conn, thread_id, "user", "new question")
+    _sweep(conn, tmp_path)
+
     second = captured[1][1]["content"]
-    assert "msg-40" in second
-    assert "msg-44" in second
-    assert second.count("user: ") == 5
+    assert "old question" not in second
+    assert "new question" in second
+
+
+def test_sweep_truncates_a_long_message(
+    conn: sqlite3.Connection, thread_id: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_message(conn, thread_id, "user", "y" * 5000)
+    captured: list[list[dict[str, str]]] = []
+
+    async def fake_complete(
+        messages: list[dict[str, str]], model: str, **_kwargs: object
+    ) -> str:
+        captured.append(messages)
+        return json.dumps({"user": [], "memory": []})
+
+    monkeypatch.setattr(openrouter, "complete", fake_complete)
+
+    _sweep(conn, tmp_path)
+
+    body = captured[0][1]["content"]
+    assert body.split("user: ", 1)[1] == "y" * 4000
+
+
+def test_sweep_leaves_the_marker_when_applying_crashes(
+    conn: sqlite3.Connection, thread_id: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_message(conn, thread_id, "user", "hello")
+
+    async def fake_complete(
+        messages: list[dict[str, str]], model: str, **_kwargs: object
+    ) -> str:
+        return json.dumps(
+            {"user": [{"action": "add", "content": "Age: 33"}], "memory": []}
+        )
+
+    def boom(*_args: object, **_kwargs: object) -> str:
+        raise RuntimeError("execute exploded")
+
+    monkeypatch.setattr(openrouter, "complete", fake_complete)
+    monkeypatch.setattr(memory_sweep, "execute", boom)
+
+    assert _sweep(conn, tmp_path) == 0
+    assert pending_threads(conn) == [thread_id]
 
 
 def test_sweep_makes_no_second_call_for_a_swept_thread(
