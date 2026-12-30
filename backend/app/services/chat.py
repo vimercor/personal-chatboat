@@ -34,6 +34,7 @@ from app.services.agent_memory import (
     read_memory,
     seed_memory_file,
 )
+from app.services.memory_sweep import sweep_memory
 from app.services.memory_tool import MEMORY_TOOL, execute
 from app.services.recall import build_briefing
 from app.services.session_notes import mark_pending, sweep_notes
@@ -565,6 +566,14 @@ async def stream_run(
         await sweep_notes(conn)
     except Exception:
         log.exception("session note sweep failed before run for thread %s", thread_id)
+
+    # Same lazy point as the note sweep: review the thread the user just left
+    # before this run's payload is built, so a note it writes is already in the
+    # prompt. A failure must never stop the turn.
+    try:
+        await sweep_memory(conn, data_dir)
+    except Exception:
+        log.exception("memory sweep failed before run for thread %s", thread_id)
 
     _insert_briefing(conn, thread_id, agent, user_text)
     provider_messages = _provider_messages(

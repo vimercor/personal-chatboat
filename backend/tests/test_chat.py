@@ -955,3 +955,70 @@ def test_tool_result_is_passed_back_verbatim(
     _collect(stream_run(conn, thread_id, "store it"))
 
     assert payloads[1][-1]["content"] == expected
+
+
+def test_a_failing_memory_sweep_never_blocks_the_turn(
+    conn: sqlite3.Connection, thread_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def boom(*_args: object, **_kwargs: object) -> int:
+        raise RuntimeError("sweep exploded")
+
+    monkeypatch.setattr(chat, "sweep_memory", boom)
+    _patch_stream(monkeypatch, _ok_fake)
+
+    events = _collect(stream_run(conn, thread_id, "hello"))
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert any(event["type"] == "TEXT_MESSAGE_CONTENT" for event in events)
+
+
+def test_the_run_sees_a_note_the_sweep_just_wrote(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_agent(conn, agent_id, memory_key="writer")
+    _use_data_dir(monkeypatch, tmp_path)
+    old = create_thread(conn, agent_id).id
+    conn.execute(
+        "INSERT INTO messages (thread_id, role, content, status, created_at)"
+        " VALUES (?, 'user', 'split function in c', 'complete', ?)",
+        (old, _CREATED_AT),
+    )
+    conn.execute(
+        "INSERT INTO messages (thread_id, role, content, status, created_at)"
+        " VALUES (?, 'assistant', 'ok', 'complete', ?)",
+        (old, _CREATED_AT),
+    )
+    conn.commit()
+    new = create_thread(conn, agent_id).id
+    payloads: list[list[dict[str, object]]] = []
+
+    async def fake_complete(
+        messages: list[dict[str, str]], model: str, **_kwargs: object
+    ) -> str:
+        return json.dumps(
+            {
+                "user": [],
+                "memory": [{"action": "add", "content": "2026-12-30: Debugging ft_split."}],
+            }
+        )
+
+    async def fake_stream(
+        messages: list[dict[str, object]], model: str, **_kwargs: object
+    ) -> AsyncIterator[TextDelta]:
+        payloads.append(messages)
+        yield TextDelta("ok")
+
+    monkeypatch.setattr(openrouter, "complete", fake_complete)
+    _patch_stream(monkeypatch, fake_stream)
+
+    _collect(stream_run(conn, new, "what is my problem with c"))
+
+    system = "\n".join(
+        str(message["content"])
+        for message in payloads[0]
+        if message["role"] == "system"
+    )
+    assert "Debugging ft_split." in system
