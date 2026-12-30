@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS threads (
     folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL,
     source TEXT NOT NULL DEFAULT 'chat',
     notes_pending INTEGER NOT NULL DEFAULT 0,
+    memory_swept_message_id INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
 
@@ -328,6 +329,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "notes_pending" not in thread_columns:
         conn.execute(
             "ALTER TABLE threads ADD COLUMN notes_pending INTEGER NOT NULL DEFAULT 0"
+        )
+    if "memory_swept_message_id" not in thread_columns:
+        conn.execute(
+            "ALTER TABLE threads ADD COLUMN memory_swept_message_id"
+            " INTEGER NOT NULL DEFAULT 0"
         )
     # Created after the column exists: SCHEMA runs before this migration on
     # databases from older releases.

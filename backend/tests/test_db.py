@@ -123,6 +123,7 @@ def test_fresh_db_has_new_columns(tmp_path: Path) -> None:
             ("projects", "memory_key"),
             ("threads", "source"),
             ("threads", "notes_pending"),
+            ("threads", "memory_swept_message_id"),
         ]:
             assert column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
     finally:
@@ -313,7 +314,7 @@ def test_migrate_adds_columns_and_backfills_legacy_db(tmp_path: Path) -> None:
         }
         assert {"memory_key", "guardrails"} <= columns["agents"]
         assert "memory_key" in columns["projects"]
-        assert {"source", "notes_pending"} <= columns["threads"]
+        assert {"source", "notes_pending", "memory_swept_message_id"} <= columns["threads"]
 
         assert (
             conn.execute("SELECT memory_key FROM agents").fetchone()[0] == "assistant"
