@@ -504,6 +504,69 @@ describe('ChatView', () => {
     ).toBeTruthy()
   })
 
+  it('follows streamed reasoning while pinned even before answer text arrives', () => {
+    const first = u('q1')
+    const reply = { ...a(''), status: 'streaming' as const }
+    const { rerender } = render(
+      <ChatView
+        threadId={9}
+        chat={makeChat([first, reply], {
+          isStreaming: true,
+          reasoning: 'step',
+        })}
+      />,
+    )
+    const scroller = screen.getByTestId('chat-scroll')
+    setScrollMetrics(scroller, { scrollTop: 600 })
+    fireEvent.scroll(scroller)
+    const scrollTo = HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>
+    scrollTo.mockClear()
+
+    rerender(
+      <ChatView
+        threadId={9}
+        chat={makeChat([first, reply], {
+          isStreaming: true,
+          reasoning: 'step one',
+        })}
+      />,
+    )
+    expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'smooth' })
+  })
+
+  it('does not yank a reader who scrolled up when reasoning grows', () => {
+    const first = u('q1')
+    const reply = { ...a(''), status: 'streaming' as const }
+    const { rerender } = render(
+      <ChatView
+        threadId={9}
+        chat={makeChat([first, reply], {
+          isStreaming: true,
+          reasoning: 'step',
+        })}
+      />,
+    )
+    const scroller = screen.getByTestId('chat-scroll')
+    setScrollMetrics(scroller, { scrollTop: 0 })
+    fireEvent.scroll(scroller)
+    const scrollTo = HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>
+    scrollTo.mockClear()
+
+    rerender(
+      <ChatView
+        threadId={9}
+        chat={makeChat([first, reply], {
+          isStreaming: true,
+          reasoning: 'step one',
+        })}
+      />,
+    )
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole('button', { name: 'Jump to latest message' }),
+    ).toBeTruthy()
+  })
+
   it('keeps the reading position when content above grows', () => {
     const first = u('q1')
     const reply = a('r1')

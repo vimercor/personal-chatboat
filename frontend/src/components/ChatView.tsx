@@ -121,7 +121,7 @@ export function ChatView({
   const { isNearBottom, scrollToBottom } = useStickyScroll(
     scrollRef,
     threadId,
-    `${messages.length}:${last?.content.length ?? 0}:${last?.status ?? ''}`,
+    `${messages.length}:${last?.content.length ?? 0}:${last?.status ?? ''}:${reasoning.length}`,
   )
   const [announcement, setAnnouncement] = useState('')
   const wasStreaming = useRef(false)
