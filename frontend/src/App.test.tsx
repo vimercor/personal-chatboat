@@ -7,6 +7,7 @@ import { StrictMode } from 'react'
 import App, { applyQuoteDraft, composerStopProps, USE_AUI_CHAT } from './App'
 import { Composer } from './components/Composer'
 import { ApiError } from './api/client'
+import { fetchFollowUps } from './api/suggestions'
 import { bufferFromServer, clearBuffers, writeBuffer } from './lib/editBuffers'
 import { readDrafts } from './lib/drafts'
 import { readInputHistory } from './lib/inputHistory'
@@ -125,6 +126,7 @@ vi.mock('./api/chat', () => ({
   enhancePrompt: vi.fn(),
   deleteMessage: vi.fn(),
 }))
+vi.mock('./api/suggestions', () => ({ fetchFollowUps: vi.fn() }))
 vi.mock('./api/runs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api/runs')>()
   return {
@@ -206,6 +208,7 @@ describe('App', () => {
   beforeEach(() => {
     cleanup()
     localStorage.clear()
+    vi.mocked(fetchFollowUps).mockReset().mockResolvedValue([])
     // Unsaved editor text is memory-only and outlives a test's unmount.
     clearBuffers()
     // jsdom defaults to 1024px, which is below the code pane's overlay
@@ -299,6 +302,79 @@ describe('App', () => {
     expect(composer.value).toBe(STARTERS[0].prompt)
     expect(document.activeElement).toBe(composer)
     expect(streamChat).not.toHaveBeenCalled()
+  })
+
+  it('suggests follow-ups after a completed reply, prefills without sending, and re-shows after a new reply', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const { streamChat } = await import('./api/chat')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(listProjects).mockResolvedValue([])
+    const firstTurn: Message[] = [
+      { ...message, id: 99, role: 'user', content: 'Hello there' },
+      {
+        ...message,
+        id: 100,
+        role: 'assistant',
+        content: 'Hello from the chat view',
+        status: 'complete',
+      },
+    ]
+    vi.mocked(getMessages).mockResolvedValue(firstTurn)
+    vi.mocked(streamChat).mockClear()
+    vi.mocked(fetchFollowUps)
+      .mockResolvedValueOnce(['Summarize this', 'Write tests'])
+      .mockResolvedValueOnce(['Next step'])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+
+    const suggestion = await screen.findByRole('button', {
+      name: 'Use suggestion: Summarize this',
+    })
+    expect(screen.getByTestId('follow-up-suggestions')).toBeTruthy()
+    expect(fetchFollowUps).toHaveBeenCalledWith(10, expect.any(AbortSignal))
+
+    await userEvent.click(suggestion)
+    const composer = screen.getByPlaceholderText('Ask anything…') as HTMLTextAreaElement
+    expect(composer.value).toBe('Summarize this')
+    expect(document.activeElement).toBe(composer)
+    expect(streamChat).not.toHaveBeenCalled()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Dismiss suggestions' }),
+    )
+    expect(screen.queryByTestId('follow-up-suggestions')).toBeNull()
+
+    // A new completed reply fetches fresh suggestions even after a dismissal.
+    const secondTurn: Message[] = [
+      ...firstTurn,
+      { ...message, id: 101, role: 'user', content: 'Another question' },
+      {
+        ...message,
+        id: 102,
+        role: 'assistant',
+        content: 'Next reply',
+        status: 'complete',
+      },
+    ]
+    vi.mocked(getMessages).mockResolvedValue(secondTurn)
+    vi.mocked(streamChat).mockImplementation(async function* () {
+      yield { type: 'RUN_STARTED', runId: 'r1' }
+      yield { type: 'TEXT_MESSAGE_START', messageId: 102 }
+      yield { type: 'TEXT_MESSAGE_CONTENT', messageId: 102, delta: 'Next reply' }
+      yield { type: 'TEXT_MESSAGE_END', messageId: 102 }
+      yield { type: 'RUN_FINISHED' }
+    })
+    fireEvent.change(composer, { target: { value: 'Another question' } })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+
+    await waitFor(() => expect(fetchFollowUps).toHaveBeenCalledTimes(2))
+    expect(
+      await screen.findByRole('button', { name: 'Use suggestion: Next step' }),
+    ).toBeTruthy()
   })
 
   it('breadcrumb navigates from a project conversation back to Home and the project', async () => {

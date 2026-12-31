@@ -46,6 +46,7 @@ import {
 import { pushRecent, readRecent, writeRecent } from './lib/recentThreads'
 import { useActiveRuns } from './hooks/useActiveRuns'
 import { useChat } from './hooks/useChat'
+import { useFollowUps } from './hooks/useFollowUps'
 import { useEscapeStop } from './hooks/useEscapeStop'
 import { useShortcuts } from './hooks/useShortcuts'
 import { useViewportWidth } from './hooks/useViewportWidth'
@@ -65,6 +66,7 @@ import { PaneResizer } from './components/PaneResizer'
 import { PermissionBar } from './components/PermissionBar'
 import { FormBar } from './components/FormBar'
 import { FolderPicker } from './components/FolderPicker'
+import { FollowUpSuggestions } from './components/FollowUpSuggestions'
 import { HomeView } from './components/HomeView'
 import { PanelLeftIcon } from './components/icons'
 import { OpenCodeThreadModal } from './components/OpenCodeThreadModal'
@@ -290,6 +292,13 @@ export default function App() {
     },
     [handleDraftChange],
   )
+  const handleUseSuggestion = useCallback(
+    (text: string) => {
+      handleDraftChange(text)
+      setComposerFocusRequest((request) => request + 1)
+    },
+    [handleDraftChange],
+  )
   const handleSidebarCollapse = useCallback((collapsed: boolean) => {
     setSidebarCollapsed(collapsed)
     writeSidebarCollapsed(collapsed)
@@ -323,6 +332,11 @@ export default function App() {
     }
   }, [activeThreadId, engine])
   const chat = useChat(activeThreadId ?? 0, engine)
+  const { suggestions: followUps, dismiss: dismissFollowUps } = useFollowUps(
+    activeThreadId ?? 0,
+    chat.messages,
+    chat.isStreaming,
+  )
   const { runs, connection, refresh: refreshRuns } = useActiveRuns()
   // Switching threads or finishing a send changes what is running: refetch
   // then rather than waiting for the next poll.
@@ -1114,6 +1128,13 @@ export default function App() {
               Stop
             </button>
           </div>
+        )}
+        {activeThreadId !== null && (
+          <FollowUpSuggestions
+            suggestions={followUps}
+            onPick={handleUseSuggestion}
+            onDismiss={dismissFollowUps}
+          />
         )}
         <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
           <ActivityDrawer
