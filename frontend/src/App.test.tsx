@@ -722,6 +722,7 @@ describe('App', () => {
       skills: [{ id: 'review', name: 'Review', description: 'Review code' }],
     })
     vi.mocked(runOpenCodeCommand).mockClear()
+    vi.mocked(runOpenCodeSkill).mockClear()
     vi.mocked(runOpenCodeSkill).mockImplementation(() =>
       (async function* () {})(),
     )
@@ -746,15 +747,73 @@ describe('App', () => {
     await userEvent.clear(textarea)
     await userEvent.type(textarea, '/rev')
     await userEvent.click(await screen.findByText('/review'))
+    expect(textarea.value).toBe('/review ')
+    expect(vi.mocked(runOpenCodeSkill)).not.toHaveBeenCalled()
+
+    await userEvent.type(textarea, 'check this')
+    await userEvent.keyboard('{Enter}')
 
     await waitFor(() => {
       expect(vi.mocked(runOpenCodeSkill)).toHaveBeenCalledWith(
         20,
         'review',
+        'check this',
         expect.any(AbortSignal),
       )
     })
     expect(textarea.value).toBe('')
+  })
+
+  it('unknown slash text sends as prose', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const {
+      getOpenCodeCommands,
+      getOpenCodeSkills,
+      runOpenCodeSkill,
+      streamOpenCodeChat,
+    } = await import('./api/opencode')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeCommands).mockResolvedValue({
+      commands: [{ name: 'init', description: 'Initialize' }],
+    })
+    vi.mocked(getOpenCodeSkills).mockResolvedValue({
+      skills: [{ id: 'review', name: 'Review', description: 'Review code' }],
+    })
+    vi.mocked(runOpenCodeSkill).mockClear()
+    vi.mocked(streamOpenCodeChat).mockClear()
+    vi.mocked(streamOpenCodeChat).mockImplementation(() =>
+      (async function* () {})(),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('Code session'))
+    const textarea = (await screen.findByPlaceholderText(
+      'Ask anything…',
+    )) as HTMLTextAreaElement
+    await waitFor(() => expect(vi.mocked(getOpenCodeSkills)).toHaveBeenCalled())
+    await act(async () => {})
+
+    await userEvent.type(textarea, '/not-a-skill hello')
+    await userEvent.keyboard('{Enter}')
+
+    await waitFor(() => {
+      expect(vi.mocked(streamOpenCodeChat)).toHaveBeenCalledWith(
+        20,
+        '/not-a-skill hello',
+        expect.any(AbortSignal),
+      )
+    })
+    expect(vi.mocked(runOpenCodeSkill)).not.toHaveBeenCalled()
   })
 
   it('slash_compact_runs_compaction_not_a_prompt', async () => {
@@ -775,6 +834,7 @@ describe('App', () => {
     vi.mocked(getOpenCodeCommands).mockResolvedValue({
       commands: [{ name: 'init', description: 'Initialize' }],
     })
+    vi.mocked(streamOpenCodeChat).mockClear()
     vi.mocked(compactOpenCode).mockImplementation(() =>
       (async function* () {
         yield { type: 'RUN_STARTED', runId: 'r' }

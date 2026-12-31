@@ -48,8 +48,6 @@ export interface ComposerProps {
   }
   /** Slash commands and skills offered by the `/` menu. */
   slashItems?: SlashItem[]
-  /** Invoke an OpenCode skill by id from the `/` menu. */
-  onRunSkill?: (skillId: string) => void
   /** Non-empty when a persisted draft was restored for this thread. */
   restoredDraft?: string | null
   /** Increment to move focus to the textarea (ignored on initial mount). */
@@ -83,7 +81,6 @@ export function Composer({
   onStop,
   contextUsage,
   slashItems = [],
-  onRunSkill,
   restoredDraft,
   focusRequest,
 }: ComposerProps) {
@@ -92,6 +89,7 @@ export function Composer({
   const [enhanceError, setEnhanceError] = useState<string | null>(null)
   const [mention, setMention] = useState<Mention | null>(null)
   const [suggestions, setSuggestions] = useState<string[]>([])
+  const [mentionSettled, setMentionSettled] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
   const [slashActive, setSlashActive] = useState(0)
   const [slashDismissedFor, setSlashDismissedFor] = useState<string | null>(null)
@@ -100,6 +98,9 @@ export function Composer({
   const draftRef = useRef(draft)
   draftRef.current = draft
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const slashMenuRef = useRef<HTMLDivElement>(null)
+  const mentionMenuRef = useRef<HTMLDivElement>(null)
+  const caretToEndRef = useRef(false)
   const lastFocusRequest = useRef(focusRequest)
   const mentionSeq = useRef(0)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -140,12 +141,25 @@ export function Composer({
     resizeTextarea()
   }, [draft, resizeTextarea])
 
+  // Slash item selection inserts text through the parent; once that draft lands,
+  // move the caret to the end so typing continues after the trailing space.
+  useEffect(() => {
+    if (!caretToEndRef.current) return
+    caretToEndRef.current = false
+    const element = textareaRef.current
+    if (!element) return
+    element.focus()
+    const end = element.value.length
+    element.setSelectionRange?.(end, end)
+  }, [draft])
+
   function closeMention() {
     mentionSeq.current += 1
     if (debounceRef.current) clearTimeout(debounceRef.current)
     debounceRef.current = null
     setMention(null)
     setSuggestions([])
+    setMentionSettled(false)
     setActiveIndex(0)
   }
 
@@ -159,6 +173,7 @@ export function Composer({
     const query = match[2]
     const start = caret - query.length - 1
     setMention({ query, start })
+    setMentionSettled(false)
     const seq = ++mentionSeq.current
     if (debounceRef.current) clearTimeout(debounceRef.current)
     debounceRef.current = setTimeout(() => {
@@ -166,10 +181,13 @@ export function Composer({
         .then((files) => {
           if (seq !== mentionSeq.current) return
           setSuggestions(files.slice(0, 8))
+          setMentionSettled(true)
           setActiveIndex(0)
         })
         .catch(() => {
-          if (seq === mentionSeq.current) setSuggestions([])
+          if (seq !== mentionSeq.current) return
+          setSuggestions([])
+          setMentionSettled(true)
         })
     }, 120)
   }
@@ -241,14 +259,10 @@ export function Composer({
   }
 
   function selectSlashItem(item: SlashItem) {
-    if (item.kind === 'skill') {
-      onRunSkill?.(item.name)
-      onDraftChange('')
-    } else {
-      onDraftChange(`/${item.name} `)
-    }
+    onDraftChange(`/${item.name} `)
     setSlashActive(0)
     setSlashDismissedFor(null)
+    caretToEndRef.current = true
     textareaRef.current?.focus()
   }
 
@@ -296,11 +310,11 @@ export function Composer({
         selectSuggestion(suggestions[activeIndex])
         return
       }
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        closeMention()
-        return
-      }
+    }
+    if (mention !== null && event.key === 'Escape') {
+      event.preventDefault()
+      closeMention()
+      return
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
@@ -322,6 +336,22 @@ export function Composer({
   const slashIndex = slashOpen
     ? Math.min(slashActive, slashFiltered.length - 1)
     : 0
+
+  useEffect(() => {
+    if (!slashOpen) return
+    const element = slashMenuRef.current?.querySelector<HTMLElement>(
+      `[data-slash-index="${slashIndex}"]`,
+    )
+    element?.scrollIntoView?.({ block: 'nearest' })
+  }, [slashIndex, slashOpen])
+
+  useEffect(() => {
+    if (mention === null || suggestions.length === 0) return
+    const element = mentionMenuRef.current?.querySelector<HTMLElement>(
+      `[data-mention-index="${activeIndex}"]`,
+    )
+    element?.scrollIntoView?.({ block: 'nearest' })
+  }, [activeIndex, mention, suggestions])
 
   const enhanceDisabled = disabled || enhancing || draft.trim() === ''
   const ringUsage =
@@ -368,6 +398,7 @@ export function Composer({
       <div className="relative">
         {slashOpen && (
           <div
+            ref={slashMenuRef}
             className="absolute inset-x-0 bottom-full z-20 mb-[var(--space-1)] max-h-[280px] overflow-y-auto rounded-[var(--radius-md)] border p-[var(--space-1)] shadow-lg"
             style={{
               borderColor: 'var(--edge)',
@@ -377,66 +408,105 @@ export function Composer({
             role="listbox"
             aria-label="Slash commands"
           >
-            {slashFiltered.map((item, index) => (
-              <button
-                key={`${item.kind}-${item.name}`}
-                type="button"
-                role="option"
-                aria-selected={index === slashIndex}
-                className="flex w-full items-baseline gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
-                style={{
-                  backgroundColor:
-                    index === slashIndex ? 'var(--accent-soft)' : 'transparent',
-                  color: index === slashIndex ? 'var(--accent)' : 'var(--ink)',
-                }}
-                onMouseDown={(event) => event.preventDefault()}
-                onMouseEnter={() => setSlashActive(index)}
-                onClick={() => selectSlashItem(item)}
-              >
-                <span className="truncate font-medium">/{item.name}</span>
-                {item.description && (
-                  <span
-                    className="truncate text-xs"
+            {(['command', 'skill'] as const).map((kind) => {
+              const entries = slashFiltered
+                .map((item, index) => ({ item, index }))
+                .filter(({ item }) => item.kind === kind)
+              if (entries.length === 0) return null
+              const label = kind === 'command' ? 'Commands' : 'Skills'
+              return (
+                <div key={kind} role="group" aria-label={label}>
+                  <div
+                    role="heading"
+                    aria-level={3}
+                    className="px-[var(--space-2)] py-[var(--space-1)] text-xs font-medium uppercase"
                     style={{ color: 'var(--ink-muted)' }}
                   >
-                    {item.description}
-                  </span>
-                )}
-              </button>
-            ))}
+                    {label}
+                  </div>
+                  {entries.map(({ item, index }) => (
+                    <button
+                      key={`${item.kind}-${item.name}`}
+                      type="button"
+                      role="option"
+                      data-slash-index={index}
+                      aria-selected={index === slashIndex}
+                      className="flex w-full items-baseline gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                      style={{
+                        backgroundColor:
+                          index === slashIndex
+                            ? 'var(--accent-soft)'
+                            : 'transparent',
+                        color:
+                          index === slashIndex ? 'var(--accent)' : 'var(--ink)',
+                      }}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onMouseEnter={() => setSlashActive(index)}
+                      onClick={() => selectSlashItem(item)}
+                    >
+                      <span className="truncate font-medium">/{item.name}</span>
+                      {item.description && (
+                        <span
+                          className="truncate text-xs"
+                          style={{ color: 'var(--ink-muted)' }}
+                        >
+                          {item.description}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )
+            })}
           </div>
         )}
-        {mention !== null && suggestions.length > 0 && (
-          <div
-            className="absolute inset-x-0 bottom-full z-20 mb-[var(--space-1)] max-h-[280px] overflow-y-auto rounded-[var(--radius-md)] border p-[var(--space-1)] shadow-lg"
-            style={{
-              borderColor: 'var(--edge)',
-              backgroundColor: 'var(--surface)',
-              boxShadow: '0 8px 24px var(--shadow)',
-            }}
-            role="listbox"
-            aria-label="Workspace files"
-          >
-            {suggestions.map((path, index) => (
-              <button
-                key={path}
-                type="button"
-                role="option"
-                aria-selected={index === activeIndex}
-                className="block w-full truncate rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
-                style={{
-                  backgroundColor:
-                    index === activeIndex ? 'var(--accent-soft)' : 'transparent',
-                  color: index === activeIndex ? 'var(--accent)' : 'var(--ink)',
-                }}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => selectSuggestion(path)}
-              >
-                {path}
-              </button>
-            ))}
-          </div>
-        )}
+        {mention !== null &&
+          (suggestions.length > 0 || mentionSettled) && (
+            <div
+              ref={mentionMenuRef}
+              className="absolute inset-x-0 bottom-full z-20 mb-[var(--space-1)] max-h-[280px] overflow-y-auto rounded-[var(--radius-md)] border p-[var(--space-1)] shadow-lg"
+              style={{
+                borderColor: 'var(--edge)',
+                backgroundColor: 'var(--surface)',
+                boxShadow: '0 8px 24px var(--shadow)',
+              }}
+              role="listbox"
+              aria-label="Workspace files"
+            >
+              {suggestions.length > 0 ? (
+                suggestions.map((path, index) => (
+                  <button
+                    key={path}
+                    type="button"
+                    role="option"
+                    data-mention-index={index}
+                    aria-selected={index === activeIndex}
+                    className="block w-full truncate rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                    style={{
+                      backgroundColor:
+                        index === activeIndex
+                          ? 'var(--accent-soft)'
+                          : 'transparent',
+                      color:
+                        index === activeIndex ? 'var(--accent)' : 'var(--ink)',
+                    }}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => selectSuggestion(path)}
+                  >
+                    {path}
+                  </button>
+                ))
+              ) : (
+                <p
+                  role="status"
+                  className="px-[var(--space-2)] py-[var(--space-1)] text-sm"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  No workspace files found
+                </p>
+              )}
+            </div>
+          )}
         <textarea
           ref={textareaRef}
           className="max-h-[200px] w-full resize-none overflow-y-hidden border-0 bg-transparent p-0 text-base outline-none"

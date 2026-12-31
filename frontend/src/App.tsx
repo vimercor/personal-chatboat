@@ -20,7 +20,7 @@ import {
   listFolders,
   updateFolder,
 } from './api/folders'
-import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, getOpenCodeSession, getOpenCodeSkills, parseCommandDraft, searchWorkspaceFiles } from './api/opencode'
+import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, getOpenCodeSession, getOpenCodeSkills, parseCommandDraft, parseSkillDraft, searchWorkspaceFiles } from './api/opencode'
 import type { OpenCodeCommand, OpenCodeConfig, OpenCodeSkill, OpenCodeThreadInput } from './api/opencode'
 import { addProject, deleteProject, listProjects, renameProject, touchProject } from './api/projects'
 import { getTheme, updateTheme } from './api/settings'
@@ -681,10 +681,15 @@ export default function App() {
           void chat.runCommand(parsed.name, parsed.args)
           return
         }
+        const parsedSkill = parseSkillDraft(text, opencodeSkills)
+        if (parsedSkill) {
+          void chat.runSkill(parsedSkill.id, parsedSkill.args)
+          return
+        }
       }
       void chat.send(text)
     },
-    [activeThreadId, chat, engine, opencodeCommands],
+    [activeThreadId, chat, engine, opencodeCommands, opencodeSkills],
   )
 
   const handleSaveAgent = useCallback(
@@ -1104,7 +1109,6 @@ export default function App() {
                   : undefined
               }
               slashItems={slashItems}
-              onRunSkill={(id) => void chat.runSkill(id)}
               onCompact={
                 engine === 'opencode'
                   ? () => void chat.compact()

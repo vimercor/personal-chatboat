@@ -47,7 +47,7 @@ export interface UseChatResult {
   redoMessage: (messageId: number) => Promise<void>
   editMessage: (messageId: number, content: string) => Promise<void>
   runCommand: (name: string, text?: string) => Promise<void>
-  runSkill: (skillId: string) => Promise<void>
+  runSkill: (skillId: string, text?: string) => Promise<void>
   deleteMessage: (messageId: number) => Promise<void>
   replyPermission: (requestId: string, decision: PermissionDecision) => Promise<void>
   replyForm: (formId: string, answer: FormAnswer) => Promise<void>
@@ -460,25 +460,29 @@ export function useChat(
   )
 
   const runSkill = useCallback(
-    async (skillId: string) => {
+    async (skillId: string, text = '') => {
       if (isStreaming) return
       setError(null)
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
       controllerRef.current = controller
+      const trimmed = text.trim()
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now() - 1,
           thread_id: threadId,
           role: 'user',
-          content: `Skill: ${skillId}`,
+          content: trimmed ? `/${skillId} ${trimmed}` : `Skill: ${skillId}`,
           status: 'complete',
           created_at: new Date().toISOString(),
         },
       ])
-      await runStream(runOpenCodeSkill(threadId, skillId, controller.signal), threadId)
+      await runStream(
+        runOpenCodeSkill(threadId, skillId, text, controller.signal),
+        threadId,
+      )
       await finalize(threadId)
     },
     [finalize, isStreaming, runStream, threadId],

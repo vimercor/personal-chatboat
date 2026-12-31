@@ -393,6 +393,22 @@ describe('Composer at-file picker', () => {
     await userEvent.click(await screen.findByText('README.md'))
     expect((textarea as HTMLTextAreaElement).value).toBe('see @README.md ')
   })
+
+  it('shows an empty state when the workspace search returns no files', async () => {
+    render(
+      <PickerHarness
+        onSearchFiles={vi.fn().mockResolvedValue([])}
+        onSend={vi.fn()}
+      />,
+    )
+    const textarea = screen.getByLabelText('Message draft')
+    await userEvent.type(textarea, 'see @')
+    expect(await screen.findByText('No workspace files found')).toBeTruthy()
+    expect(screen.queryByRole('option')).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByText('No workspace files found')).toBeNull()
+    expect((textarea as HTMLTextAreaElement).value).toBe('see @')
+  })
 })
 
 const slashItems = [
@@ -402,12 +418,10 @@ const slashItems = [
 
 function SlashHarness({
   onSend,
-  onRunSkill,
   initialDraft = '',
   items = slashItems,
 }: {
   onSend: (text: string) => void
-  onRunSkill?: (skillId: string) => void
   initialDraft?: string
   items?: typeof slashItems
 }) {
@@ -421,7 +435,6 @@ function SlashHarness({
       onAgentClick={() => undefined}
       disabled={false}
       slashItems={items}
-      onRunSkill={onRunSkill}
     />
   )
 }
@@ -444,17 +457,58 @@ describe('Composer slash menu', () => {
     expect(screen.queryByRole('listbox', { name: 'Slash commands' })).toBeNull()
   })
 
-  it('selecting a skill row calls onRunSkill with its id and clears the draft', async () => {
+  it('selecting a skill inserts /skill-id into the draft so text can follow', async () => {
     const onSend = vi.fn()
-    const onRunSkill = vi.fn()
-    render(<SlashHarness onSend={onSend} onRunSkill={onRunSkill} />)
+    render(<SlashHarness onSend={onSend} />)
     const textarea = screen.getByLabelText('Message draft')
     await userEvent.type(textarea, '/rev')
-
     await userEvent.click(await screen.findByText('/review'))
-    expect(onRunSkill).toHaveBeenCalledWith('review')
-    expect((textarea as HTMLTextAreaElement).value).toBe('')
+    expect((textarea as HTMLTextAreaElement).value).toBe('/review ')
     expect(onSend).not.toHaveBeenCalled()
+    await userEvent.type(textarea, 'check this')
+    expect((textarea as HTMLTextAreaElement).value).toBe('/review check this')
+  })
+
+  it('separates commands and skills with headings and navigates across groups', async () => {
+    render(<SlashHarness onSend={vi.fn()} />)
+    const textarea = screen.getByLabelText('Message draft')
+    await userEvent.type(textarea, '/')
+    const listbox = await screen.findByRole('listbox', {
+      name: 'Slash commands',
+    })
+    expect(within(listbox).getByRole('heading', { name: 'Commands' })).toBeTruthy()
+    expect(within(listbox).getByRole('heading', { name: 'Skills' })).toBeTruthy()
+    await userEvent.keyboard('{ArrowDown}')
+    await userEvent.keyboard('{Enter}')
+    expect((textarea as HTMLTextAreaElement).value).toBe('/review ')
+  })
+
+  it('scrolls the active slash and mention option into view', async () => {
+    const scrollIntoView = vi.fn()
+    const original = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollIntoView
+    try {
+      render(<SlashHarness onSend={vi.fn()} />)
+      const textarea = screen.getByLabelText('Message draft')
+      await userEvent.type(textarea, '/')
+      await userEvent.keyboard('{ArrowDown}')
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+      scrollIntoView.mockClear()
+      cleanup()
+      render(
+        <PickerHarness
+          onSearchFiles={vi.fn().mockResolvedValue(['a.ts', 'b.ts'])}
+          onSend={vi.fn()}
+        />,
+      )
+      const picker = screen.getByLabelText('Message draft')
+      await userEvent.type(picker, '@')
+      await screen.findByText('a.ts')
+      await userEvent.keyboard('{ArrowDown}')
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original
+    }
   })
 
   it('ArrowDown and Tab navigate and select the highlighted row', async () => {

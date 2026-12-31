@@ -552,7 +552,36 @@ describe('useChat', () => {
       await result.current.runSkill('review')
     })
 
-    expect(runOpenCodeSkill).toHaveBeenCalledWith(1, 'review', expect.anything())
+    expect(runOpenCodeSkill).toHaveBeenCalledWith(
+      1,
+      'review',
+      '',
+      expect.anything(),
+    )
+  })
+
+  it('test_opencode_skill_sends_text_with_the_skill', async () => {
+    vi.mocked(runOpenCodeSkill).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+    vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
+
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.runSkill('review', 'fix this')
+    })
+
+    expect(runOpenCodeSkill).toHaveBeenCalledWith(
+      1,
+      'review',
+      'fix this',
+      expect.anything(),
+    )
   })
 
   it('test_opencode_delete_routes_to_delete_endpoint', async () => {

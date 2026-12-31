@@ -375,6 +375,22 @@ export function getOpenCodeSkills(): Promise<{ skills: OpenCodeSkill[] }> {
   return getJSON<{ skills: OpenCodeSkill[] }>('/api/opencode/skills')
 }
 
+/**
+ * Parses a composer draft of the form `/skill-id args` when `skill-id` is one
+ * of the known OpenCode skills. Unknown leading slashes (paths, prose) return
+ * null so they are sent as ordinary messages.
+ */
+export function parseSkillDraft(
+  text: string,
+  skills: { id: string }[],
+): { id: string; args: string } | null {
+  const match = /^\/([A-Za-z0-9:_-]+)(?:\s+([\s\S]*))?$/.exec(text.trim())
+  if (!match) return null
+  const id = match[1]
+  if (!skills.some((skill) => skill.id === id)) return null
+  return { id, args: (match[2] ?? '').trim() }
+}
+
 export function getOpenCodeSession(threadId: number): Promise<OpenCodeSession> {
   return getJSON<OpenCodeSession>(`/api/opencode/threads/${threadId}/session`)
 }
@@ -399,11 +415,12 @@ export function runOpenCodeCommand(
 export function runOpenCodeSkill(
   threadId: number,
   skillId: string,
+  text = '',
   signal?: AbortSignal,
 ): AsyncGenerator<ChatEvent> {
   return streamSSE(
     `/api/opencode/chat/${threadId}/skill`,
-    { skill_id: skillId },
+    { skill_id: skillId, text },
     signal,
   )
 }
