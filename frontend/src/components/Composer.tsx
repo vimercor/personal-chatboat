@@ -53,6 +53,8 @@ export interface ComposerProps {
   restoredDraft?: string | null
   /** Increment to move focus to the textarea (ignored on initial mount). */
   focusRequest?: number
+  /** Sent drafts for this thread, oldest first; browsed with ArrowUp/ArrowDown. */
+  inputHistory?: string[]
 }
 
 /** The fragment being typed after `@` (start is the index of the `@`). */
@@ -84,6 +86,7 @@ export function Composer({
   slashItems = [],
   restoredDraft,
   focusRequest,
+  inputHistory = [],
 }: ComposerProps) {
   const [enhancing, setEnhancing] = useState(false)
   const [original, setOriginal] = useState<string | null>(null)
@@ -95,6 +98,8 @@ export function Composer({
   const [slashActive, setSlashActive] = useState(0)
   const [slashDismissedFor, setSlashDismissedFor] = useState<string | null>(null)
   const [restoredDismissed, setRestoredDismissed] = useState(false)
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null)
+  const historyDraftRef = useRef('')
   /** Latest draft, so the async enhance resolution can detect mid-flight edits. */
   const draftRef = useRef(draft)
   draftRef.current = draft
@@ -196,6 +201,7 @@ export function Composer({
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
     const text = event.target.value
     onDraftChange(text)
+    setHistoryIndex(null)
     setSlashActive(0)
     if (onSearchFiles) {
       updateMention(text, event.target.selectionStart ?? text.length)
@@ -220,6 +226,8 @@ export function Composer({
     if (!text || disabled) return
     onSend(text)
     onDraftChange('')
+    setHistoryIndex(null)
+    historyDraftRef.current = ''
     setOriginal(null)
     setEnhanceError(null)
     closeMention()
@@ -316,6 +324,48 @@ export function Composer({
       event.preventDefault()
       closeMention()
       return
+    }
+    if (event.key === 'ArrowUp' && inputHistory.length > 0) {
+      const element = event.currentTarget
+      const caret = element.selectionStart ?? draft.length
+      const onFirstLine = !draft.slice(0, caret).includes('\n')
+      if (draft === '' || onFirstLine) {
+        if (historyIndex === null) {
+          historyDraftRef.current = draft
+          const nextIndex = inputHistory.length - 1
+          setHistoryIndex(nextIndex)
+          caretToEndRef.current = true
+          onDraftChange(inputHistory[nextIndex])
+          event.preventDefault()
+          return
+        }
+        if (historyIndex > 0) {
+          const nextIndex = historyIndex - 1
+          setHistoryIndex(nextIndex)
+          caretToEndRef.current = true
+          onDraftChange(inputHistory[nextIndex])
+          event.preventDefault()
+          return
+        }
+      }
+    }
+    if (event.key === 'ArrowDown' && historyIndex !== null) {
+      const element = event.currentTarget
+      const caret = element.selectionStart ?? draft.length
+      const onLastLine = !draft.slice(caret).includes('\n')
+      if (onLastLine) {
+        caretToEndRef.current = true
+        if (historyIndex < inputHistory.length - 1) {
+          const nextIndex = historyIndex + 1
+          setHistoryIndex(nextIndex)
+          onDraftChange(inputHistory[nextIndex])
+        } else {
+          setHistoryIndex(null)
+          onDraftChange(historyDraftRef.current)
+        }
+        event.preventDefault()
+        return
+      }
     }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()

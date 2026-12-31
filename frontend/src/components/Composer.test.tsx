@@ -448,6 +448,70 @@ function SlashHarness({
   )
 }
 
+function HistoryHarness({
+  history,
+  items,
+}: {
+  history: string[]
+  items?: typeof slashItems
+}) {
+  const [draft, setDraft] = useState('')
+  return (
+    <Composer
+      draft={draft}
+      onDraftChange={setDraft}
+      onSend={() => undefined}
+      agent={agent}
+      onAgentClick={() => undefined}
+      disabled={false}
+      slashItems={items}
+      inputHistory={history}
+    />
+  )
+}
+
+describe('Composer input history', () => {
+  it('recalls previous drafts with ArrowUp and restores the saved draft with ArrowDown', async () => {
+    render(<HistoryHarness history={['first', 'second']} />)
+    const textarea = screen.getByLabelText('Message draft') as HTMLTextAreaElement
+    await userEvent.type(textarea, 'draft')
+    await userEvent.keyboard('{ArrowUp}')
+    expect(textarea.value).toBe('second')
+    await userEvent.keyboard('{ArrowUp}')
+    expect(textarea.value).toBe('first')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(textarea.value).toBe('second')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(textarea.value).toBe('draft')
+  })
+
+  it('does not recall history when the caret is not on the first line and resets after typing', async () => {
+    render(<HistoryHarness history={['older']} />)
+    const textarea = screen.getByLabelText('Message draft') as HTMLTextAreaElement
+    await userEvent.type(textarea, 'line1{Shift>}{Enter}{/Shift}line2')
+    await userEvent.keyboard('{ArrowUp}')
+    expect(textarea.value).toBe('line1\nline2')
+    await userEvent.clear(textarea)
+    await userEvent.keyboard('{ArrowUp}')
+    expect(textarea.value).toBe('older')
+    await userEvent.type(textarea, '!')
+    expect(textarea.value).toBe('older!')
+    await userEvent.keyboard('{ArrowUp}')
+    expect(textarea.value).toBe('older')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(textarea.value).toBe('older!')
+  })
+
+  it('lets the slash menu take precedence over history navigation', async () => {
+    render(<HistoryHarness history={['older']} items={slashItems} />)
+    const textarea = screen.getByLabelText('Message draft') as HTMLTextAreaElement
+    await userEvent.type(textarea, '/')
+    await screen.findByRole('listbox', { name: 'Slash commands' })
+    await userEvent.keyboard('{ArrowDown}')
+    expect(textarea.value).toBe('/')
+  })
+})
+
 describe('Composer slash menu', () => {
   it('typing /in shows commands and Enter inserts the command without sending', async () => {
     const onSend = vi.fn()

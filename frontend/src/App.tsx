@@ -32,6 +32,7 @@ import {
 } from './lib/themes'
 import { dropThreadBuffers, hasDirtyBuffers } from './lib/editBuffers'
 import { readDrafts, setDraft, writeDrafts, type DraftMap } from './lib/drafts'
+import { appendInputHistory, readInputHistory } from './lib/inputHistory'
 import {
   applyFontSize,
   readFontSize,
@@ -159,6 +160,14 @@ export default function App() {
     readRecent(),
   )
   const activeThreadId = view.kind === 'session' ? view.threadId : null
+  const [inputHistory, setInputHistory] = useState<string[]>(() =>
+    activeThreadId === null ? [] : readInputHistory(activeThreadId),
+  )
+  useEffect(() => {
+    setInputHistory(
+      activeThreadId === null ? [] : readInputHistory(activeThreadId),
+    )
+  }, [activeThreadId])
   const [paneLayout, setPaneLayout] = useState<PaneLayout>(() => readPaneLayout())
   const [openRequest, setOpenRequest] = useState<OpenFileRequest | null>(null)
   const openRequestSeqRef = useRef(0)
@@ -671,6 +680,7 @@ export default function App() {
   const handleSend = useCallback(
     (text: string) => {
       if (activeThreadId === null) return
+      setInputHistory(appendInputHistory(activeThreadId, text))
       if (engine === 'opencode') {
         if (text.trim().toLowerCase() === '/compact') {
           void chat.compact()
@@ -1089,12 +1099,13 @@ export default function App() {
               />
             </>
           )}
-          <div className="px-[var(--space-6)] pb-[var(--space-3)] max-md:px-[var(--space-3)]">
+          <div className="px-[var(--space-6)] pb-[var(--space-6)] max-md:px-[var(--space-3)]">
             <Composer
               key={activeThreadId ?? 'new'}
               draft={draft}
               onDraftChange={handleDraftChange}
               onSend={handleSend}
+              inputHistory={inputHistory}
               restoredDraft={restoredDraft}
               focusRequest={composerFocusRequest}
               agent={activeAgent}

@@ -9,6 +9,7 @@ import { Composer } from './components/Composer'
 import { ApiError } from './api/client'
 import { bufferFromServer, clearBuffers, writeBuffer } from './lib/editBuffers'
 import { readDrafts } from './lib/drafts'
+import { readInputHistory } from './lib/inputHistory'
 import { STARTERS } from './lib/starters'
 import type { Agent, ChatEvent, Message, Thread } from './types'
 
@@ -1771,6 +1772,26 @@ describe('App', () => {
     expect(JSON.parse(localStorage.getItem('chatbot.drafts')!)).toEqual({
       '11': 'second',
     })
+  })
+
+  it('records sent drafts in per-thread input history and recalls them with ArrowUp', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { streamChat } = await import('./api/chat')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    vi.mocked(streamChat).mockImplementation(async function* () {})
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+    await userEvent.type(box, 'hello')
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(''))
+    expect(readInputHistory(10)).toEqual(['hello'])
+    await userEvent.keyboard('{ArrowUp}')
+    expect((box as HTMLTextAreaElement).value).toBe('hello')
   })
 
   it('test_typing_in_the_composer_persists_the_draft', async () => {
