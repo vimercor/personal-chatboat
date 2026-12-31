@@ -15,7 +15,7 @@ import pydantic
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app.api.runs import run_response, start_run
+from app.api.runs import reject_if_busy, run_response, start_run
 from app.db import get_db
 from app.models import OpenCodeThreadCreate, Thread
 from app.providers import opencode
@@ -250,6 +250,12 @@ class FormCancelRequest(pydantic.BaseModel):
 
 class OpenCodeRedoRequest(pydantic.BaseModel):
     """Redo an OpenCode reply, keyed by its local assistant message id."""
+
+    message_id: int
+
+
+class OpenCodeContinueRequest(pydantic.BaseModel):
+    """Body for continuing a stopped reply."""
 
     message_id: int
 
@@ -1206,6 +1212,40 @@ async def compact_session(
         thread_id,
         lambda own, run_id: opencode_chat.compact_run(own, thread_id, run_id=run_id),
         terminal_events=run_manager.COMPACTION_TERMINAL_EVENTS,
+    )
+
+
+@router.post("/chat/{thread_id}/continue")
+async def continue_reply(
+    thread_id: int, body: OpenCodeContinueRequest, request: Request, conn: Conn
+) -> StreamingResponse:
+    """Continue a stopped OpenCode reply with a follow-up turn."""
+    try:
+        opencode_chat.validate_continue_target(conn, thread_id, body.message_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RevertTargetError as exc:
+        # A live run is what makes its own target look uncontinuable.
+        reject_if_busy(thread_id)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    # Fail fast when the local server is down, before opening the SSE stream.
+    try:
+        await opencode.info()
+    except opencode.OpenCodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+    return await _start(
+        request,
+        conn,
+        thread_id,
+        lambda own, run_id: opencode_chat.continue_run(
+            own, thread_id, body.message_id, run_id=run_id
+        ),
     )
 
 

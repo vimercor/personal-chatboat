@@ -111,6 +111,10 @@ class RedoTargetNotFoundError(Exception):
     """No assistant message exists with the requested id; redo cannot start."""
 
 
+class ContinueNotAllowedError(Exception):
+    """The reply did not stop early, or the conversation has moved past it."""
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -276,6 +280,30 @@ def _briefing_message(
     return {"role": "system", "content": f"{BRIEFING_PREAMBLE}\n\n{row[0]}"}
 
 
+def _system_messages(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    agent: sqlite3.Row,
+    data_dir: Path,
+    include_tools: bool,
+) -> list[dict[str, str]]:
+    """The system blocks that precede the history: prompt, guardrails, memory."""
+    system: list[dict[str, str]] = [
+        {"role": "system", "content": agent["system_prompt"]}
+    ]
+    if not agent["system"]:
+        guardrails = (agent["guardrails"] or "").strip()
+        if guardrails:
+            system.append({"role": "system", "content": guardrails})
+        system.extend(_memory_messages(conn, thread_id, agent, data_dir))
+        briefing = _briefing_message(conn, thread_id)
+        if briefing:
+            system.append(briefing)
+        if include_tools and (agent["memory_key"] or ""):
+            system.append({"role": "system", "content": MEMORY_GUIDANCE})
+    return system
+
+
 def _provider_messages(
     conn: sqlite3.Connection,
     thread_id: int,
@@ -299,19 +327,7 @@ def _provider_messages(
     if data_dir is None:
         data_dir = settings.app_data_dir
 
-    system: list[dict[str, str]] = [
-        {"role": "system", "content": agent["system_prompt"]}
-    ]
-    if not agent["system"]:
-        guardrails = (agent["guardrails"] or "").strip()
-        if guardrails:
-            system.append({"role": "system", "content": guardrails})
-        system.extend(_memory_messages(conn, thread_id, agent, data_dir))
-        briefing = _briefing_message(conn, thread_id)
-        if briefing:
-            system.append(briefing)
-        if include_tools and (agent["memory_key"] or ""):
-            system.append({"role": "system", "content": MEMORY_GUIDANCE})
+    system = _system_messages(conn, thread_id, agent, data_dir, include_tools)
 
     # Whitelist, never pass-through: the ``context`` briefing reaches the model
     # as the system block above, never as a replayed turn, and an unexpected
@@ -783,6 +799,131 @@ async def stream_run(
         raise
     except Exception as exc:
         # Unexpected bug mid-stream: mark failed and surface RUN_ERROR.
+        finish("failed")
+        yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
+        raise
+
+
+def validate_continue_target(
+    conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
+) -> sqlite3.Row:
+    """Return the stopped reply, or raise unless it can be continued."""
+    if is_opencode_thread(conn, thread_id):
+        raise ValueError("Thread is OpenCode-backed; use the OpenCode chat endpoint.")
+    row = conn.execute(
+        "SELECT id, content, status FROM messages"
+        " WHERE id = ? AND thread_id = ? AND role = 'assistant'",
+        (assistant_message_id, thread_id),
+    ).fetchone()
+    if row is None:
+        raise RedoTargetNotFoundError(
+            f"Assistant message {assistant_message_id} does not exist in thread {thread_id}."
+        )
+    if row["status"] not in ("interrupted", "failed"):
+        raise ContinueNotAllowedError("Only a stopped or failed reply can be continued.")
+    later = conn.execute(
+        "SELECT 1 FROM messages"
+        " WHERE thread_id = ? AND id > ? AND role != 'context' LIMIT 1",
+        (thread_id, assistant_message_id),
+    ).fetchone()
+    if later is not None:
+        raise ContinueNotAllowedError("Only the last reply can be continued.")
+    return row
+
+
+async def continue_run(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    assistant_message_id: int,
+    *,
+    run_id: str | None = None,
+) -> AsyncIterator[dict]:
+    """Resume a stopped reply in its own row, prefilled with what it already said."""
+    content = validate_continue_target(conn, thread_id, assistant_message_id)["content"]
+    agent = _agent_of(conn, get_thread(conn, thread_id).agent_id)
+    messages = _system_messages(
+        conn, thread_id, agent, settings.app_data_dir, include_tools=False
+    )
+    messages.extend(
+        {"role": message.role, "content": message.content}
+        for message in get_messages(conn, thread_id)
+        if message.id < assistant_message_id
+        and message.status == "complete"
+        and message.role in ("user", "assistant")
+    )
+    if content.strip():
+        messages.append({"role": "assistant", "content": content})
+
+    base = {"runId": run_id or uuid.uuid4().hex, "threadId": thread_id}
+    started_at = _utc_now()
+    started_mono = time.monotonic()
+    first_token_mono: float | None = None
+    conn.execute(
+        "UPDATE messages SET status = 'streaming', started_at = ?, finished_at = NULL,"
+        " first_token_ms = NULL, duration_ms = NULL WHERE id = ?",
+        (started_at, assistant_message_id),
+    )
+    conn.commit()
+
+    def finish(status: str) -> dict[str, object]:
+        return _finish_message(
+            conn,
+            assistant_message_id,
+            content,
+            status,
+            started_mono=started_mono,
+            first_token_mono=first_token_mono,
+        )
+
+    try:
+        yield {**base, "type": "RUN_STARTED"}
+        yield {
+            **base,
+            "type": "TEXT_MESSAGE_START",
+            "messageId": assistant_message_id,
+            "startedAt": started_at,
+        }
+        if content:
+            # A replaying viewer resets the row on START; give it the partial back.
+            yield {
+                **base,
+                "type": "TEXT_MESSAGE_REPLACE",
+                "messageId": assistant_message_id,
+                "text": content,
+            }
+        async for event in openrouter.stream_chat(
+            messages, agent["model"], api_key=app_settings.get_openrouter_key(conn)
+        ):
+            if isinstance(event, TextDelta):
+                if first_token_mono is None:
+                    first_token_mono = time.monotonic()
+                content += event.text
+                _update_message(conn, assistant_message_id, content, "streaming")
+                yield {
+                    **base,
+                    "type": "TEXT_MESSAGE_CONTENT",
+                    "messageId": assistant_message_id,
+                    "delta": event.text,
+                }
+        timing = finish("complete")
+        try:
+            mark_pending(conn, thread_id)
+        except Exception:
+            log.exception("could not mark thread %s pending for a note", thread_id)
+        yield {
+            **base,
+            "type": "TEXT_MESSAGE_END",
+            "messageId": assistant_message_id,
+            **timing,
+        }
+        yield {**base, "type": "RUN_FINISHED"}
+    except openrouter.ProviderError as exc:
+        finish("failed")
+        yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
+    except (GeneratorExit, asyncio.CancelledError):
+        finish("interrupted")
+        raise
+    except Exception as exc:
         finish("failed")
         yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
         raise

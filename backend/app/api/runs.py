@@ -10,6 +10,8 @@ from app.services import run_manager
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
+_BUSY = "A run is already active for this thread."
+
 
 def run_response(run: run_manager.Run, after: int = 0) -> StreamingResponse:
     """Stream a run's events; closing the response leaves the run going."""
@@ -45,8 +47,15 @@ async def start_run(
     except run_manager.RunConflictError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A run is already active for this thread.",
+            detail=_BUSY,
         ) from exc
+
+
+def reject_if_busy(thread_id: int) -> None:
+    """Answer 409 while the thread has a run, for routes a live run invalidates."""
+    run = run_manager.manager.for_thread(thread_id)
+    if run is not None and run["status"] == "running":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_BUSY)
 
 
 def _require(run_id: str) -> run_manager.Run:

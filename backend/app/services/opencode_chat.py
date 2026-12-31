@@ -25,6 +25,10 @@ from app.services.threads import maybe_autotitle
 # cancel the HTTP request before OpenCode acknowledges the stop.
 _BACKGROUND_TASKS: set[asyncio.Task[None]] = set()
 
+CONTINUE_PROMPT = (
+    "Continue from where you stopped. Do not repeat what was already written."
+)
+
 
 def _utc_now() -> str:
     from datetime import UTC, datetime
@@ -904,6 +908,45 @@ def validate_redo_target(
     preceding = _preceding_user(conn, thread_id, assistant_message_id)
     if preceding is None:
         raise RevertTargetError("No preceding user message to replay.")
+
+
+def validate_continue_target(
+    conn: sqlite3.Connection, thread_id: int, message_id: int
+) -> None:
+    """Raise unless *message_id* is the stopped reply that ends this thread."""
+    validate_chat(conn, thread_id)
+    row = conn.execute(
+        "SELECT status FROM messages"
+        " WHERE id = ? AND thread_id = ? AND role = 'assistant'",
+        (message_id, thread_id),
+    ).fetchone()
+    if row is None or row["status"] not in ("interrupted", "failed"):
+        raise RevertTargetError(
+            "Continue target must be a stopped or failed reply in this thread."
+        )
+    later = conn.execute(
+        "SELECT 1 FROM messages"
+        " WHERE thread_id = ? AND id > ? AND role != 'context' LIMIT 1",
+        (thread_id, message_id),
+    ).fetchone()
+    if later is not None:
+        raise RevertTargetError("Only the last reply can be continued.")
+
+
+async def continue_run(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    message_id: int,
+    *,
+    run_id: str | None = None,
+) -> AsyncIterator[dict]:
+    """Ask the session to carry on, as a new turn after the stopped reply."""
+    validate_continue_target(conn, thread_id, message_id)
+    async with aclosing(
+        stream_run(conn, thread_id, CONTINUE_PROMPT, run_id=run_id)
+    ) as stream:
+        async for event in stream:
+            yield event
 
 
 async def delete_from(

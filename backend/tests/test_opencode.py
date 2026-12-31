@@ -4040,3 +4040,92 @@ def test_abort_persists_message_timing(
     assert row["finished_at"] is not None
     assert row["duration_ms"] == 0
     assert row["first_token_ms"] is None
+
+
+def test_continue_sends_continuation_prompt_and_streams_new_turn(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    opencode_chat._insert_message(conn, thread["id"], "user", "hello", "complete")
+    assistant_id = opencode_chat._insert_message(
+        conn, thread["id"], "assistant", "partial", "interrupted"
+    )
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Hi!"))
+    )
+
+    response = client.post(
+        f"/api/opencode/chat/{thread['id']}/continue",
+        json={"message_id": assistant_id},
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: RUN_FINISHED" in response.text
+    assert calls["prompts"] == [("ses_test", opencode_chat.CONTINUE_PROMPT)]
+    assert calls["reverts"] == []
+    rows = conn.execute(
+        "SELECT role, content, status FROM messages WHERE thread_id = ? ORDER BY id",
+        (thread["id"],),
+    ).fetchall()
+    assert [tuple(row) for row in rows] == [
+        ("user", "hello", "complete"),
+        ("assistant", "partial", "interrupted"),
+        ("user", opencode_chat.CONTINUE_PROMPT, "complete"),
+        ("assistant", "Hi!", "complete"),
+    ]
+
+
+@pytest.mark.parametrize("case", ["complete", "not_last", "unknown", "user_row"])
+def test_continue_rejects_invalid_targets(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, case: str
+) -> None:
+    thread = _create_thread(client)
+    user_id = opencode_chat._insert_message(
+        conn, thread["id"], "user", "hello", "complete"
+    )
+    target = opencode_chat._insert_message(
+        conn,
+        thread["id"],
+        "assistant",
+        "partial",
+        "complete" if case == "complete" else "failed",
+    )
+    if case == "not_last":
+        opencode_chat._insert_message(conn, thread["id"], "user", "next", "complete")
+    target = {"unknown": 9999, "user_row": user_id}.get(case, target)
+
+    response = client.post(
+        f"/api/opencode/chat/{thread['id']}/continue", json={"message_id": target}
+    )
+
+    assert response.status_code == 400, response.text
+    assert calls["prompts"] == []
+
+
+def test_continue_unknown_thread_and_server_down(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    missing = client.post("/api/opencode/chat/999/continue", json={"message_id": 1})
+    assert missing.status_code == 404
+
+    thread = _create_thread(client)
+    target = opencode_chat._insert_message(
+        conn, thread["id"], "assistant", "partial", "interrupted"
+    )
+
+    async def down():
+        raise opencode.OpenCodeError("server down")
+
+    monkeypatch.setattr(opencode, "info", down)
+    response = client.post(
+        f"/api/opencode/chat/{thread['id']}/continue", json={"message_id": target}
+    )
+
+    assert response.status_code == 503
+    count = conn.execute(
+        "SELECT COUNT(*) FROM messages WHERE thread_id = ?", (thread["id"],)
+    ).fetchone()[0]
+    assert count == 1

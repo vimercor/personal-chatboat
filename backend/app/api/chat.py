@@ -8,11 +8,12 @@ import pydantic
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
-from app.api.runs import run_response, start_run
+from app.api.runs import reject_if_busy, run_response, start_run
 from app.db import get_db
 from app.services import chat as chat_service
 from app.services import run_manager
 from app.services.chat import (
+    ContinueNotAllowedError,
     EmptyMessageError,
     RedoTargetNotFoundError,
     ThreadNotFoundError,
@@ -32,6 +33,12 @@ class ChatRequest(pydantic.BaseModel):
 
 class RedoRequest(pydantic.BaseModel):
     """Body for redoing an assistant reply; only the thread id is needed."""
+
+    thread_id: int
+
+
+class ContinueRequest(pydantic.BaseModel):
+    """Body for continuing a stopped reply; only the thread id is needed."""
 
     thread_id: int
 
@@ -101,6 +108,31 @@ async def redo_reply(
         conn,
         body.thread_id,
         lambda own, run_id: chat_service.regenerate(
+            own, body.thread_id, assistant_message_id, run_id=run_id
+        ),
+    )
+
+
+@router.post("/{assistant_message_id}/continue")
+async def continue_reply(
+    assistant_message_id: int, body: ContinueRequest, request: Request, conn: Conn
+) -> StreamingResponse:
+    try:
+        chat_service.validate_continue_target(conn, body.thread_id, assistant_message_id)
+    except RedoTargetNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ContinueNotAllowedError as exc:
+        # A live run is what makes its own target look uncontinuable.
+        reject_if_busy(body.thread_id)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    return await _start(
+        request,
+        conn,
+        body.thread_id,
+        lambda own, run_id: chat_service.continue_run(
             own, body.thread_id, assistant_message_id, run_id=run_id
         ),
     )
