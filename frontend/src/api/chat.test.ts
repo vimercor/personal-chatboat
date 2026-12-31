@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { createSSEParser } from './chat'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { createSSEParser, parseSSEBlock, streamSSEGet } from './chat'
 import type { ChatEvent } from '../types'
 
 /** Feed chunks through ONE parser instance, as the real stream reader would. */
@@ -165,5 +165,72 @@ describe('SSE chunk parser', () => {
       },
       { type: 'SUBAGENT_END', subagentId: 'ses_c', status: 'success' },
     ])
+  })
+})
+
+describe('SSE ids', () => {
+  it('adds seq from an id line without an id key', () => {
+    const ev = parseSSEBlock('id: 7\nevent: RUN_STARTED\ndata: {"runId":"r1","threadId":1}')
+    expect(ev).toEqual({ type: 'RUN_STARTED', runId: 'r1', threadId: 1, seq: 7 })
+    expect(ev).not.toHaveProperty('id')
+  })
+
+  it('adds seq to RUN_ERROR events', () => {
+    expect(parseSSEBlock('id: 3\nevent: RUN_ERROR\ndata: {"message":"boom"}')).toStrictEqual({
+      type: 'RUN_ERROR',
+      message: 'boom',
+      seq: 3,
+    })
+  })
+
+  it('omits seq without a positive integer id', () => {
+    for (const idLine of ['', 'id: 0\n', 'id: -1\n', 'id: 1.5\n', 'id: abc\n', 'id:\n']) {
+      const ev = parseSSEBlock(`${idLine}event: REASONING_START\ndata: {}`)
+      expect(ev).toStrictEqual({ type: 'REASONING_START' })
+    }
+  })
+
+  it('gives each event in a multi-event chunk its own seq', () => {
+    const evs = events([
+      'id: 1\nevent: REASONING_START\ndata: {}\n\nid: 2\nevent: REASONING_END\ndata: {}\n\n' +
+        'event: RUN_FINISHED\ndata: {}\n\nid: 4\nevent: RUN_FINISHED\ndata: {}',
+    ])
+    expect(evs.map((ev) => ev.seq)).toEqual([1, 2, undefined, 4])
+  })
+})
+
+describe('streamSSEGet', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('GETs an event stream and yields parsed events', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response('id: 1\nevent: RUN_FINISHED\ndata: {"runId":"r"}\n\n'))
+    vi.stubGlobal('fetch', fetchMock)
+    const signal = new AbortController().signal
+
+    const out: ChatEvent[] = []
+    for await (const ev of streamSSEGet('/api/x', signal)) out.push(ev)
+
+    expect(out).toEqual([{ type: 'RUN_FINISHED', runId: 'r', seq: 1 }])
+    expect(fetchMock).toHaveBeenCalledWith('/api/x', {
+      method: 'GET',
+      headers: { Accept: 'text/event-stream' },
+      signal,
+    })
+  })
+
+  it('throws the server detail on an error response', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('{"detail":"Run not found."}', { status: 404 }),
+      ),
+    )
+    await expect(streamSSEGet('/api/x').next()).rejects.toThrow(
+      'chat stream failed: Run not found.',
+    )
   })
 })

@@ -171,8 +171,7 @@ export interface FormRequest {
   answer?: FormAnswer | null
 }
 
-/** AG-UI-style SSE events emitted by /api/chat and its redo endpoint. */
-export type ChatEvent =
+type ChatEventPayload =
   | { type: 'RUN_STARTED'; runId: string; threadId?: number }
   | { type: 'TEXT_MESSAGE_START'; messageId: number }
   | { type: 'TEXT_MESSAGE_CONTENT'; messageId: number; delta: string }
@@ -238,3 +237,9 @@ export type ChatEvent =
   | { type: 'USAGE_UPDATED'; cost?: number | null; tokens?: unknown }
   | { type: 'RUN_FINISHED'; runId?: string }
   | { type: 'RUN_ERROR'; message: string }
+
+/**
+ * AG-UI-style SSE events emitted by /api/chat and its redo endpoint. `seq` is
+ * the SSE id, used to resume a run's event stream.
+ */
+export type ChatEvent = ChatEventPayload & { seq?: number }

@@ -32,14 +32,17 @@ const KNOWN_EVENTS = new Set([
 /**
  * Parse one SSE event block (the text between blank lines) into a ChatEvent.
  * Lines are split on LF; returns null for empty blocks or event types we
- * don't recognize.
+ * don't recognize. A positive integer `id:` line becomes `seq`.
  */
 export function parseSSEBlock(block: string): ChatEvent | null {
   let eventType = ''
+  let id = ''
   const dataLines: string[] = []
   for (const line of block.split('\n')) {
     if (line.startsWith('event:')) {
       eventType = line.slice(6).trim()
+    } else if (line.startsWith('id:')) {
+      id = line.slice(3).trim()
     } else if (line.startsWith('data:')) {
       dataLines.push(line.slice(5).replace(/^ /, ''))
     }
@@ -55,13 +58,15 @@ export function parseSSEBlock(block: string): ChatEvent | null {
     }
   }
 
+  const seq = /^\d+$/.test(id) && Number(id) > 0 ? { seq: Number(id) } : {}
+
   if (eventType === 'RUN_ERROR') {
     const message =
       typeof payload.message === 'string' ? payload.message : 'Unknown error'
-    return { type: 'RUN_ERROR', message }
+    return { type: 'RUN_ERROR', message, ...seq }
   }
 
-  const ev = { type: eventType, ...payload } as ChatEvent
+  const ev = { type: eventType, ...payload, ...seq } as ChatEvent
   return ev
 }
 
@@ -113,7 +118,23 @@ export async function* streamSSE(
     body: JSON.stringify(body),
     signal,
   })
+  yield* readSSE(response)
+}
 
+/** Like streamSSE, for GET endpoints such as run event replay. */
+export async function* streamSSEGet(
+  path: string,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  const response = await fetch(path, {
+    method: 'GET',
+    headers: { Accept: 'text/event-stream' },
+    signal,
+  })
+  yield* readSSE(response)
+}
+
+async function* readSSE(response: Response): AsyncGenerator<ChatEvent> {
   if (!response.ok) {
     let detail = `HTTP ${response.status}`
     try {
