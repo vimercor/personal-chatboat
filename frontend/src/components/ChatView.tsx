@@ -667,7 +667,7 @@ function ReasoningEffort({
     >
       <span style={{ color: 'var(--ink-faint)' }}>Effort</span>
       <div
-        className="inline-flex flex-wrap items-center gap-[var(--space-1)] rounded-[var(--radius-md)] border p-[var(--space-1)]"
+        className="inline-flex flex-wrap items-center gap-[var(--space-1)] rounded-full border p-[var(--space-1)]"
         style={{
           borderColor: 'var(--edge)',
           backgroundColor: 'var(--surface)',
@@ -681,7 +681,7 @@ function ReasoningEffort({
               type="button"
               aria-pressed={active}
               disabled={disabled}
-              className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-full px-[var(--space-2)] py-[var(--space-1)] text-xs disabled:cursor-not-allowed disabled:opacity-40"
               style={{
                 backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
                 color: active ? 'var(--accent)' : 'var(--ink-muted)',
