@@ -143,7 +143,9 @@ async function* readSSE(response: Response): AsyncGenerator<ChatEvent> {
     } catch {
       // keep generic message
     }
-    throw new Error(`chat stream failed: ${detail}`)
+    throw Object.assign(new Error(`chat stream failed: ${detail}`), {
+      status: response.status,
+    })
   }
 
   if (!response.body) {

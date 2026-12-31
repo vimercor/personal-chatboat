@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   abortRun,
   followRunEvents,
+  getRun,
   getThreadRun,
   listActiveRuns,
   streamRunEvents,
@@ -27,6 +28,8 @@ function json(body: unknown): Response {
 function delta(seq: number, text = 'x'): ChatEvent {
   return { type: 'TEXT_MESSAGE_CONTENT', messageId: 1, delta: text, seq }
 }
+
+const stillRunning = () => Promise.resolve(RUN)
 
 const FINISHED: ChatEvent = { type: 'RUN_FINISHED', runId: 'r1', seq: 9 }
 
@@ -102,6 +105,20 @@ describe('run requests', () => {
       '/api/runs/r1/abort',
       expect.objectContaining({ method: 'POST', body: '{}' }),
     )
+  })
+
+  it('gets one run, or null when it is unknown', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json(RUN))
+      .mockResolvedValueOnce(new Response('{"detail":"Run not found."}', { status: 404 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 500 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(getRun('r1')).resolves.toEqual(RUN)
+    await expect(getRun('r2')).resolves.toBeNull()
+    await expect(getRun('r3')).rejects.toMatchObject({ status: 500 })
+    expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/runs/r1', undefined)
   })
 
   it('streams run events after a sequence number', async () => {
@@ -184,12 +201,135 @@ describe('followRunEvents', () => {
   it('treats a clean EOF without a terminal event as a disconnect', async () => {
     const stream = scripted([{ events: [delta(4)] }, { events: [FINISHED] }])
 
-    const { log, delay, error } = await follow({ stream })
+    const { log, delay, error } = await follow({ stream, getRun: stillRunning })
 
     expect(error).toBeUndefined()
     expect(stream.mock.calls.map((call) => call[1])).toEqual([0, 4])
     expect(log).toEqual(['connected', 'event:4', 'reconnecting', 'connected', 'event:9'])
     expect(delay).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries from the cursor after EOF while the run is still running', async () => {
+    const stream = scripted([{ events: [delta(4)] }, {}, { events: [FINISHED] }])
+    const lookup = vi.fn(stillRunning)
+
+    const { log, error } = await follow({ stream, getRun: lookup })
+
+    expect(error).toBeUndefined()
+    expect(lookup.mock.calls).toEqual([['r1'], ['r1']])
+    expect(stream.mock.calls.map((call) => call[1])).toEqual([0, 4, 4])
+    expect(log).toEqual([
+      'connected', 'event:4', 'reconnecting', 'reconnecting', 'connected', 'event:9',
+    ])
+  })
+
+  it.each(['interrupted', 'error', 'finished'] as const)(
+    'returns after EOF when the run is %s',
+    async (status) => {
+      const stream = scripted([{}])
+
+      const { log, delay, error } = await follow({
+        stream,
+        getRun: () => Promise.resolve({ ...RUN, status }),
+      })
+
+      expect(error).toBeUndefined()
+      expect(stream).toHaveBeenCalledTimes(1)
+      expect(delay).not.toHaveBeenCalled()
+      expect(log).toEqual([])
+    },
+  )
+
+  it('returns after EOF when the run is gone', async () => {
+    const stream = scripted([{}])
+
+    const { log, delay, error } = await follow({ stream, getRun: () => Promise.resolve(null) })
+
+    expect(error).toBeUndefined()
+    expect(stream).toHaveBeenCalledTimes(1)
+    expect(delay).not.toHaveBeenCalled()
+    expect(log).toEqual([])
+  })
+
+  it.each([400, 404, 410])('returns without retrying on HTTP %i', async (status) => {
+    const stream = scripted([{ error: Object.assign(new Error('gone'), { status }) }])
+
+    const { log, delay, error } = await follow({ stream })
+
+    expect(error).toBeUndefined()
+    expect(stream).toHaveBeenCalledTimes(1)
+    expect(delay).not.toHaveBeenCalled()
+    expect(log).toEqual([])
+  })
+
+  it.each([408, 429, 503])('retries on HTTP %i', async (status) => {
+    const stream = scripted([
+      { error: Object.assign(new Error('later'), { status }) },
+      { events: [FINISHED] },
+    ])
+
+    const { log, error } = await follow({ stream })
+
+    expect(error).toBeUndefined()
+    expect(log).toEqual(['reconnecting', 'connected', 'event:9'])
+  })
+
+  it('stops on a 404 from the default run stream', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response('{"detail":"Run not found."}', { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { delay, error } = await follow({})
+
+    expect(error).toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(delay).not.toHaveBeenCalled()
+  })
+
+  it('looks the run up with the real getRun by default', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(''))
+      .mockResolvedValueOnce(json({ ...RUN, status: 'interrupted' }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { delay, error } = await follow({})
+
+    expect(error).toBeUndefined()
+    expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/runs/r1', undefined)
+    expect(delay).not.toHaveBeenCalled()
+  })
+
+  it('retries when the run lookup fails', async () => {
+    const stream = scripted([{}, { events: [FINISHED] }])
+
+    const { log, error } = await follow({
+      stream,
+      getRun: () => Promise.reject(new TypeError('offline')),
+    })
+
+    expect(error).toBeUndefined()
+    expect(log).toEqual(['reconnecting', 'connected', 'event:9'])
+  })
+
+  it('returns at once when aborted while the run lookup is pending', async () => {
+    const controller = new AbortController()
+    const stream = scripted([{}])
+    const lookup = vi.fn(() => new Promise<ActiveRun | null>(() => {}))
+    const delay = vi.fn().mockResolvedValue(undefined)
+    const next = followRunEvents('r1', 0, controller.signal, {
+      stream,
+      getRun: lookup,
+      delay,
+    }).next()
+
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalled())
+    controller.abort()
+
+    await expect(next).resolves.toEqual({ done: true, value: undefined })
+    expect(stream).toHaveBeenCalledTimes(1)
+    expect(delay).not.toHaveBeenCalled()
   })
 
   it('gives up after maxRetries with exponential backoff and rethrows', async () => {
@@ -209,6 +349,7 @@ describe('followRunEvents', () => {
 
     const { delay, error } = await follow({
       stream,
+      getRun: stillRunning,
       maxRetries: 2,
       retryDelayMs: (attempt) => attempt + 1,
     })

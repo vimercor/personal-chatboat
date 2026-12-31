@@ -229,8 +229,9 @@ describe('streamSSEGet', () => {
         new Response('{"detail":"Run not found."}', { status: 404 }),
       ),
     )
-    await expect(streamSSEGet('/api/x').next()).rejects.toThrow(
-      'chat stream failed: Run not found.',
-    )
+    await expect(streamSSEGet('/api/x').next()).rejects.toMatchObject({
+      message: 'chat stream failed: Run not found.',
+      status: 404,
+    })
   })
 })
