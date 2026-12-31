@@ -643,6 +643,60 @@ function PillMenu({
   )
 }
 
+/**
+ * Reasoning-effort segmented control, separate from the model picker (mirrors
+ * the assistant-ui reasoning-effort element: one aria-pressed button per
+ * level, rendered in order). `key: ''` is the model's default effort.
+ */
+function ReasoningEffort({
+  levels,
+  selected,
+  disabled,
+  onSelect,
+}: {
+  levels: { key: string; label: string }[]
+  selected: string
+  disabled: boolean
+  onSelect: (key: string) => void
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="Reasoning effort"
+      className="inline-flex flex-wrap items-center gap-[var(--space-1)] text-xs"
+    >
+      <span style={{ color: 'var(--ink-faint)' }}>Effort</span>
+      <div
+        className="inline-flex flex-wrap items-center gap-[var(--space-1)] rounded-[var(--radius-md)] border p-[var(--space-1)]"
+        style={{
+          borderColor: 'var(--edge)',
+          backgroundColor: 'var(--surface)',
+        }}
+      >
+        {levels.map((level) => {
+          const active = level.key === selected
+          return (
+            <button
+              key={level.key || '__default'}
+              type="button"
+              aria-pressed={active}
+              disabled={disabled}
+              className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs disabled:cursor-not-allowed disabled:opacity-40"
+              style={{
+                backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                color: active ? 'var(--accent)' : 'var(--ink-muted)',
+              }}
+              onClick={() => onSelect(level.key)}
+            >
+              {level.label}
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 const PROVIDER_LABELS: Record<string, string> = {
   opencode: 'OpenCode',
   openrouter: 'OpenRouter',
@@ -655,7 +709,7 @@ function providerLabel(providerID: string): string {
   return providerID ? providerID.charAt(0).toUpperCase() + providerID.slice(1) : providerID
 }
 
-/** OpenCode-only controls: agent and model pill menus (effort lives in model). */
+/** OpenCode-only controls: agent and model pill menus plus reasoning effort. */
 export function OpenCodeControls({
   threadId,
   disabled,
@@ -745,24 +799,12 @@ export function OpenCodeControls({
 
   const favoriteModels = models.filter((item) => favorites.includes(item.id))
 
+  const effortLevels = [
+    { key: '', label: 'Default' },
+    ...variants.map((id) => ({ key: id, label: id })),
+  ]
+
   const modelGroups: PillMenuGroup[] = [
-    {
-      label: `Effort — ${selectedModel?.name ?? 'Default'}`,
-      options: [
-        {
-          value: 'variant:__default',
-          label: 'Default',
-          selected: variant === '',
-          onSelect: () => void handleVariantChange(''),
-        },
-        ...variants.map((id) => ({
-          value: `variant:${id}`,
-          label: id,
-          selected: variant === id,
-          onSelect: () => void handleVariantChange(id),
-        })),
-      ],
-    },
     ...(favoriteModels.length > 0 && modelFilter.trim() === ''
       ? [
           {
@@ -851,6 +893,14 @@ export function OpenCodeControls({
         searchable
         onSearchChange={setModelFilter}
       />
+      {variants.length > 0 && (
+        <ReasoningEffort
+          levels={effortLevels}
+          selected={variant}
+          disabled={disabled}
+          onSelect={(next) => void handleVariantChange(next)}
+        />
+      )}
       {error && (
         <span role="alert" style={{ color: 'var(--accent)' }}>
           {error}

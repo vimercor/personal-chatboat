@@ -55,9 +55,13 @@ library, input history, and composer bottom spacing matching Settings.
    - **Favorites** in localStorage key `chatbot.favoriteModels` (array of
      model ids); a star toggle on each model row (does not close the menu);
      a pinned `Favorites` group first.
-   - Remove the separate Variant pill. The model menu starts with an
-     `Effort — <selected model>` section (`Default` + the selected model's
-     variants); choosing one switches the variant via the existing API.
+   - Reasoning effort is a **separate** segmented control next to the model
+     pill (follows the assistant-ui `reasoning-effort` element: one
+     `aria-pressed` button per level, rendered in order; `Default` + the
+     selected model's variants), hidden when the model has no variants;
+     choosing one switches the variant via the existing API. (Updated during
+     testing: effort briefly lived inside the model menu, then was separated
+     again at the user's request.)
 2. **Slash menu**:
    - Group the filtered list under `Commands` and `Skills` headings/kind;
      flat index across groups still drives arrow keys.

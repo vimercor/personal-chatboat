@@ -42,6 +42,7 @@ vi.mock('../api/opencode', () => ({
 }))
 
 import {
+  getOpenCodeModels,
   getOpenCodeSession,
   switchOpenCodeAgent,
   switchOpenCodeModel,
@@ -299,29 +300,88 @@ describe('OpenCodeControls', () => {
     const { trigger } = await openMenu('OpenCode agent')
     await userEvent.click(screen.getByRole('option', { name: 'build-chat' }))
     await waitFor(() => expect(trigger.textContent).toContain('build-chat'))
-    await openMenu('OpenCode model')
+    const effort = await screen.findByRole('group', { name: 'Reasoning effort' })
     await waitFor(() =>
-      expect(screen.getByRole('option', { name: 'low' }).getAttribute('aria-selected')).toBe(
+      expect(within(effort).getByRole('button', { name: 'low' }).getAttribute('aria-pressed')).toBe(
         'true',
       ),
     )
   })
 
-  it('opens effort inside the model menu and switches the variant', async () => {
+  it('shows reasoning effort as a separate control and switches the variant', async () => {
     setup()
-    const { trigger } = await openMenu('OpenCode model')
-    expect(screen.getByRole('heading', { name: 'Effort — GPT Test' })).toBeTruthy()
-    await waitFor(() =>
-      expect(screen.getByRole('option', { name: 'high' }).getAttribute('aria-selected')).toBe(
-        'true',
-      ),
-    )
-    await userEvent.click(screen.getByRole('option', { name: 'low' }))
+    const trigger = await screen.findByRole('button', { name: 'OpenCode model' })
+    await waitFor(() => expect(trigger.textContent).toContain('GPT Test'))
+    const effort = await screen.findByRole('group', { name: 'Reasoning effort' })
+    expect(
+      within(effort).getByRole('button', { name: 'high' }).getAttribute('aria-pressed'),
+    ).toBe('true')
+    expect(
+      within(effort).getByRole('button', { name: 'Default' }).getAttribute('aria-pressed'),
+    ).toBe('false')
+
+    // Effort is no longer inside the model menu.
+    await userEvent.click(trigger)
+    expect(screen.queryByRole('heading', { name: /Effort/ })).toBeNull()
+    expect(screen.queryByRole('option', { name: 'high' })).toBeNull()
+    await userEvent.keyboard('{Escape}')
+
+    await userEvent.click(within(effort).getByRole('button', { name: 'low' }))
     await waitFor(() =>
       expect(switchOpenCodeModel).toHaveBeenCalledWith(9, 'openai/gpt-test#low'),
     )
+    await waitFor(() =>
+      expect(within(effort).getByRole('button', { name: 'low' }).getAttribute('aria-pressed')).toBe(
+        'true',
+      ),
+    )
     expect(screen.queryByRole('button', { name: 'OpenCode variant' })).toBeNull()
     await waitFor(() => expect(trigger.textContent).toContain('GPT Test'))
+  })
+
+  it('resets the effort to Default when Default is selected', async () => {
+    setup()
+    const effort = await screen.findByRole('group', { name: 'Reasoning effort' })
+    await waitFor(() =>
+      expect(
+        within(effort).getByRole('button', { name: 'high' }).getAttribute('aria-pressed'),
+      ).toBe('true'),
+    )
+    await userEvent.click(within(effort).getByRole('button', { name: 'Default' }))
+    await waitFor(() =>
+      expect(switchOpenCodeModel).toHaveBeenCalledWith(9, 'openai/gpt-test'),
+    )
+    await waitFor(() =>
+      expect(
+        within(effort).getByRole('button', { name: 'Default' }).getAttribute('aria-pressed'),
+      ).toBe('true'),
+    )
+  })
+
+  it('hides the reasoning effort control when the selected model has no variants', async () => {
+    vi.mocked(getOpenCodeModels).mockResolvedValueOnce({
+      models: [
+        {
+          id: 'openai/plain',
+          name: 'Plain Model',
+          providerID: 'openai',
+          modelID: 'plain',
+          status: 'active',
+          variants: [],
+          contextWindow: 32000,
+        },
+      ],
+    })
+    vi.mocked(getOpenCodeSession).mockResolvedValueOnce({
+      thread_id: 9,
+      agent: 'ask-chat',
+      workspace: '/tmp',
+      model: 'openai/plain',
+    })
+    setup()
+    const model = await screen.findByRole('button', { name: 'OpenCode model' })
+    await waitFor(() => expect(model.textContent).toContain('Plain Model'))
+    expect(screen.queryByRole('group', { name: 'Reasoning effort' })).toBeNull()
   })
 
   it('closes an open menu on Escape and on an outside click without switching', async () => {
@@ -344,7 +404,7 @@ describe('OpenCodeControls', () => {
     expect(switchOpenCodeAgent).not.toHaveBeenCalled()
   })
 
-  it('disables every pill trigger while disabled', async () => {
+  it('disables every pill trigger and effort level while disabled', async () => {
     setup({ disabled: true })
 
     const agent = (await screen.findByRole('button', {
@@ -356,14 +416,20 @@ describe('OpenCodeControls', () => {
 
     expect(agent.disabled).toBe(true)
     expect(model.disabled).toBe(true)
+    const effort = await screen.findByRole('group', { name: 'Reasoning effort' })
+    for (const button of within(effort).getAllByRole('button')) {
+      expect((button as HTMLButtonElement).disabled).toBe(true)
+    }
     expect(screen.queryByRole('button', { name: 'OpenCode variant' })).toBeNull()
   })
 
-  it('offers only the agent and model pills; effort lives in the model menu', async () => {
+  it('offers agent and model pills plus a separate reasoning effort control', async () => {
     setup()
 
     await screen.findByRole('button', { name: 'OpenCode agent' })
     await screen.findByRole('button', { name: 'OpenCode model' })
+    const effort = await screen.findByRole('group', { name: 'Reasoning effort' })
+    expect(within(effort).getByRole('button', { name: 'high' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'OpenCode variant' })).toBeNull()
 
     // The command/skill selects were removed; their coverage moves to the
@@ -378,21 +444,19 @@ describe('OpenCodeControls rollback', () => {
     vi.mocked(switchOpenCodeModel).mockRejectedValueOnce(new Error('model locked'))
     setup()
 
-    const { trigger } = await openMenu('OpenCode model')
+    const effort = await screen.findByRole('group', { name: 'Reasoning effort' })
     await waitFor(() =>
-      expect(screen.getByRole('option', { name: 'high' }).getAttribute('aria-selected')).toBe(
-        'true',
-      ),
+      expect(
+        within(effort).getByRole('button', { name: 'high' }).getAttribute('aria-pressed'),
+      ).toBe('true'),
     )
-    await userEvent.click(screen.getByRole('option', { name: 'low' }))
+    await userEvent.click(within(effort).getByRole('button', { name: 'low' }))
 
     expect(await screen.findByText('model locked')).toBeTruthy()
-    await waitFor(() => expect(trigger.textContent).toContain('GPT Test'))
-    await openMenu('OpenCode model')
     await waitFor(() =>
-      expect(screen.getByRole('option', { name: 'high' }).getAttribute('aria-selected')).toBe(
-        'true',
-      ),
+      expect(
+        within(effort).getByRole('button', { name: 'high' }).getAttribute('aria-pressed'),
+      ).toBe('true'),
     )
   })
 })
