@@ -3857,9 +3857,15 @@ def test_stream_run_timing_per_assistant_row(
     thread = _create_thread(client)
     events = [
         {"type": "server.connected", "data": {}},
-        _text_event("session.text.delta", "msg_1", 0, delta="one"),
         0.05,
+        _text_event("session.text.delta", "msg_1", 0, delta="one"),
+        0.03,
+        _text_event("session.text.ended", "msg_1", 0, text="one"),
+        0.1,
         _text_event("session.text.delta", "msg_2", 0, delta="two"),
+        0.03,
+        _text_event("session.text.ended", "msg_2", 0, text="two"),
+        0.1,
         {"type": terminal, "data": {"sessionID": "ses_test"}},
     ]
     monkeypatch.setattr(opencode, "event_stream", lambda: _PausingEventStream(events))
@@ -3877,8 +3883,102 @@ def test_stream_run_timing_per_assistant_row(
         assert end["firstTokenMs"] == row["first_token_ms"]
         assert end["durationMs"] == row["duration_ms"]
         assert 0 <= end["firstTokenMs"] <= end["durationMs"]
-    assert ends[0]["durationMs"] >= 40
-    assert ends[1]["durationMs"] < ends[0]["durationMs"]
+    first, second = ends
+    # msg_1: clock starts at prompt send and stops at its own text.ended.
+    assert first["firstTokenMs"] >= 40
+    assert 65 <= first["durationMs"] < 150
+    # msg_2: clock starts where msg_1 ended, so it owns the wait in between,
+    # but not the idle time before the run finished.
+    assert second["firstTokenMs"] >= 90
+    assert 115 <= second["durationMs"] < 200
+
+
+def _run_ends(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    events: list,
+) -> list[dict]:
+    """Run *events* to success; return END events after checking the stored rows."""
+    thread = _create_thread(client)
+    stream = [
+        {"type": "server.connected", "data": {}},
+        *events,
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: _PausingEventStream(stream))
+
+    ends = [
+        e for e in _collect_run(conn, thread["id"]) if e["type"] == "TEXT_MESSAGE_END"
+    ]
+
+    rows = _assistant_timing(conn, thread["id"])
+    assert [(e["firstTokenMs"], e["durationMs"]) for e in ends] == [
+        (r["first_token_ms"], r["duration_ms"]) for r in rows
+    ]
+    return ends
+
+
+def test_stream_run_timing_without_text_ended(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = _run_ends(
+        client,
+        conn,
+        monkeypatch,
+        [
+            _text_event("session.text.delta", "msg_1", 0, delta="o"),
+            0.03,
+            _text_event("session.text.delta", "msg_1", 0, delta="ne"),
+            0.1,
+            _text_event("session.text.delta", "msg_2", 0, delta="two"),
+            0.05,
+        ],
+    )
+
+    # An earlier row stops at its last text, which is where the next one starts.
+    assert 25 <= first["durationMs"] < 90
+    assert second["firstTokenMs"] >= 90
+    # The last row has nothing to stop it before the run is finalized.
+    assert second["durationMs"] - second["firstTokenMs"] >= 40
+
+
+def test_stream_run_timing_later_block_reopens_row(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    [end] = _run_ends(
+        client,
+        conn,
+        monkeypatch,
+        [
+            _text_event("session.text.delta", "msg_1", 0, delta="one"),
+            _text_event("session.text.ended", "msg_1", 0, text="one"),
+            _text_event("session.text.delta", "msg_1", 1, delta="two"),
+            0.05,
+        ],
+    )
+
+    # The first block's end must not cut off a block that is still open.
+    assert end["durationMs"] >= 40
+
+
+def test_stream_run_timing_clock_starts_at_prompt_send(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def slow_prompt(session_id: str, text: str, *, skills=None):
+        await asyncio.sleep(0.05)
+
+    monkeypatch.setattr(opencode, "prompt", slow_prompt)
+
+    [end] = _run_ends(
+        client,
+        conn,
+        monkeypatch,
+        [_text_event("session.text.ended", "msg_1", 0, text="one")],
+    )
+
+    assert end["firstTokenMs"] >= 40
+    assert end["durationMs"] == end["firstTokenMs"]
 
 
 @pytest.mark.parametrize(

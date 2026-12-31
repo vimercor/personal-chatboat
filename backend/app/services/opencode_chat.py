@@ -303,17 +303,29 @@ async def stream_run(
     # Tool names arrive in ``session.tool.input.started``; ``session.tool.called``
     # carries only the id. Keep the mapping so the card can be labelled.
     tool_names: dict[str, str] = {}
-    # Monotonic clock readings per local assistant row id.
+    # Monotonic clock readings per local assistant row id. The first row is
+    # timed from prompt send; each later row from where the previous one ended.
+    prompt_mono: float | None = None
     started_mono: dict[int, float] = {}
     first_token_mono: dict[int, float] = {}
+    last_text_mono: dict[int, float] = {}
+    # Set by ``text.ended``; cleared if the row then streams another block.
+    ended_mono: dict[int, float] = {}
     started_ats: dict[int, str] = {}
 
-    def ensure_row(message_key: str) -> tuple[int, bool]:
+    def row_end(row_id: int) -> float | None:
+        return ended_mono.get(row_id, last_text_mono.get(row_id))
+
+    def ensure_row(message_key: str, received: float) -> tuple[int, bool]:
         row_id = rows.get(message_key)
         if row_id is not None:
             return row_id, False
         started_at = _utc_now()
-        start = time.monotonic()
+        if row_order:
+            previous_end = row_end(rows[row_order[-1]])
+            start = received if previous_end is None else previous_end
+        else:
+            start = prompt_mono
         row_id = _insert_message(
             conn, thread_id, "assistant", "", "streaming", started_at=started_at
         )
@@ -340,8 +352,11 @@ async def stream_run(
     def finalize(status: str) -> list[dict[str, Any]]:
         """Terminalize every streamed row; return their TEXT_MESSAGE_END events."""
         ends = []
-        for key in row_order:
+        for index, key in enumerate(row_order):
             row_id = rows[key]
+            end = ended_mono.get(row_id)
+            if end is None and index + 1 < len(row_order):
+                end = started_mono[rows[row_order[index + 1]]]
             timing = _finish_message(
                 conn,
                 row_id,
@@ -349,6 +364,7 @@ async def stream_run(
                 status,
                 started_mono=started_mono[row_id],
                 first_token_mono=first_token_mono.get(row_id),
+                ended_mono=end,
             )
             ends.append(
                 {**base, "type": "TEXT_MESSAGE_END", "messageId": row_id, **timing}
@@ -364,7 +380,13 @@ async def stream_run(
         started_ats[row_id] = started_at
         now = time.monotonic()
         timing = _finish_message(
-            conn, row_id, "", status, started_mono=now, first_token_mono=None
+            conn,
+            row_id,
+            "",
+            status,
+            started_mono=now,
+            first_token_mono=None,
+            ended_mono=now,
         )
         end = {**base, "type": "TEXT_MESSAGE_END", "messageId": row_id, **timing}
         return row_id, [start_event(row_id), end]
@@ -373,6 +395,7 @@ async def stream_run(
 
     try:
         async with opencode_bus.subscribe(session_id) as events:
+            prompt_mono = time.monotonic()
             if skill_id and skill_text.strip():
                 await opencode.prompt(session_id, skill_text, skills=[skill_id])
             elif skill_id:
@@ -594,12 +617,15 @@ async def stream_run(
                     if not message_key or not delta:
                         continue
                     block_key = _block_key(data)
-                    row_id, created = ensure_row(message_key)
+                    received = time.monotonic()
+                    row_id, created = ensure_row(message_key, received)
+                    first_token_mono.setdefault(row_id, received)
+                    last_text_mono[row_id] = received
+                    ended_mono.pop(row_id, None)
                     if created:
                         yield start_event(row_id)
                     if block_key not in message_blocks[message_key]:
                         message_blocks[message_key].append(block_key)
-                    first_token_mono.setdefault(row_id, time.monotonic())
                     blocks[block_key] = blocks.get(block_key, "") + delta
                     _update_message(conn, row_id, row_content(message_key), "streaming")
                     yield {
@@ -616,13 +642,15 @@ async def stream_run(
                     if not message_key or not isinstance(text, str):
                         continue
                     block_key = _block_key(data)
-                    row_id, created = ensure_row(message_key)
+                    received = time.monotonic()
+                    row_id, created = ensure_row(message_key, received)
+                    if text:
+                        first_token_mono.setdefault(row_id, received)
+                    ended_mono[row_id] = received
                     if created:
                         yield start_event(row_id)
                     if block_key not in message_blocks[message_key]:
                         message_blocks[message_key].append(block_key)
-                    if text:
-                        first_token_mono.setdefault(row_id, time.monotonic())
                     previous = blocks.get(block_key, "")
                     blocks[block_key] = text
                     _update_message(conn, row_id, row_content(message_key), "streaming")

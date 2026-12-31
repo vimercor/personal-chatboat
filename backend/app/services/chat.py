@@ -367,11 +367,14 @@ def _finish_message(
     *,
     started_mono: float | None,
     first_token_mono: float | None,
+    ended_mono: float | None = None,
 ) -> dict[str, object]:
     """Persist a row's terminal state and return its timing SSE fields."""
     finished_at = _utc_now()
     first_token_ms = _elapsed_ms(started_mono, first_token_mono)
-    duration_ms = _elapsed_ms(started_mono, time.monotonic())
+    duration_ms = _elapsed_ms(
+        started_mono, time.monotonic() if ended_mono is None else ended_mono
+    )
     conn.execute(
         "UPDATE messages SET content = ?, status = ?, finished_at = ?,"
         " first_token_ms = ?, duration_ms = ? WHERE id = ?",
