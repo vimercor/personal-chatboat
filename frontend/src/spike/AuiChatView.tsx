@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import {
   AssistantRuntimeProvider,
-  ComposerPrimitive,
+  AuiIf,
   MessagePrimitive,
   ThreadPrimitive,
+  groupPartByType,
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type {
@@ -20,13 +21,13 @@ import {
 import { ThinkingBlock } from '../components/ThinkingBlock'
 import { useCopy } from '../hooks/useCopy'
 import { prefersReducedMotion } from '../lib/reducedMotion'
+import { ChainOfThought } from './ChainOfThought'
 import { currentTurnAssistantIndex, projectToParts } from './projectToParts'
 import {
   FormRenderer,
   MarkdownTextRenderer,
   PermissionRenderer,
   PlainTextRenderer,
-  ReasoningRenderer,
   ToolCallRenderer,
 } from './toolRenderers'
 import type { Message } from '../types'
@@ -49,12 +50,61 @@ export interface AuiChatViewProps {
   editorOpen?: boolean
   onToggleEditor?: () => void
   paneMenu?: React.ReactNode
-  /**
-   * Render the assistant-ui composer inside the thread. App hosts its own
-   * richer Composer (slash commands, agent picker, drafts) below the chat, so
-   * it turns this off to avoid two inputs.
-   */
-  showComposer?: boolean
+}
+
+/** Coalesce adjacent reasoning and tool calls into one chain-of-thought group. */
+const groupThoughtBy = groupPartByType({
+  reasoning: ['group-chainOfThought', 'group-reasoning'],
+  'tool-call': ['group-chainOfThought', 'group-tool'],
+})
+
+/** Assistant message parts: chain-of-thought accordion, then final text. */
+function AssistantParts() {
+  return (
+    <MessagePrimitive.GroupedParts groupBy={groupThoughtBy}>
+      {({ part, children }) => {
+        switch (part.type) {
+          case 'group-chainOfThought':
+            return (
+              <ChainOfThought streaming={part.status.type === 'running'}>
+                {children}
+              </ChainOfThought>
+            )
+          case 'group-reasoning':
+          case 'group-tool':
+            return <>{children}</>
+          case 'text':
+            return <MarkdownTextRenderer {...part} />
+          case 'reasoning':
+            return (
+              <pre
+                className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed"
+                style={{ color: 'var(--ink-muted)' }}
+              >
+                {part.text}
+              </pre>
+            )
+          case 'tool-call':
+            return part.toolUI ?? <ToolCallRenderer {...part} />
+          case 'indicator':
+            return null
+          default:
+            return null
+        }
+      }}
+    </MessagePrimitive.GroupedParts>
+  )
+}
+
+/** User message parts: literal text only. */
+function UserParts() {
+  return (
+    <MessagePrimitive.Parts>
+      {({ part }) =>
+        part.type === 'text' ? <PlainTextRenderer {...part} /> : null
+      }
+    </MessagePrimitive.Parts>
+  )
 }
 
 /** Flatten the text parts of an assistant-ui append message into one string. */
@@ -194,13 +244,7 @@ function AuiMessage({
       <div style={{ opacity: 0.6, fontSize: 12 }}>
         {message.role === 'assistant' ? (agentName ?? 'Assistant') : 'You'}
       </div>
-      <MessagePrimitive.Parts
-        components={{
-          Text: isUser ? PlainTextRenderer : MarkdownTextRenderer,
-          Reasoning: ReasoningRenderer,
-          tools: { Override: ToolCallRenderer },
-        }}
-      />
+      {isUser ? <UserParts /> : <AssistantParts />}
       {original && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <CopyAction content={original.content} />
@@ -281,7 +325,6 @@ export function AuiChatView({
   editorOpen,
   onToggleEditor,
   paneMenu,
-  showComposer = true,
 }: AuiChatViewProps) {
   // Recompute every render from the current useChat snapshot: the adapter
   // below must never hold a stale message list (see Review Focus).
@@ -313,63 +356,6 @@ export function AuiChatView({
       chat?.abort()
     },
   })
-
-  const scrollRef = useRef<HTMLDivElement>(null)
-  const [isNearBottom, setIsNearBottom] = useState(true)
-  const isNearBottomRef = useRef(true)
-  const hasChat = chat !== undefined
-
-  useEffect(() => {
-    isNearBottomRef.current = isNearBottom
-  }, [isNearBottom])
-
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const onScroll = () => {
-      setIsNearBottom(el.scrollHeight - el.scrollTop - el.clientHeight <= 80)
-    }
-    el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
-  }, [hasChat])
-
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el || !isNearBottom) return
-    if (typeof el.scrollTo === 'function') {
-      el.scrollTo({
-        top: el.scrollHeight,
-        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      })
-    }
-  }, [chat?.messages, chat?.reasoning, chat?.isStreaming, isNearBottom, hasChat])
-
-  // A window resize changes how many lines fit; stay pinned to the latest
-  // message only when the reader was already at the bottom.
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      if (!isNearBottomRef.current) return
-      if (typeof el.scrollTo === 'function') {
-        el.scrollTo({ top: el.scrollHeight, behavior: 'auto' })
-      }
-    })
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [hasChat])
-
-  function jumpToLatest() {
-    const el = scrollRef.current
-    if (!el) return
-    if (typeof el.scrollTo === 'function') {
-      el.scrollTo({
-        top: el.scrollHeight,
-        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      })
-    }
-    setIsNearBottom(true)
-  }
 
   if (!chat) {
     return (
@@ -427,12 +413,12 @@ export function AuiChatView({
           }}
         >
           <ThreadPrimitive.Viewport
-            ref={scrollRef}
+            autoScroll
             data-testid="chat-scroll"
             className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
           >
             <div className="mx-auto flex w-full min-w-0 max-w-[945px] flex-col px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)]">
-              {projection.messages.length === 0 ? (
+              <AuiIf condition={(s) => s.thread.isEmpty}>
                 <p
                   data-testid="chat-empty"
                   className="py-[var(--space-6)] text-center text-sm"
@@ -440,35 +426,34 @@ export function AuiChatView({
                 >
                   No messages yet — say hello to get started.
                 </p>
-              ) : (
-                <ThreadPrimitive.Messages>
-                  {({ message }) => {
-                    const original = chat.messages.find(
-                      (m) => String(m.id) === message.id,
-                    )
-                    const streaming = original?.status === 'streaming'
-                    const canRedo =
-                      message.role === 'assistant' &&
-                      original !== undefined &&
-                      original.id === lastAssistant?.id &&
-                      !chat.isStreaming
-                    return (
-                      <AuiMessage
-                        message={message}
-                        original={original}
-                        chat={chat}
-                        agentName={agentName}
-                        canRedo={canRedo}
-                        isLastUser={original?.id === lastUser?.id}
-                        streaming={streaming}
-                        onForkThread={onForkThread}
-                        onReply={onReply}
-                        onDeleteMessage={onDeleteMessage}
-                      />
-                    )
-                  }}
-                </ThreadPrimitive.Messages>
-              )}
+              </AuiIf>
+              <ThreadPrimitive.Messages>
+                {({ message }) => {
+                  const original = chat.messages.find(
+                    (m) => String(m.id) === message.id,
+                  )
+                  const streaming = original?.status === 'streaming'
+                  const canRedo =
+                    message.role === 'assistant' &&
+                    original !== undefined &&
+                    original.id === lastAssistant?.id &&
+                    !chat.isStreaming
+                  return (
+                    <AuiMessage
+                      message={message}
+                      original={original}
+                      chat={chat}
+                      agentName={agentName}
+                      canRedo={canRedo}
+                      isLastUser={original?.id === lastUser?.id}
+                      streaming={streaming}
+                      onForkThread={onForkThread}
+                      onReply={onReply}
+                      onDeleteMessage={onDeleteMessage}
+                    />
+                  )
+                }}
+              </ThreadPrimitive.Messages>
               {standaloneReasoning && (
                 <ThinkingBlock
                   text={chat.reasoning}
@@ -510,36 +495,24 @@ export function AuiChatView({
                 </div>
               )}
             </div>
+            <div className="pointer-events-none sticky bottom-[var(--space-4)] z-10 flex justify-end px-[var(--space-4)]">
+              <ThreadPrimitive.ScrollToBottom
+                behavior={prefersReducedMotion() ? 'auto' : 'smooth'}
+                aria-label="Jump to latest message"
+                className="pointer-events-auto rounded-[var(--radius-lg)] border px-[var(--space-3)] py-[var(--space-1)] text-xs disabled:invisible"
+                style={{
+                  borderColor: 'var(--edge)',
+                  backgroundColor: 'var(--surface)',
+                  color: 'var(--ink)',
+                  boxShadow: '0 4px 12px var(--shadow)',
+                }}
+              >
+                ↓ Jump to latest
+              </ThreadPrimitive.ScrollToBottom>
+            </div>
           </ThreadPrimitive.Viewport>
-          {showComposer && (
-            <ComposerPrimitive.Root
-              style={{ marginTop: 12, display: 'flex', gap: 8 }}
-            >
-              <ComposerPrimitive.Input
-                placeholder="Type a message…"
-                style={{ flex: 1, padding: 8 }}
-              />
-              <ComposerPrimitive.Send>Send</ComposerPrimitive.Send>
-            </ComposerPrimitive.Root>
-          )}
         </ThreadPrimitive.Root>
       </AssistantRuntimeProvider>
-      {!isNearBottom && (
-        <button
-          type="button"
-          aria-label="Jump to latest message"
-          className="absolute right-[var(--space-4)] bottom-[var(--space-4)] z-10 rounded-[var(--radius-lg)] border px-[var(--space-3)] py-[var(--space-1)] text-xs"
-          style={{
-            borderColor: 'var(--edge)',
-            backgroundColor: 'var(--surface)',
-            color: 'var(--ink)',
-            boxShadow: '0 4px 12px var(--shadow)',
-          }}
-          onClick={jumpToLatest}
-        >
-          ↓ Jump to latest
-        </button>
-      )}
       <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
         <FormRenderer
           forms={chat.forms}

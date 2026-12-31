@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { AuiChatView, resolveReloadTarget } from './AuiChatView'
 import type { UseChatResult } from '../hooks/useChat'
@@ -130,6 +130,43 @@ describe('AuiChatView', () => {
     expect(screen.getAllByText('thinking about the second question')).toHaveLength(1)
   })
 
+  it('shows the empty state when only context rows exist', () => {
+    const chat = mockChat({
+      messages: [
+        { id: 0, thread_id: 1, role: 'context', content: 'briefing', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+      ],
+    })
+    render(<AuiChatView threadId={1} chat={chat} />)
+    expect(screen.getByTestId('chat-empty')).toBeTruthy()
+    expect(screen.queryByText('briefing')).toBeNull()
+  })
+
+  it('groups reasoning and tool calls in one chain-of-thought accordion', () => {
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'list files', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+        { id: 2, thread_id: 1, role: 'assistant', content: 'done', status: 'complete', created_at: '2026-01-01T00:00:01Z' },
+      ],
+      reasoning: 'weighing options',
+      toolCalls: [
+        { id: 'tc-1', name: 'read_file', input: { path: 'README.md' }, status: 'success', output: 'ok' },
+      ],
+    })
+    render(<AuiChatView threadId={1} chat={chat} />)
+    const blocks = screen.getAllByTestId('thinking-block')
+    expect(blocks).toHaveLength(1)
+    expect(blocks[0].textContent).toContain('weighing options')
+    expect(blocks[0].textContent).toContain('read_file')
+
+    const toggle = screen.getByRole('button', { name: /Thinking/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('weighing options')).toBeNull()
+    expect(screen.queryByText('read_file')).toBeNull()
+    expect(screen.getByText('done')).toBeTruthy()
+  })
+
   it('gates edit, fork, delete, and reply while any response is streaming', () => {
     const onForkThread = vi.fn(async () => {})
     const onDeleteMessage = vi.fn(async () => {})
@@ -159,10 +196,13 @@ describe('AuiChatView', () => {
     expect(screen.queryByRole('button', { name: 'Redo response' })).toBeNull()
   })
 
-  it('scrolls the chat-scroll viewport and offers jump to latest when scrolled up', () => {
-    const scrollTo = vi.fn()
+  it('renders the chat-scroll viewport with a built-in jump-to-latest control', async () => {
     const original = HTMLElement.prototype.scrollTo
-    HTMLElement.prototype.scrollTo = scrollTo
+    const scrollTo = vi.fn(function (this: HTMLElement, options?: ScrollToOptions) {
+      const top = options?.top ?? 0
+      this.scrollTop = Math.max(0, Math.min(top, this.scrollHeight - this.clientHeight))
+    })
+    HTMLElement.prototype.scrollTo = scrollTo as unknown as typeof original
     try {
       const first = {
         id: 1, thread_id: 1, role: 'user' as const, content: 'hello',
@@ -173,12 +213,10 @@ describe('AuiChatView', () => {
         status: 'complete' as const, created_at: '2026-01-01T00:00:01Z',
       }
       const { rerender } = render(
-        <AuiChatView threadId={1} chat={mockChat({ messages: [first, reply] })} />,
+        <AuiChatView threadId={1} chat={mockChat({ messages: [] })} />,
       )
       const scroller = screen.getByTestId('chat-scroll')
       expect(scroller.className).toContain('overflow-y-auto')
-      expect(scrollTo).toHaveBeenCalled()
-
       Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 1000 })
       Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 })
       Object.defineProperty(scroller, 'scrollTop', {
@@ -186,27 +224,29 @@ describe('AuiChatView', () => {
         writable: true,
         value: 0,
       })
+
+      // Loading messages triggers the viewport's initialize scroll-to-bottom.
+      rerender(
+        <AuiChatView threadId={1} chat={mockChat({ messages: [first, reply] })} />,
+      )
+      await waitFor(() => expect(scrollTo).toHaveBeenCalled())
+
+      const jump = screen.getByRole('button', {
+        name: 'Jump to latest message',
+      }) as HTMLButtonElement
+      expect(jump.disabled).toBe(true)
+
+      // Scrolling away from the bottom enables the jump control.
+      scroller.scrollTop = 0
       fireEvent.scroll(scroller)
-      expect(
-        screen.getByRole('button', { name: 'Jump to latest message' }),
-      ).toBeTruthy()
+      await waitFor(() => expect(jump.disabled).toBe(false))
 
       scrollTo.mockClear()
-      rerender(
-        <AuiChatView
-          threadId={1}
-          chat={mockChat({ messages: [first, reply, { ...first, id: 3, content: 'again' }] })}
-        />,
+      fireEvent.click(jump)
+      expect(scrollTo).toHaveBeenCalledWith(
+        expect.objectContaining({ top: 1000 }),
       )
-      expect(scrollTo).not.toHaveBeenCalled()
-
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Jump to latest message' }),
-      )
-      expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'smooth' })
-      expect(
-        screen.queryByRole('button', { name: 'Jump to latest message' }),
-      ).toBeNull()
+      await waitFor(() => expect(jump.disabled).toBe(true))
     } finally {
       HTMLElement.prototype.scrollTo = original
     }

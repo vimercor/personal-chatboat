@@ -917,7 +917,6 @@ export default function App() {
             editorOpen={paneLayout.codeOpen}
             onToggleEditor={engine === 'opencode' ? toggleEditor : undefined}
             paneMenu={codeSession ? chatMenu : undefined}
-            showComposer={false}
           />
         ) : (
           <ChatView

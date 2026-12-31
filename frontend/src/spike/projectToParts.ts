@@ -129,10 +129,9 @@ export function projectToParts(chat: UseChatResult): {
       parts.push({ type: 'reasoning', text: chat.reasoning })
     }
 
-    // Text part
-    parts.push({ type: 'text', text: message.content })
-
-    // Tool calls belonging to this assistant message
+    // Tool calls belong to the reasoning phase; keep them adjacent to
+    // reasoning so Chain of Thought grouping coalesces them into one
+    // accordion ahead of the final answer text.
     if (role === 'assistant') {
       for (const call of callsByMessage.get(idx) ?? []) {
         parts.push({
@@ -145,6 +144,9 @@ export function projectToParts(chat: UseChatResult): {
         })
       }
     }
+
+    // Text part
+    parts.push({ type: 'text', text: message.content })
 
     return {
       role,
