@@ -195,7 +195,11 @@ describe('Composer', () => {
     expect(screen.getByRole('button', { name: /Enhance/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Compact/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Send/ })).toBeTruthy()
-    expect(document.querySelector('[data-composer-shell]')).toBeTruthy()
+    const shell = document.querySelector('[data-composer-shell]') as HTMLElement
+    expect(shell).toBeTruthy()
+    expect(shell.style.borderColor).toBe('')
+    expect(shell.className).toContain('border-[var(--edge)]')
+    expect(shell.className).toContain('focus-within:border-[var(--accent)]')
   })
 })
 

@@ -204,8 +204,8 @@ export function Composer({
   return (
     <div
       data-composer-shell
-      className="rounded-[var(--radius-lg)] border p-[var(--space-3)] focus-within:border-[var(--accent)]"
-      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+      className="rounded-[var(--radius-lg)] border border-[var(--edge)] p-[var(--space-3)] focus-within:border-[var(--accent)]"
+      style={{ backgroundColor: 'var(--surface)' }}
     >
       {toolbar && <div className="mb-[var(--space-2)]">{toolbar}</div>}
       {agent && (
