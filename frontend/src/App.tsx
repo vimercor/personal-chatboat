@@ -98,6 +98,21 @@ type View =
  */
 export const USE_AUI_CHAT = import.meta.env.VITE_AUI_CHAT === 'true'
 
+/**
+ * Streaming/Stop wiring for the composer. AUI mode puts Stop in the composer
+ * rail; legacy mode keeps its external Stop row and leaves the composer's
+ * Send in place (disabled while streaming) so there is only one Stop control.
+ */
+export function composerStopProps(
+  auiEnabled: boolean,
+  isStreaming: boolean,
+  onStop: () => void,
+): { streaming?: boolean; onStop?: () => void } {
+  return auiEnabled
+    ? { streaming: isStreaming, onStop }
+    : { streaming: false, onStop: undefined }
+}
+
 export default function App() {
   const [agents, setAgents] = useState<Agent[]>([])
   const [threads, setThreads] = useState<Thread[]>([])
@@ -1015,8 +1030,7 @@ export default function App() {
                 chat.compactionDraft.running
               }
               compacting={chat.compactionDraft.running}
-              streaming={chat.isStreaming}
-              onStop={handleAbort}
+              {...composerStopProps(USE_AUI_CHAT, chat.isStreaming, handleAbort)}
               toolbar={
                 engine === 'opencode' ? (
                   <OpenCodeControls

@@ -4,7 +4,8 @@ import { render, screen, waitFor, fireEvent, act, cleanup, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { beforeEach } from 'vitest'
 import { StrictMode } from 'react'
-import App from './App'
+import App, { composerStopProps } from './App'
+import { Composer } from './components/Composer'
 import { ApiError } from './api/client'
 import { bufferFromServer, clearBuffers, writeBuffer } from './lib/editBuffers'
 import { readDrafts } from './lib/drafts'
@@ -507,13 +508,19 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: /send/i }))
     await screen.findByText('hello') // optimistic user row
 
-    // Stop appears only while streaming.
+    // Legacy mode keeps the single external Stop row, not a composer Stop.
+    expect(
+      screen.queryByRole('button', { name: 'Stop generating' }),
+    ).toBeNull()
     const stop = screen.getByRole('button', { name: 'Stop' })
     act(() => stop.click())
     await screen.findByText(/Partial reply/)
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: /stop/i })).toBeNull()
     })
+    expect(
+      screen.queryByRole('button', { name: 'Stop generating' }),
+    ).toBeNull()
     // Refetched persisted rows replaced the optimistic ones.
     expect(vi.mocked(getMessages)).toHaveBeenCalledWith(10)
   })
@@ -1245,6 +1252,30 @@ describe('App', () => {
     )
     // The run is still streaming: Stop is still offered.
     expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy()
+  })
+
+  it('puts Stop in the composer rail in AUI mode instead of the external row', async () => {
+    const onStop = vi.fn()
+    const auiProps = composerStopProps(true, true, onStop)
+    const legacyProps = composerStopProps(false, true, onStop)
+    expect(legacyProps).toEqual({ streaming: false, onStop: undefined })
+
+    render(
+      <Composer
+        draft="hello"
+        onDraftChange={vi.fn()}
+        onSend={vi.fn()}
+        agent={agent}
+        onAgentClick={vi.fn()}
+        disabled={false}
+        {...auiProps}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Stop generating' }),
+    )
+    expect(onStop).toHaveBeenCalledTimes(1)
   })
 
   it('does not start a chat with Alt+N while the palette is open', async () => {
