@@ -12,6 +12,8 @@ import {
   getOpenCodeState,
   redoOpenCode,
   replyPermission,
+  replyForm,
+  cancelForm,
   runOpenCodeCommand,
   runOpenCodeSkill,
 } from '../api/opencode'
@@ -46,6 +48,8 @@ vi.mock('../api/opencode', () => ({
   runOpenCodeSkill: vi.fn(),
   deleteOpenCodeMessage: vi.fn(),
   replyPermission: vi.fn(),
+  replyForm: vi.fn(),
+  cancelForm: vi.fn(),
   getOpenCodeState: vi.fn(),
 }))
 
@@ -142,6 +146,8 @@ beforeEach(() => {
   vi.mocked(continueMessage).mockReset()
   vi.mocked(continueOpenCode).mockReset()
   vi.mocked(replyPermission).mockReset()
+  vi.mocked(replyForm).mockReset()
+  vi.mocked(cancelForm).mockReset()
   vi.mocked(getOpenCodeState).mockReset()
   vi.mocked(runOpenCodeCommand).mockReset()
   vi.mocked(compactOpenCode).mockReset()
@@ -1361,12 +1367,17 @@ describe('useChat error retry', () => {
     { type: 'RUN_ERROR', message: 'provider down' },
   ]
   const OPENCODE_STATE = { tool_calls: [], permissions: [], forms: [], usage: null }
+  // The transcript before the failing action: its reply row does not exist yet.
+  const EARLIER_ROWS: Message[] = [
+    msg({ id: 9, role: 'user', content: 'earlier' }),
+    msg({ id: 10, content: 'earlier reply' }),
+  ]
 
   async function failedSend(rows: Message[] = FAILED_ROWS) {
-    vi.mocked(getMessages).mockResolvedValue(rows)
+    vi.mocked(getMessages).mockResolvedValueOnce(EARLIER_ROWS).mockResolvedValue(rows)
     vi.mocked(streamChat).mockImplementation(() => gen(FAIL))
     const hook = renderHook(() => useChat(1))
-    await waitFor(() => expect(hook.result.current.messages).toHaveLength(rows.length))
+    await waitFor(() => expect(hook.result.current.messages).toHaveLength(EARLIER_ROWS.length))
     await act(async () => {
       await hook.result.current.send('hi there')
     })
@@ -1408,7 +1419,7 @@ describe('useChat error retry', () => {
 
   it('retry redoes the failed OpenCode reply', async () => {
     vi.mocked(getOpenCodeState).mockResolvedValue(OPENCODE_STATE)
-    vi.mocked(getMessages).mockResolvedValue(FAILED_ROWS)
+    vi.mocked(getMessages).mockResolvedValueOnce(EARLIER_ROWS).mockResolvedValue(FAILED_ROWS)
     vi.mocked(runOpenCodeCommand).mockImplementation(() => gen(FAIL))
     vi.mocked(redoOpenCode).mockReset()
     vi.mocked(redoOpenCode).mockImplementation(() => gen(STREAM_OK))
@@ -1537,5 +1548,179 @@ describe('useChat error retry', () => {
 
     expect(deleteOpenCodeMessage).toHaveBeenCalledTimes(2)
     expect(result.current.error).toBeNull()
+  })
+
+  const REPLIES = [
+    {
+      name: 'replyPermission',
+      api: replyPermission,
+      call: (chat: ReturnType<typeof useChat>) => chat.replyPermission('p1', 'once'),
+      args: [1, 'p1', 'once'],
+    },
+    {
+      name: 'replyForm',
+      api: replyForm,
+      call: (chat: ReturnType<typeof useChat>) => chat.replyForm('f1', { a: 'b' }),
+      args: [1, 'f1', { a: 'b' }],
+    },
+    {
+      name: 'cancelForm',
+      api: cancelForm,
+      call: (chat: ReturnType<typeof useChat>) => chat.cancelForm('f1'),
+      args: [1, 'f1'],
+    },
+  ]
+
+  it.each(REPLIES)('retry repeats a failed $name while idle', async ({ api, call, args }) => {
+    vi.mocked(api).mockRejectedValueOnce(new Error('reply lost')).mockResolvedValue(undefined)
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await call(result.current)
+    })
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(vi.mocked(api).mock.calls).toEqual([args, args])
+    expect(result.current.error).toBeNull()
+  })
+
+  it.each(REPLIES)('retry repeats a failed $name while the run is streaming', async ({ api, call, args }) => {
+    const manual = manualGen()
+    vi.mocked(streamChat).mockReturnValue(manual.stream)
+    vi.mocked(api).mockRejectedValueOnce(new Error('reply lost')).mockResolvedValue(undefined)
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi')
+    })
+    await act(async () => {
+      await call(result.current)
+    })
+    expect(result.current.isStreaming).toBe(true)
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(vi.mocked(api).mock.calls).toEqual([args, args])
+    expect(result.current.error).toBeNull()
+    await act(async () => {
+      manual.finish()
+      await pending
+    })
+  })
+
+  it('a later successful answer drops the failed reply retry', async () => {
+    vi.mocked(replyPermission).mockRejectedValueOnce(new Error('reply lost')).mockResolvedValue(undefined)
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await result.current.replyPermission('p1', 'once')
+    })
+    await act(async () => {
+      await result.current.replyPermission('p1', 'reject')
+    })
+    expect(result.current.error).toBeNull()
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(replyPermission).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['send', 'openrouter', (chat: ReturnType<typeof useChat>) => chat.send('again')],
+    ['runCommand', 'opencode', (chat: ReturnType<typeof useChat>) => chat.runCommand('init')],
+    ['runSkill', 'opencode', (chat: ReturnType<typeof useChat>) => chat.runSkill('s1')],
+  ] as const)('retry reloads when %s fails before storing anything', async (_name, engine, call) => {
+    const rows = [FAILED_ROWS[0], msg({ id: 12, content: 'kept partial', status: 'interrupted' })]
+    const unreachable = () =>
+      (async function* (): AsyncGenerator<ChatEvent> {
+        throw new Error('offline')
+      })()
+    vi.mocked(getOpenCodeState).mockResolvedValue(OPENCODE_STATE)
+    vi.mocked(getMessages).mockResolvedValue(rows)
+    vi.mocked(streamChat).mockImplementation(unreachable)
+    vi.mocked(runOpenCodeCommand).mockImplementation(unreachable)
+    vi.mocked(runOpenCodeSkill).mockImplementation(unreachable)
+    vi.mocked(redoOpenCode).mockReset()
+    const { result } = renderHook(() => useChat(1, engine))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await call(result.current)
+    })
+    expect(result.current.error).toBe('offline')
+    const loads = vi.mocked(getMessages).mock.calls.length
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(redo).not.toHaveBeenCalled()
+    expect(redoOpenCode).not.toHaveBeenCalled()
+    expect(getMessages).toHaveBeenCalledTimes(loads + 1)
+  })
+
+  it('a thread switch clears the stored retry', async () => {
+    vi.mocked(getOpenCodeState).mockResolvedValue(OPENCODE_STATE)
+    vi.mocked(deleteOpenCodeMessage).mockRejectedValue(new Error('locked'))
+    const { result, rerender } = renderHook(({ id }) => useChat(id, 'opencode'), {
+      initialProps: { id: 1 },
+    })
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await result.current.deleteMessage(12)
+    })
+
+    await act(async () => {
+      rerender({ id: 2 })
+    })
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(deleteOpenCodeMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ...REPLIES,
+    {
+      name: 'deleteMessage',
+      api: deleteOpenCodeMessage,
+      call: (chat: ReturnType<typeof useChat>) => chat.deleteMessage(12),
+    },
+  ])('ignores a $name that fails after a thread switch', async ({ api, call }) => {
+    let fail!: (err: Error) => void
+    vi.mocked(getOpenCodeState).mockResolvedValue(OPENCODE_STATE)
+    vi.mocked(api).mockImplementation(
+      () => new Promise<never>((_, reject) => { fail = reject }),
+    )
+    const { result, rerender } = renderHook(({ id }) => useChat(id, 'opencode'), {
+      initialProps: { id: 1 },
+    })
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    let pending!: Promise<void>
+    act(() => {
+      pending = call(result.current)
+    })
+    await act(async () => {
+      rerender({ id: 2 })
+    })
+    await act(async () => {
+      fail(new Error('late'))
+      await pending
+    })
+    expect(result.current.error).toBeNull()
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(api).toHaveBeenCalledTimes(1)
   })
 })

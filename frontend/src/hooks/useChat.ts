@@ -122,7 +122,10 @@ export function useChat(
   // The run that Stop found: its rows stay interrupted even if the abort fails.
   const stoppedRunRef = useRef<string | null>(null)
   // What Retry re-runs for the current error; reloading when unset.
-  const lastFailedRef = useRef<(() => Promise<void>) | null>(null)
+  // `duringStream` marks retries that start no stream, so a live run allows them.
+  const lastFailedRef = useRef<{ run: () => Promise<void>; duringStream: boolean } | null>(null)
+  // The reply at the tail before a new turn: not that turn's to redo.
+  const priorReplyRef = useRef<number | null>(null)
   const messagesRef = useRef<Message[]>(messages)
   // Latest redo/load, so a stored retry never runs a stale closure.
   const redoRef = useRef<((messageId: number) => Promise<void>) | null>(null)
@@ -132,22 +135,35 @@ export function useChat(
     messagesRef.current = messages
   }, [messages])
 
+  const tailReply = useCallback(() => {
+    const last = messagesRef.current.filter((message) => message.role !== 'context').at(-1)
+    return last?.role === 'assistant' ? last : null
+  }, [])
+
   /** Redo the failed reply; only the last one, so no later turn is replaced. */
   const retryStreamFailure = useCallback(async () => {
-    const last = messagesRef.current.filter((message) => message.role !== 'context').at(-1)
-    if (last?.role === 'assistant' && (last.status === 'failed' || last.status === 'interrupted')) {
+    const last = tailReply()
+    if (
+      last &&
+      last.id !== priorReplyRef.current &&
+      (last.status === 'failed' || last.status === 'interrupted')
+    ) {
       await redoRef.current?.(last.id)
     } else {
       await loadRef.current?.()
     }
-  }, [])
+  }, [tailReply])
 
   const settleStream = useCallback(
     (streamThreadId: number, failed: boolean, retryFailed: () => Promise<void> = retryStreamFailure) => {
       if (threadIdRef.current !== streamThreadId) return
-      if (failed) lastFailedRef.current = retryFailed
+      if (failed) {
+        lastFailedRef.current = { run: retryFailed, duringStream: false }
+        return
+      }
+      priorReplyRef.current = null
       // A reply that failed mid-run keeps its own retry: its error still shows.
-      else if (lastFailedRef.current === retryStreamFailure) lastFailedRef.current = null
+      if (lastFailedRef.current?.run === retryStreamFailure) lastFailedRef.current = null
     },
     [retryStreamFailure],
   )
@@ -164,6 +180,7 @@ export function useChat(
     setIsStreaming(false)
     setError(null)
     lastFailedRef.current = null
+    priorReplyRef.current = null
     setToolCalls([])
     setSubagents([])
     setReasoning('')
@@ -539,6 +556,7 @@ export function useChat(
       if (isStreaming) return
       setError(null)
       lastFailedRef.current = null
+      priorReplyRef.current = tailReply()?.id ?? null
       setReasoning('')
       setToolCalls([])
       setSubagents([])
@@ -567,7 +585,7 @@ export function useChat(
       await finalize(threadId, controller, load)
       settleStream(threadId, failed)
     },
-    [engine, finalize, isStreaming, load, runStream, settleStream, threadId],
+    [engine, finalize, isStreaming, load, runStream, settleStream, tailReply, threadId],
   )
 
   const redoMessage = useCallback(
@@ -575,6 +593,7 @@ export function useChat(
       if (isStreaming) return
       setError(null)
       lastFailedRef.current = null
+      priorReplyRef.current = null
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
@@ -595,6 +614,7 @@ export function useChat(
       if (isStreaming) return
       setError(null)
       lastFailedRef.current = null
+      priorReplyRef.current = null
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
@@ -615,6 +635,7 @@ export function useChat(
       if (isStreaming) return
       setError(null)
       lastFailedRef.current = null
+      priorReplyRef.current = null
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
@@ -635,6 +656,7 @@ export function useChat(
       if (isStreaming) return
       setError(null)
       lastFailedRef.current = null
+      priorReplyRef.current = tailReply()?.id ?? null
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
@@ -658,7 +680,7 @@ export function useChat(
       await finalize(threadId, controller, load)
       settleStream(threadId, failed)
     },
-    [finalize, isStreaming, load, runStream, settleStream, threadId],
+    [finalize, isStreaming, load, runStream, settleStream, tailReply, threadId],
   )
 
   const runSkill = useCallback(
@@ -666,6 +688,7 @@ export function useChat(
       if (isStreaming) return
       setError(null)
       lastFailedRef.current = null
+      priorReplyRef.current = tailReply()?.id ?? null
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
@@ -689,7 +712,7 @@ export function useChat(
       await finalize(threadId, controller, load)
       settleStream(threadId, failed)
     },
-    [finalize, isStreaming, load, runStream, settleStream, threadId],
+    [finalize, isStreaming, load, runStream, settleStream, tailReply, threadId],
   )
 
   const compact = useCallback(async () => {
@@ -720,8 +743,9 @@ export function useChat(
         }
         await load()
       } catch (err) {
+        if (threadIdRef.current !== threadId) return
         setError(err instanceof Error ? err.message : 'Delete failed')
-        lastFailedRef.current = () => deleteMessage(messageId)
+        lastFailedRef.current = { run: () => deleteMessage(messageId), duringStream: false }
       }
     },
     [engine, load, threadId],
@@ -729,6 +753,8 @@ export function useChat(
 
   const replyPermission = useCallback(
     async (requestId: string, decision: PermissionDecision) => {
+      setError(null)
+      lastFailedRef.current = null
       setPermissions((prev) =>
         prev.map((request) =>
           request.id === requestId
@@ -739,8 +765,10 @@ export function useChat(
       try {
         await replyPermissionApi(threadId, requestId, decision)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Permission reply failed')
-        lastFailedRef.current = () => replyPermission(requestId, decision)
+        if (threadIdRef.current === threadId) {
+          setError(err instanceof Error ? err.message : 'Permission reply failed')
+          lastFailedRef.current = { run: () => replyPermission(requestId, decision), duringStream: true }
+        }
         setPermissions((prev) =>
           prev.map((request) =>
             request.id === requestId
@@ -780,6 +808,8 @@ export function useChat(
 
   const replyForm = useCallback(
     async (formId: string, answer: FormAnswer) => {
+      setError(null)
+      lastFailedRef.current = null
       setForms((prev) =>
         prev.map((form) =>
           form.id === formId ? { ...form, status: 'resolved', answer } : form,
@@ -788,8 +818,10 @@ export function useChat(
       try {
         await replyFormApi(threadId, formId, answer)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Form reply failed')
-        lastFailedRef.current = () => replyForm(formId, answer)
+        if (threadIdRef.current === threadId) {
+          setError(err instanceof Error ? err.message : 'Form reply failed')
+          lastFailedRef.current = { run: () => replyForm(formId, answer), duringStream: true }
+        }
         setForms((prev) =>
           prev.map((form) =>
             form.id === formId
@@ -804,6 +836,8 @@ export function useChat(
 
   const cancelForm = useCallback(
     async (formId: string) => {
+      setError(null)
+      lastFailedRef.current = null
       setForms((prev) =>
         prev.map((form) =>
           form.id === formId ? { ...form, status: 'cancelled' } : form,
@@ -812,8 +846,10 @@ export function useChat(
       try {
         await cancelFormApi(threadId, formId)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Form cancel failed')
-        lastFailedRef.current = () => cancelForm(formId)
+        if (threadIdRef.current === threadId) {
+          setError(err instanceof Error ? err.message : 'Form cancel failed')
+          lastFailedRef.current = { run: () => cancelForm(formId), duringStream: true }
+        }
         setForms((prev) =>
           prev.map((form) =>
             form.id === formId ? { ...form, status: 'pending' } : form,
@@ -828,9 +864,10 @@ export function useChat(
   loadRef.current = load
 
   const retry = useCallback(async () => {
-    if (isStreaming) return
+    const stored = lastFailedRef.current
+    if (isStreaming && !stored?.duringStream) return
     setError(null)
-    await (lastFailedRef.current ?? load)()
+    await (stored?.run ?? load)()
   }, [isStreaming, load])
 
   const clearError = useCallback(() => {
