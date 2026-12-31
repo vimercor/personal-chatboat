@@ -118,6 +118,27 @@ describe('ContextRing', () => {
     expect(panel.textContent).toContain('750')
   })
 
+  it('shows Compacted without a percentage or arc and explains the next reply updates usage', async () => {
+    const onCompact = vi.fn()
+    render(<ContextRing used={12000} limit={100000} compacted onCompact={onCompact} />)
+    const trigger = screen.getByRole('button', { name: 'Context usage' })
+    expect(trigger.textContent).toContain('Compacted')
+    expect(trigger.textContent).not.toContain('%')
+    await userEvent.click(trigger)
+    const panel = screen.getByRole('region', { name: 'Context breakdown' })
+    expect(panel.textContent).toContain('Compacted')
+    expect(panel.textContent).toContain('next reply')
+    expect(panel.textContent).not.toContain('Headroom')
+    expect(screen.getByRole('button', { name: 'Compact conversation' })).toBeTruthy()
+  })
+
+  it('uses the danger token on compacted trigger only when not danger', async () => {
+    const { container } = render(
+      <ContextRing used={99000} limit={100000} compacted />,
+    )
+    expect(container.innerHTML).not.toContain('var(--danger)')
+  })
+
   it('closes on Escape and click-outside', async () => {
     render(<ContextRing used={12000} limit={100000} />)
     await openPanel()

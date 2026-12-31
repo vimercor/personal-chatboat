@@ -14,6 +14,8 @@ export interface ContextRingProps {
   onCompact?: () => void
   compactDisabled?: boolean
   compacting?: boolean
+  /** A compaction newer than the last assistant message; usage is stale. */
+  compacted?: boolean
 }
 
 const RADIUS = 7
@@ -38,6 +40,7 @@ export function ContextRing({
   onCompact,
   compactDisabled = false,
   compacting = false,
+  compacted = false,
 }: ContextRingProps): ReactElement {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
@@ -61,7 +64,7 @@ export function ContextRing({
   const hasLimit = typeof limit === 'number' && Number.isFinite(limit) && limit > 0
   const ratio = hasLimit ? used / (limit as number) : 0
   const percent = hasLimit ? Math.max(0, Math.round(ratio * 100)) : null
-  const danger = hasLimit && used > 0.85 * (limit as number)
+  const danger = !compacted && hasLimit && used > 0.85 * (limit as number)
   const strokeColor = danger ? 'var(--danger)' : 'var(--accent)'
   const dashOffset = CIRCUMFERENCE * (1 - Math.min(1, Math.max(0, ratio)))
 
@@ -102,7 +105,7 @@ export function ContextRing({
             className="stroke-[var(--edge)]"
             stroke="var(--edge)"
           />
-          {hasLimit && (
+          {hasLimit && !compacted && (
             <circle
               cx="10"
               cy="10"
@@ -115,7 +118,11 @@ export function ContextRing({
             />
           )}
         </svg>
-        {percent !== null && <span>{percent}%</span>}
+        {compacted ? (
+          <span>Compacted</span>
+        ) : (
+          percent !== null && <span>{percent}%</span>
+        )}
       </button>
 
       {open && (
@@ -133,53 +140,66 @@ export function ContextRing({
           <div className="mb-[var(--space-2)] flex items-baseline justify-between gap-2">
             <span className="font-semibold">Context</span>
             <span style={{ color: 'var(--ink-muted)' }}>
-              {hasLimit
-                ? `${formatTokens(used)} / ${formatTokens(limit as number)} · ${percent}%`
-                : formatTokens(used)}
+              {compacted
+                ? 'Compacted'
+                : hasLimit
+                  ? `${formatTokens(used)} / ${formatTokens(limit as number)} · ${percent}%`
+                  : formatTokens(used)}
             </span>
           </div>
 
-          <div
-            className="flex h-2 w-full overflow-hidden rounded-full"
-            style={{ backgroundColor: 'var(--edge)' }}
-          >
-            {sliceSegments.map((segment, index) => (
+          {compacted ? (
+            <p style={{ color: 'var(--ink-muted)' }}>
+              Context was compacted. Usage updates on the next reply.
+            </p>
+          ) : (
+            <>
               <div
-                key={`${segment.label}-${index}`}
-                style={{
-                  width: `${Math.min(100, (Math.max(0, segment.tokens) / segmentDenominator) * 100)}%`,
-                  backgroundColor: SEGMENT_COLORS[index % SEGMENT_COLORS.length],
-                }}
-              />
-            ))}
-          </div>
-
-          <div className="mt-[var(--space-2)] flex flex-col gap-[var(--space-1)]">
-            {sliceSegments.map((segment, index) => (
-              <div
-                key={`${segment.label}-${index}`}
-                className="flex items-center justify-between gap-2"
+                className="flex h-2 w-full overflow-hidden rounded-full"
+                style={{ backgroundColor: 'var(--edge)' }}
               >
-                <span className="flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="inline-block h-2 w-2 shrink-0 rounded-full"
+                {sliceSegments.map((segment, index) => (
+                  <div
+                    key={`${segment.label}-${index}`}
                     style={{
+                      width: `${Math.min(100, (Math.max(0, segment.tokens) / segmentDenominator) * 100)}%`,
                       backgroundColor: SEGMENT_COLORS[index % SEGMENT_COLORS.length],
                     }}
                   />
-                  <span style={{ color: 'var(--ink-muted)' }}>{segment.label}</span>
-                </span>
-                <span>{formatTokens(segment.tokens)}</span>
+                ))}
               </div>
-            ))}
-            {headroom !== null && (
-              <div className="flex items-center justify-between gap-2">
-                <span style={{ color: 'var(--ink-muted)' }}>Headroom</span>
-                <span>{formatTokens(headroom)}</span>
+
+              <div className="mt-[var(--space-2)] flex flex-col gap-[var(--space-1)]">
+                {sliceSegments.map((segment, index) => (
+                  <div
+                    key={`${segment.label}-${index}`}
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-2 w-2 shrink-0 rounded-full"
+                        style={{
+                          backgroundColor:
+                            SEGMENT_COLORS[index % SEGMENT_COLORS.length],
+                        }}
+                      />
+                      <span style={{ color: 'var(--ink-muted)' }}>
+                        {segment.label}
+                      </span>
+                    </span>
+                    <span>{formatTokens(segment.tokens)}</span>
+                  </div>
+                ))}
+                {headroom !== null && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span style={{ color: 'var(--ink-muted)' }}>Headroom</span>
+                    <span>{formatTokens(headroom)}</span>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </>
+          )}
 
           {onCompact && (
             <button

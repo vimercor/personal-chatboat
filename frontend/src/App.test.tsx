@@ -90,6 +90,7 @@ vi.mock('./api/opencode', async (importOriginal) => {
       tool_calls: [],
       permissions: [],
       usage: null,
+      contextCompacted: false,
     }),
     getOpenCodeSession: vi.fn().mockResolvedValue({
       thread_id: 10,
@@ -591,6 +592,7 @@ describe('App', () => {
       forms: [],
       usage: null,
       contextTokens: tid === 20 ? 1200 : null,
+      contextCompacted: false,
     }))
     vi.mocked(getOpenCodeModels).mockResolvedValue({
       models: [
@@ -648,6 +650,60 @@ describe('App', () => {
       forms: [],
       usage: null,
     })
+  })
+
+  it('shows Compacted context state for an opencode thread and clears it on thread switch', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { getOpenCodeState } = await import('./api/opencode')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    const secondThread: Thread = {
+      id: 21,
+      agent_id: 2,
+      title: 'Second code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread, secondThread])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeState).mockImplementation(async (tid: number) => ({
+      tool_calls: [],
+      permissions: [],
+      forms: [],
+      usage: null,
+      contextTokens: tid === 20 ? null : 500,
+      contextCompacted: tid === 20,
+    }))
+    try {
+      render(<App />)
+      await userEvent.click(await screen.findByText('Code session'))
+
+      const ring = await screen.findByRole('button', { name: 'Context usage' })
+      await waitFor(() => expect(ring.textContent).toContain('Compacted'))
+      expect(ring.textContent).not.toContain('%')
+
+      const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+      await userEvent.click(within(trail).getByRole('button', { name: 'Home' }))
+      await userEvent.click(await screen.findByText('Second code session'))
+      await waitFor(() => {
+        const nextRing = screen.getByRole('button', { name: 'Context usage' })
+        expect(nextRing.textContent).not.toContain('Compacted')
+      })
+    } finally {
+      vi.mocked(getOpenCodeState).mockResolvedValue({
+        tool_calls: [],
+        permissions: [],
+        forms: [],
+        usage: null,
+      })
+    }
   })
 
   it('routes a known slash command draft to runCommand with its arguments', async () => {

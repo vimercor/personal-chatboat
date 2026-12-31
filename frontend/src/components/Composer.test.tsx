@@ -226,6 +226,15 @@ describe('Composer', () => {
     expect(trigger.textContent).toContain('12%')
   })
 
+  it('forwards compacted context usage to the context ring', async () => {
+    setup({
+      contextUsage: { used: 12000, limit: 100000, compacted: true },
+    })
+    const trigger = screen.getByRole('button', { name: 'Context usage' })
+    expect(trigger.textContent).toContain('Compacted')
+    expect(trigger.textContent).not.toContain('%')
+  })
+
   it('shows Stop instead of Send while streaming and calls onStop', async () => {
     const onStop = vi.fn()
     setup({ draft: 'hello', streaming: true, onStop })

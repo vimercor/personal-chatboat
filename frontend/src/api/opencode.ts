@@ -105,6 +105,8 @@ export interface OpenCodeState {
   compaction?: Compaction | null
   /** Context tokens occupied by the latest assistant message, if known. */
   contextTokens?: number | null
+  /** True when a compaction is newer than the newest assistant-with-tokens. */
+  contextCompacted?: boolean
 }
 
 export function getOpenCodeState(threadId: number): Promise<OpenCodeState> {

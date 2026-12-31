@@ -1125,6 +1125,7 @@ export default function App() {
                   ? {
                       used: chat.contextTokens ?? 0,
                       limit: openCodeContextWindow,
+                      compacted: chat.contextCompacted,
                     }
                   : undefined
               }

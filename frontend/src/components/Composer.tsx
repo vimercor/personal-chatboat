@@ -45,6 +45,7 @@ export interface ComposerProps {
     used: number
     limit?: number | null
     segments?: ContextSegment[]
+    compacted?: boolean
   }
   /** Slash commands and skills offered by the `/` menu. */
   slashItems?: SlashItem[]
@@ -541,6 +542,7 @@ export function Composer({
               used={ringUsage.used}
               limit={ringUsage.limit}
               segments={ringUsage.segments}
+              compacted={contextUsage?.compacted}
               onCompact={onCompact}
               compactDisabled={compactDisabled}
               compacting={compacting}

@@ -711,6 +711,7 @@ describe('useChat', () => {
       forms: [],
       usage: null,
       contextTokens: tid === 1 ? 1200 : null,
+      contextCompacted: false,
     }))
 
     const { result, rerender } = renderHook(
@@ -730,6 +731,51 @@ describe('useChat', () => {
     const { result } = renderHook(() => useChat(1, 'opencode'))
     await waitFor(() => expect(getOpenCodeState).toHaveBeenCalledWith(1))
     expect(result.current.contextTokens).toBeNull()
+  })
+
+  it('test_opencode_context_compacted_loaded_and_cleared_on_thread_switch', async () => {
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeState).mockImplementation(async (tid: number) => ({
+      tool_calls: [],
+      permissions: [],
+      forms: [],
+      usage: null,
+      contextTokens: tid === 1 ? null : 500,
+      contextCompacted: tid === 1,
+    }))
+
+    const { result, rerender } = renderHook(
+      ({ tid }: { tid: number }) => useChat(tid, 'opencode'),
+      { initialProps: { tid: 1 } },
+    )
+    await waitFor(() => expect(result.current.contextCompacted).toBe(true))
+
+    rerender({ tid: 2 })
+    await waitFor(() => expect(result.current.contextCompacted).toBe(false))
+  })
+
+  it('test_opencode_context_compacted_cleared_when_state_load_fails', async () => {
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeState)
+      .mockResolvedValueOnce({
+        tool_calls: [],
+        permissions: [],
+        forms: [],
+        usage: null,
+        contextTokens: null,
+        contextCompacted: true,
+      })
+      .mockRejectedValueOnce(new Error('offline'))
+
+    const { result, rerender } = renderHook(
+      ({ tid }: { tid: number }) => useChat(tid, 'opencode'),
+      { initialProps: { tid: 1 } },
+    )
+    await waitFor(() => expect(result.current.contextCompacted).toBe(true))
+
+    rerender({ tid: 2 })
+    await waitFor(() => expect(getOpenCodeState).toHaveBeenCalledWith(2))
+    await waitFor(() => expect(result.current.contextCompacted).toBe(false))
   })
 
   it('test_subagent_events_build_runs', async () => {

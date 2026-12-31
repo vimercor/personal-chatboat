@@ -13,6 +13,7 @@ function mockChat(overrides: Partial<UseChatResult> = {}): UseChatResult {
     forms: [],
     usage: null,
     contextTokens: null,
+    contextCompacted: false,
     compaction: null,
     compactionDraft: { running: false, text: '' },
     compact: async () => {},
