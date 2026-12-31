@@ -10,6 +10,7 @@ import type { Message } from '../types'
 import { CodeBlock } from './CodeBlock'
 import { useCopy } from '../hooks/useCopy'
 import { formatFullTime, formatTime } from '../lib/dates'
+import { messageTiming } from '../lib/timing'
 
 export interface MessageRowProps {
   message: Message
@@ -194,6 +195,7 @@ export function MessageRow({
   const streaming = message.status === 'streaming'
   const shortTime = formatTime(message.created_at)
   const fullTime = formatFullTime(message.created_at)
+  const timing = message.role === 'assistant' ? messageTiming(message) : null
   const [menuOpen, setMenuOpen] = useState(false)
   const longPressTimer = useRef<number | null>(null)
   const pressStart = useRef<{ x: number; y: number } | null>(null)
@@ -443,6 +445,16 @@ export function MessageRow({
           >
             {shortTime}
           </time>
+        )}
+        {timing && (
+          <span
+            data-testid="message-timing"
+            title={timing.title}
+            className="order-first text-xs tabular-nums"
+            style={{ color: 'var(--ink-faint)' }}
+          >
+            {timing.label}
+          </span>
         )}
       </div>
     </div>

@@ -23,6 +23,7 @@ import {
 import { useCopy } from '../hooks/useCopy'
 import { countLaterMessages, editNoticeText } from '../lib/editNotice'
 import { prefersReducedMotion } from '../lib/reducedMotion'
+import { messageTiming } from '../lib/timing'
 import {
   ChainOfThought,
   ReasoningSection,
@@ -340,6 +341,9 @@ function AuiMessage({
     )
   }
 
+  const timing =
+    original?.role === 'assistant' ? messageTiming(original) : null
+
   const badgeText = isUser
     ? 'You'
     : (agentName?.trim()?.charAt(0).toUpperCase() || '✦')
@@ -377,73 +381,85 @@ function AuiMessage({
         </div>
       </div>
       {original && (
-        <div className="msg-actions flex flex-wrap items-center gap-[var(--space-2)] text-xs">
-          <CopyAction content={original.content} />
-          {onReply && !busy && original.content !== '' && (
-            <button
-              type="button"
-              className="msg-action"
-              onClick={() => onReply(original.content)}
+        <div className="flex flex-wrap items-center gap-[var(--space-2)]">
+          {timing && (
+            <span
+              data-testid="message-timing"
+              title={timing.title}
+              className="text-xs tabular-nums"
+              style={{ color: 'var(--ink-faint)' }}
             >
-              Reply
-            </button>
+              {timing.label}
+            </span>
           )}
-          {canEdit && (
-            <button
-              type="button"
-              aria-label="Edit message"
-              className="msg-action"
-              onClick={() => setEditing(true)}
-            >
-              ✏️ Edit
-            </button>
-          )}
-          {canFork && onForkThread && (
-            <button
-              type="button"
-              aria-label={`Fork conversation from here (${original.role} message)`}
-              className="msg-action"
-              onClick={() => void onForkThread(original.id)}
-            >
-              ⑂ Fork
-            </button>
-          )}
-          {canRedo && (
-            <button
-              type="button"
-              aria-label="Redo response"
-              className="msg-action"
-              onClick={() => void chat.redoMessage(original.id)}
-            >
-              ↻ Redo
-            </button>
-          )}
-          {original.role === 'assistant' && original.status === 'interrupted' && canContinue && (
-            <button
-              type="button"
-              aria-label="Continue response"
-              className="msg-action"
-              onClick={() => void chat.continueMessage(original.id)}
-            >
-              Continue
-            </button>
-          )}
-          {canDelete && onDeleteMessage && (
-            <button
-              type="button"
-              aria-label="Delete message"
-              className="msg-action"
-              onClick={() => {
-                if (
-                  window.confirm('Delete this message and everything after it?')
-                ) {
-                  void onDeleteMessage(original.id)
-                }
-              }}
-            >
-              🗑 Delete
-            </button>
-          )}
+          <div className="msg-actions flex flex-wrap items-center gap-[var(--space-2)] text-xs">
+            <CopyAction content={original.content} />
+            {onReply && !busy && original.content !== '' && (
+              <button
+                type="button"
+                className="msg-action"
+                onClick={() => onReply(original.content)}
+              >
+                Reply
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                aria-label="Edit message"
+                className="msg-action"
+                onClick={() => setEditing(true)}
+              >
+                ✏️ Edit
+              </button>
+            )}
+            {canFork && onForkThread && (
+              <button
+                type="button"
+                aria-label={`Fork conversation from here (${original.role} message)`}
+                className="msg-action"
+                onClick={() => void onForkThread(original.id)}
+              >
+                ⑂ Fork
+              </button>
+            )}
+            {canRedo && (
+              <button
+                type="button"
+                aria-label="Redo response"
+                className="msg-action"
+                onClick={() => void chat.redoMessage(original.id)}
+              >
+                ↻ Redo
+              </button>
+            )}
+            {original.role === 'assistant' && original.status === 'interrupted' && canContinue && (
+              <button
+                type="button"
+                aria-label="Continue response"
+                className="msg-action"
+                onClick={() => void chat.continueMessage(original.id)}
+              >
+                Continue
+              </button>
+            )}
+            {canDelete && onDeleteMessage && (
+              <button
+                type="button"
+                aria-label="Delete message"
+                className="msg-action"
+                onClick={() => {
+                  if (
+                    window.confirm('Delete this message and everything after it?')
+                  ) {
+                    void onDeleteMessage(original.id)
+                  }
+                }}
+              >
+                🗑 Delete
+              </button>
+            )}
+          </div>
         </div>
       )}
     </MessagePrimitive.Root>

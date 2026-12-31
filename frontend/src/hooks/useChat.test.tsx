@@ -1724,3 +1724,70 @@ describe('useChat error retry', () => {
     expect(api).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('useChat message timing', () => {
+  async function start(rows: Message[]) {
+    vi.mocked(getMessages).mockResolvedValue(rows)
+    const manual = manualGen()
+    vi.mocked(streamChat).mockReturnValue(manual.stream)
+    vi.mocked(continueMessage).mockReturnValue(manual.stream)
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(rows.length))
+    const row = () => result.current.messages.find((m) => m.id === 101)
+    return { manual, result, row }
+  }
+
+  it('applies the timing fields from the start and end events', async () => {
+    const { manual, result, row } = await start([])
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi')
+    })
+    manual.push({
+      type: 'TEXT_MESSAGE_START',
+      messageId: 101,
+      startedAt: '2026-01-01T00:00:00Z',
+    })
+    await waitFor(() => expect(row()?.started_at).toBe('2026-01-01T00:00:00Z'))
+    manual.push({
+      type: 'TEXT_MESSAGE_END',
+      messageId: 101,
+      finishedAt: '2026-01-01T00:00:01Z',
+      firstTokenMs: 400,
+      durationMs: 1234,
+    })
+    await waitFor(() =>
+      expect(row()).toMatchObject({
+        status: 'complete',
+        started_at: '2026-01-01T00:00:00Z',
+        finished_at: '2026-01-01T00:00:01Z',
+        first_token_ms: 400,
+        duration_ms: 1234,
+      }),
+    )
+    manual.finish()
+    await act(() => pending)
+  })
+
+  it('keeps the timing start when a restart omits it and nulls missing end timing', async () => {
+    const { manual, result, row } = await start([
+      msg({ id: 101, status: 'interrupted', started_at: '2026-01-01T00:00:00Z' }),
+    ])
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.continueMessage(101)
+    })
+    manual.push({ type: 'TEXT_MESSAGE_START', messageId: 101 })
+    await waitFor(() => expect(row()?.status).toBe('streaming'))
+    expect(row()?.started_at).toBe('2026-01-01T00:00:00Z')
+    manual.push({ type: 'TEXT_MESSAGE_END', messageId: 101 })
+    await waitFor(() => expect(row()?.status).toBe('complete'))
+    expect(row()).toMatchObject({
+      finished_at: null,
+      first_token_ms: null,
+      duration_ms: null,
+    })
+    manual.finish()
+    await act(() => pending)
+  })
+})

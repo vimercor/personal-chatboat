@@ -240,6 +240,7 @@ export function useChat(
                         ...message,
                         content: restart ? '' : message.content,
                         status: 'streaming',
+                        started_at: event.startedAt ?? message.started_at,
                       }
                     : message,
                 )
@@ -253,6 +254,7 @@ export function useChat(
                   content: '',
                   status: 'streaming',
                   created_at: new Date().toISOString(),
+                  started_at: event.startedAt,
                 },
               ]
             })
@@ -276,7 +278,13 @@ export function useChat(
             setMessages((prev) =>
               prev.map((message) =>
                 message.id === event.messageId
-                  ? { ...message, status: 'complete' }
+                  ? {
+                      ...message,
+                      status: 'complete',
+                      finished_at: event.finishedAt ?? null,
+                      first_token_ms: event.firstTokenMs ?? null,
+                      duration_ms: event.durationMs ?? null,
+                    }
                   : message,
               ),
             )

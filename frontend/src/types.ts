@@ -60,6 +60,10 @@ export interface Message {
   content: string
   status: MessageStatus
   created_at: string
+  started_at?: string | null
+  finished_at?: string | null
+  first_token_ms?: number | null
+  duration_ms?: number | null
 }
 
 export type ToolCallStatus = 'running' | 'success' | 'failed'
@@ -173,10 +177,16 @@ export interface FormRequest {
 
 type ChatEventPayload =
   | { type: 'RUN_STARTED'; runId: string; threadId?: number }
-  | { type: 'TEXT_MESSAGE_START'; messageId: number }
+  | { type: 'TEXT_MESSAGE_START'; messageId: number; startedAt?: string }
   | { type: 'TEXT_MESSAGE_CONTENT'; messageId: number; delta: string }
   | { type: 'TEXT_MESSAGE_REPLACE'; messageId: number; text: string }
-  | { type: 'TEXT_MESSAGE_END'; messageId: number }
+  | {
+      type: 'TEXT_MESSAGE_END'
+      messageId: number
+      finishedAt?: string
+      firstTokenMs?: number | null
+      durationMs?: number | null
+    }
   | { type: 'REASONING_START' }
   | { type: 'REASONING_CONTENT'; delta: string }
   | { type: 'REASONING_END' }

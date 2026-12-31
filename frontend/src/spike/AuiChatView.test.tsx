@@ -689,3 +689,35 @@ describe('AuiChatView message actions hover', () => {
     expect(button.closest('.msg-actions')).not.toBeNull()
   })
 })
+
+describe('AuiChatView message timing', () => {
+  const timed = (partial: Partial<Message> = {}): Message => ({
+    id: 2,
+    thread_id: 1,
+    role: 'assistant',
+    content: 'hi there',
+    status: 'complete',
+    created_at: '2026-01-01T00:00:01Z',
+    duration_ms: 1234,
+    first_token_ms: 400,
+    ...partial,
+  })
+
+  it('shows the duration with a timing title outside the hover actions', () => {
+    render(<AuiChatView threadId={1} chat={mockChat({ messages: [timed()] })} />)
+    const el = screen.getByTestId('message-timing')
+    expect(el.textContent).toBe('1.2 s')
+    expect(el.getAttribute('title')).toBe('First token 400 ms · Total 1.2 s')
+    expect(el.closest('.msg-actions')).toBeNull()
+  })
+
+  it.each([
+    ['a streaming message', { status: 'streaming' as const }],
+    ['a user message', { role: 'user' as const }],
+  ])('shows no timing duration for %s', (_, partial) => {
+    const chat = mockChat({ messages: [timed(partial)] })
+    render(<AuiChatView threadId={1} chat={chat} />)
+    expect(screen.getByText('hi there')).toBeTruthy()
+    expect(screen.queryByTestId('message-timing')).toBeNull()
+  })
+})

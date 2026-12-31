@@ -473,3 +473,23 @@ describe('MessageRow action hover grouping', () => {
     expect(css).toMatch(/prefers-reduced-motion[\s\S]*?\.msg-actions[^{}]*\{\s*transition: none;/)
   })
 })
+
+describe('MessageRow message timing', () => {
+  const timing = { duration_ms: 1234, first_token_ms: 400 }
+
+  it('shows the duration with a timing title outside the hover actions', () => {
+    render(<MessageRow message={msg(timing)} canRedo={false} />)
+    const el = screen.getByTestId('message-timing')
+    expect(el.textContent).toBe('1.2 s')
+    expect(el.getAttribute('title')).toBe('First token 400 ms · Total 1.2 s')
+    expect(el.closest('.msg-actions')).toBeNull()
+  })
+
+  it.each([
+    ['a streaming message', { status: 'streaming' as const }],
+    ['a user message', { role: 'user' as const }],
+  ])('shows no timing duration for %s', (_, partial) => {
+    render(<MessageRow message={msg({ ...timing, ...partial })} canRedo={false} />)
+    expect(screen.queryByTestId('message-timing')).toBeNull()
+  })
+})
