@@ -163,43 +163,133 @@ describe('Composer', () => {
     expect(document.activeElement).toBe(box)
   })
 
-  it('shows compact button when onCompact is provided', () => {
+  it('shows compact button inside the context panel when onCompact is provided', async () => {
     setup({ onCompact: vi.fn() })
+    expect(screen.queryByRole('button', { name: 'Compact conversation' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Context usage' }))
     expect(screen.getByRole('button', { name: 'Compact conversation' })).toBeTruthy()
   })
 
-  it('hides compact button when onCompact is undefined', () => {
-    setup()
+  it('hides compact button when onCompact is undefined', async () => {
+    setup({ contextUsage: { used: 12000, limit: 100000 } })
+    await userEvent.click(screen.getByRole('button', { name: 'Context usage' }))
     expect(screen.queryByRole('button', { name: 'Compact conversation' })).toBeNull()
   })
 
   it('calls onCompact when compact button is clicked', async () => {
     const onCompact = vi.fn()
     setup({ onCompact })
+    await userEvent.click(screen.getByRole('button', { name: 'Context usage' }))
     await userEvent.click(screen.getByRole('button', { name: 'Compact conversation' }))
     expect(onCompact).toHaveBeenCalled()
   })
 
-  it('disables compact button when compactDisabled is true', () => {
+  it('disables compact button when compactDisabled is true', async () => {
     setup({ onCompact: vi.fn(), compactDisabled: true })
+    await userEvent.click(screen.getByRole('button', { name: 'Context usage' }))
     expect((screen.getByRole('button', { name: 'Compact conversation' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('shows Compacting… label when compacting is true', () => {
+  it('shows Compacting… label when compacting is true', async () => {
     setup({ onCompact: vi.fn(), compacting: true })
+    await userEvent.click(screen.getByRole('button', { name: 'Context usage' }))
     expect(screen.getByRole('button', { name: 'Compact conversation' }).textContent).toBe('Compacting…')
   })
 
-  it('keeps Enhance, Compact, and Send visible with text-style action buttons', () => {
+  it('keeps Enhance and Send in the right rail and Compact inside the context panel', async () => {
     setup({ draft: 'hello', onCompact: vi.fn() })
     expect(screen.getByRole('button', { name: /Enhance/ })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Compact/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Send/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Compact/ })).toBeNull()
+    const rightRail = document.querySelector(
+      '[data-composer-right-rail]',
+    ) as HTMLElement
+    expect(rightRail).toBeTruthy()
+    expect(
+      rightRail.contains(screen.getByRole('button', { name: /Enhance/ })),
+    ).toBe(true)
+    expect(
+      rightRail.contains(screen.getByRole('button', { name: /Send/ })),
+    ).toBe(true)
+    await userEvent.click(screen.getByRole('button', { name: 'Context usage' }))
+    expect(screen.getByRole('button', { name: /Compact/ })).toBeTruthy()
     const shell = document.querySelector('[data-composer-shell]') as HTMLElement
     expect(shell).toBeTruthy()
     expect(shell.style.borderColor).toBe('')
     expect(shell.className).toContain('border-[var(--edge)]')
     expect(shell.className).toContain('focus-within:border-[var(--accent)]')
+  })
+
+  it('passes contextUsage to the context ring', () => {
+    setup({ contextUsage: { used: 12000, limit: 100000 } })
+    const trigger = screen.getByRole('button', { name: 'Context usage' })
+    expect(trigger.textContent).toContain('12%')
+  })
+
+  it('shows Stop instead of Send while streaming and calls onStop', async () => {
+    const onStop = vi.fn()
+    setup({ draft: 'hello', streaming: true, onStop })
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+    const stop = screen.getByRole('button', { name: 'Stop generating' })
+    await userEvent.click(stop)
+    expect(onStop).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders a circular Send button with aria-label Send when not streaming', () => {
+    setup({ draft: 'hello' })
+    const send = screen.getByRole('button', { name: 'Send' })
+    expect(send.className).toContain('rounded-full')
+  })
+
+  it('shows the draft restored note and hides it on Dismiss', async () => {
+    setup({ draft: 'recovered text', restoredDraft: 'recovered text' })
+    expect(screen.getByText('Draft restored')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText('Draft restored')).toBeNull()
+  })
+
+  it('does not show the draft restored note when restoredDraft is empty', () => {
+    setup({ restoredDraft: '' })
+    expect(screen.queryByText('Draft restored')).toBeNull()
+  })
+
+  it('starts the textarea at one row and auto-grows up to 200px', () => {
+    const props = {
+      draft: '',
+      onDraftChange: vi.fn(),
+      onSend: vi.fn(),
+      onEnhance: vi.fn(),
+      agent,
+      onAgentClick: vi.fn(),
+      disabled: false,
+    }
+    const { rerender } = render(<Composer {...props} />)
+    const box = screen.getByRole('textbox', {
+      name: 'Message draft',
+    }) as HTMLTextAreaElement
+    expect(box.rows).toBe(1)
+    let scrollHeight = 80
+    Object.defineProperty(box, 'scrollHeight', {
+      configurable: true,
+      get: () => scrollHeight,
+    })
+
+    rerender(<Composer {...props} draft="one line" />)
+    expect(box.style.height).toBe('80px')
+
+    scrollHeight = 320
+    rerender(<Composer {...props} draft={'line\n'.repeat(30)} />)
+    expect(box.style.height).toBe('200px')
+  })
+
+  it('renders the toolbar below the textarea', () => {
+    setup({ toolbar: <div data-testid="persona-toolbar">toolbar</div> })
+    const textarea = screen.getByRole('textbox', { name: 'Message draft' })
+    const toolbar = screen.getByTestId('persona-toolbar')
+    expect(
+      textarea.compareDocumentPosition(toolbar) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 })
 

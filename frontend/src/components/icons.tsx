@@ -131,3 +131,20 @@ export function SearchIcon(props: IconProps): ReactElement {
     </Icon>
   )
 }
+
+export function ArrowUpIcon(props: IconProps): ReactElement {
+  return (
+    <Icon name="arrow-up" {...props}>
+      <path d="M12 19V5" />
+      <path d="m5 12 7-7 7 7" />
+    </Icon>
+  )
+}
+
+export function SquareIcon(props: IconProps): ReactElement {
+  return (
+    <Icon name="square" {...props}>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+    </Icon>
+  )
+}

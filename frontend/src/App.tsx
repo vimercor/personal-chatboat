@@ -952,7 +952,7 @@ export default function App() {
             paneMenu={codeSession ? chatMenu : undefined}
           />
         )}
-        {chat.isStreaming && (
+        {chat.isStreaming && !USE_AUI_CHAT && (
           <div className="mx-auto flex w-full max-w-[945px] shrink-0 justify-end px-[var(--space-3)] pt-[var(--space-2)]">
             <button
               type="button"
@@ -1015,6 +1015,8 @@ export default function App() {
                 chat.compactionDraft.running
               }
               compacting={chat.compactionDraft.running}
+              streaming={chat.isStreaming}
+              onStop={handleAbort}
               toolbar={
                 engine === 'opencode' ? (
                   <OpenCodeControls

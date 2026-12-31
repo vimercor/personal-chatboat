@@ -508,7 +508,7 @@ describe('App', () => {
     await screen.findByText('hello') // optimistic user row
 
     // Stop appears only while streaming.
-    const stop = screen.getByRole('button', { name: /stop/i })
+    const stop = screen.getByRole('button', { name: 'Stop' })
     act(() => stop.click())
     await screen.findByText(/Partial reply/)
     await waitFor(() => {
@@ -1244,7 +1244,7 @@ describe('App', () => {
       expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull(),
     )
     // The run is still streaming: Stop is still offered.
-    expect(screen.getByRole('button', { name: /stop/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy()
   })
 
   it('does not start a chat with Alt+N while the palette is open', async () => {

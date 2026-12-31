@@ -1,7 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent } from 'react'
 import { enhancePrompt } from '../api/chat'
 import type { Agent } from '../types'
+import { ContextRing } from './ContextRing'
+import type { ContextSegment } from './ContextRing'
+import { ArrowUpIcon, SquareIcon } from './icons'
+
+export interface SlashItem {
+  kind: 'command' | 'skill'
+  name: string
+  description?: string | null
+}
 
 export interface ComposerProps {
   /** Current draft text, owned by the parent. */
@@ -14,7 +23,7 @@ export interface ComposerProps {
   /** Agent chip click: parent starts a NEW thread with this agent. */
   onAgentClick: (agent: Agent) => void
   disabled: boolean
-  /** Optional controls above the textarea (OpenCode agent/model/commands). */
+  /** Optional controls below the textarea, in the left rail. */
   toolbar?: React.ReactNode
   /**
    * Optional file search for typing `@`: receives the fragment after `@` and
@@ -27,6 +36,22 @@ export interface ComposerProps {
   compactDisabled?: boolean
   /** Whether a compaction is in flight. */
   compacting?: boolean
+  /** True while a response is streaming; swaps Send for Stop. */
+  streaming?: boolean
+  /** Abort the in-flight run (Stop button). */
+  onStop?: () => void
+  /** Context usage for the ring; when omitted onCompact still shows a ring. */
+  contextUsage?: {
+    used: number
+    limit?: number | null
+    segments?: ContextSegment[]
+  }
+  /** Slash commands and skills offered by the `/` menu. */
+  slashItems?: SlashItem[]
+  /** Invoke an OpenCode skill by id from the `/` menu. */
+  onRunSkill?: (skillId: string) => void
+  /** Non-empty when a persisted draft was restored for this thread. */
+  restoredDraft?: string | null
 }
 
 /** The fragment being typed after `@` (start is the index of the `@`). */
@@ -52,6 +77,10 @@ export function Composer({
   onCompact,
   compactDisabled,
   compacting,
+  streaming = false,
+  onStop,
+  contextUsage,
+  restoredDraft,
 }: ComposerProps) {
   const [enhancing, setEnhancing] = useState(false)
   const [original, setOriginal] = useState<string | null>(null)
@@ -59,6 +88,7 @@ export function Composer({
   const [mention, setMention] = useState<Mention | null>(null)
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [activeIndex, setActiveIndex] = useState(0)
+  const [restoredDismissed, setRestoredDismissed] = useState(false)
   /** Latest draft, so the async enhance resolution can detect mid-flight edits. */
   const draftRef = useRef(draft)
   draftRef.current = draft
@@ -72,6 +102,23 @@ export function Composer({
     },
     [],
   )
+
+  useEffect(() => {
+    setRestoredDismissed(false)
+  }, [restoredDraft])
+
+  const resizeTextarea = useCallback(() => {
+    const element = textareaRef.current
+    if (!element) return
+    element.style.height = 'auto'
+    if (element.scrollHeight === 0) return
+    element.style.height = `${Math.min(element.scrollHeight, 200)}px`
+    element.style.overflowY = element.scrollHeight > 200 ? 'auto' : 'hidden'
+  }, [])
+
+  useEffect(() => {
+    resizeTextarea()
+  }, [draft, resizeTextarea])
 
   function closeMention() {
     mentionSeq.current += 1
@@ -200,6 +247,9 @@ export function Composer({
   }
 
   const enhanceDisabled = disabled || enhancing || draft.trim() === ''
+  const ringUsage =
+    contextUsage ?? (onCompact ? { used: 0, limit: null } : null)
+  const showRestored = Boolean(restoredDraft) && !restoredDismissed
 
   return (
     <div
@@ -207,7 +257,22 @@ export function Composer({
       className="rounded-[var(--radius-lg)] border border-[var(--edge)] p-[var(--space-3)] focus-within:border-[var(--accent)]"
       style={{ backgroundColor: 'var(--surface)' }}
     >
-      {toolbar && <div className="mb-[var(--space-2)]">{toolbar}</div>}
+      {showRestored && (
+        <div
+          className="mb-[var(--space-2)] flex items-center justify-between gap-[var(--space-2)] text-xs"
+          style={{ color: 'var(--ink-muted)' }}
+        >
+          <span>Draft restored</span>
+          <button
+            type="button"
+            className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)]"
+            style={{ color: 'var(--ink-muted)' }}
+            onClick={() => setRestoredDismissed(true)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       {agent && (
         <button
           type="button"
@@ -256,8 +321,8 @@ export function Composer({
         )}
         <textarea
           ref={textareaRef}
-          className="w-full resize-none border-0 bg-transparent p-0 text-base outline-none"
-          rows={3}
+          className="max-h-[200px] w-full resize-none overflow-y-hidden border-0 bg-transparent p-0 text-base outline-none"
+          rows={1}
           placeholder="Ask anything…"
           aria-label="Message draft"
           value={draft}
@@ -275,49 +340,75 @@ export function Composer({
           {enhanceError}
         </p>
       )}
-      <div className="mt-[var(--space-2)] flex items-center justify-end gap-[var(--space-2)]">
-        {original !== null && (
+      <div className="mt-[var(--space-2)] flex items-end justify-between gap-[var(--space-2)]">
+        <div className="flex min-w-0 flex-wrap items-center gap-[var(--space-2)]">
+          {toolbar}
+        </div>
+        <div
+          data-composer-right-rail
+          className="flex shrink-0 items-center justify-end gap-[var(--space-2)]"
+        >
+          {ringUsage && (
+            <ContextRing
+              used={ringUsage.used}
+              limit={ringUsage.limit}
+              segments={ringUsage.segments}
+              onCompact={onCompact}
+              compactDisabled={compactDisabled}
+              compacting={compacting}
+            />
+          )}
+          {original !== null && (
+            <button
+              type="button"
+              className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
+              style={{ color: 'var(--ink-muted)' }}
+              onClick={handleUndo}
+            >
+              undo
+            </button>
+          )}
           <button
             type="button"
-            className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
-            style={{ color: 'var(--ink-muted)' }}
-            onClick={handleUndo}
-          >
-            undo
-          </button>
-        )}
-        {onCompact && (
-          <button
-            type="button"
-            aria-label="Compact conversation"
-            title="Summarise older messages to free context"
-            disabled={compactDisabled}
-            onClick={onCompact}
             className="shell-button disabled:cursor-not-allowed disabled:opacity-40"
-            style={{ color: 'var(--ink-muted)' }}
+            style={{ color: 'var(--accent)' }}
+            onClick={() => void handleEnhance()}
+            disabled={enhanceDisabled}
+            title="Enhance prompt — rewrite the draft before sending"
           >
-            {compacting ? 'Compacting…' : 'Compact'}
+            {enhancing ? 'Enhancing…' : '✦ Enhance'}
           </button>
-        )}
-        <button
-          type="button"
-          className="shell-button disabled:cursor-not-allowed disabled:opacity-40"
-          style={{ color: 'var(--accent)' }}
-          onClick={() => void handleEnhance()}
-          disabled={enhanceDisabled}
-          title="Enhance prompt — rewrite the draft before sending"
-        >
-          {enhancing ? 'Enhancing…' : '✦ Enhance'}
-        </button>
-        <button
-          type="button"
-          className="rounded-[var(--radius-md)] px-[var(--space-3)] py-[var(--space-1)] text-sm font-medium disabled:opacity-50"
-          style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
-          onClick={send}
-          disabled={disabled || draft.trim() === ''}
-        >
-          Send
-        </button>
+          {streaming ? (
+            <button
+              type="button"
+              aria-label="Stop generating"
+              title="Stop generating"
+              className="flex h-8 w-8 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-40"
+              style={{
+                backgroundColor: 'var(--ink)',
+                color: 'var(--on-accent)',
+              }}
+              onClick={onStop}
+            >
+              <SquareIcon className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-label="Send"
+              title="Send"
+              className="flex h-8 w-8 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-40"
+              style={{
+                backgroundColor: 'var(--ink)',
+                color: 'var(--on-accent)',
+              }}
+              onClick={send}
+              disabled={disabled || draft.trim() === ''}
+            >
+              <ArrowUpIcon />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   )
