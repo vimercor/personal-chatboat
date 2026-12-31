@@ -4,7 +4,7 @@ import { render, screen, waitFor, fireEvent, act, cleanup, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach } from 'vitest'
 import { StrictMode } from 'react'
-import App, { applyQuoteDraft, composerStopProps } from './App'
+import App, { applyQuoteDraft, composerStopProps, USE_AUI_CHAT } from './App'
 import { Composer } from './components/Composer'
 import { ApiError } from './api/client'
 import { bufferFromServer, clearBuffers, writeBuffer } from './lib/editBuffers'
@@ -520,11 +520,18 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: /send/i }))
     await screen.findByText('hello') // optimistic user row
 
-    // Legacy mode keeps the single external Stop row, not a composer Stop.
-    expect(
-      screen.queryByRole('button', { name: 'Stop generating' }),
-    ).toBeNull()
-    const stop = screen.getByRole('button', { name: 'Stop' })
+    let stop: HTMLElement
+    if (USE_AUI_CHAT) {
+      // AUI mode: the composer rail owns Stop; no external row.
+      expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+      stop = screen.getByRole('button', { name: 'Stop generating' })
+    } else {
+      // Legacy mode keeps the single external Stop row, not a composer Stop.
+      expect(
+        screen.queryByRole('button', { name: 'Stop generating' }),
+      ).toBeNull()
+      stop = screen.getByRole('button', { name: 'Stop' })
+    }
     act(() => stop.click())
     await screen.findByText(/Partial reply/)
     await waitFor(() => {
@@ -1613,7 +1620,8 @@ describe('App', () => {
       expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull(),
     )
     // The run is still streaming: Stop is still offered.
-    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy()
+    const stopName = USE_AUI_CHAT ? 'Stop generating' : 'Stop'
+    expect(screen.getByRole('button', { name: stopName })).toBeTruthy()
   })
 
   it('puts Stop in the composer rail in AUI mode instead of the external row', async () => {
