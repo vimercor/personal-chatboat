@@ -142,6 +142,49 @@ describe('HomeView', () => {
     expect(screen.queryByText('Folder picker work')).toBeNull()
   })
 
+  it('test_search_field_lives_in_thread_search_with_a_leading_icon', () => {
+    setup()
+
+    const search = screen.getByRole('searchbox', { name: 'Search sessions' })
+    const field = screen.getByTestId('thread-search')
+    expect(field.contains(search)).toBe(true)
+    const icon = field.querySelector('svg[data-icon="search"]')
+    expect(icon).toBeTruthy()
+    expect(icon?.getAttribute('aria-hidden')).toBe('true')
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull()
+  })
+
+  it('test_search_clear_button_clears_and_keeps_focus', async () => {
+    setup()
+    const search = screen.getByRole('searchbox', {
+      name: 'Search sessions',
+    }) as HTMLInputElement
+    await userEvent.type(search, 'lunch')
+
+    expect(screen.getByText('Local chat about lunch')).toBeTruthy()
+    const clear = screen.getAllByRole('button', { name: 'Clear search' })
+    expect(clear).toHaveLength(1)
+
+    await userEvent.click(clear[0])
+
+    expect(search.value).toBe('')
+    expect(document.activeElement).toBe(search)
+    expect(screen.getByText('Folder picker work')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Clear search' })).toBeNull()
+  })
+
+  it('test_search_empty_state_has_a_single_clear_button', async () => {
+    setup()
+
+    await userEvent.type(
+      screen.getByRole('searchbox', { name: 'Search sessions' }),
+      'missing',
+    )
+
+    expect(screen.getByText('No sessions match this search.')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Clear search' })).toHaveLength(1)
+  })
+
   it('test_project_filter_limits_the_list_and_can_be_cleared', async () => {
     const props = setup({ selectedProjectId: 1 })
 

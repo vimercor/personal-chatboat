@@ -672,3 +672,8 @@ body {
   justify-content: flex-start;
   width: 100%;
 }
+
+/* Quiet pill search field: hide the browser-native cancel control. */
+[data-testid='thread-search'] input[type='search']::-webkit-search-cancel-button {
+  display: none;
+}

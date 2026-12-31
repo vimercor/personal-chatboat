@@ -9,8 +9,10 @@ import { Breadcrumb } from './Breadcrumb'
 import {
   ChevronDownIcon,
   ChevronRightIcon,
+  CloseIcon,
   FolderIcon,
   PlusIcon,
+  SearchIcon,
   TerminalIcon,
 } from './icons'
 
@@ -310,16 +312,45 @@ export function HomeView({
         )}
 
         {!zeroState && (
-          <input
-            ref={searchRef}
-            aria-label="Search sessions"
-            type="search"
-            className="w-full rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-2)] text-sm outline-none focus:border-[var(--accent)]"
-            style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-            placeholder="Search sessions"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
+          <div className="relative flex items-center" data-testid="thread-search">
+            <span
+              className="pointer-events-none absolute left-[var(--space-2)] flex items-center"
+              style={{ color: 'var(--ink-faint)' }}
+            >
+              <SearchIcon />
+            </span>
+            <input
+              ref={searchRef}
+              aria-label="Search sessions"
+              type="search"
+              className="w-full rounded-[var(--radius-lg)] border py-[var(--space-2)] text-sm outline-none focus:border-[var(--accent)]"
+              style={{
+                borderColor: 'var(--edge)',
+                backgroundColor: 'var(--surface)',
+                color: 'var(--ink)',
+                paddingLeft: 'calc(var(--space-4) + var(--space-2))',
+                paddingRight: 'var(--space-8)',
+              }}
+              placeholder="Search sessions"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            {query !== '' && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                title="Clear search"
+                className="absolute right-[var(--space-2)] flex h-6 w-6 items-center justify-center rounded-[var(--radius-sm)] hover:text-[var(--ink)]"
+                style={{ color: 'var(--ink-faint)' }}
+                onClick={() => {
+                  setQuery('')
+                  searchRef.current?.focus()
+                }}
+              >
+                <CloseIcon className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         )}
 
         {continueThreads.length > 0 && (
@@ -425,11 +456,8 @@ export function HomeView({
         )}
 
         {searchEmpty && (
-          <div className="flex justify-center gap-[var(--space-2)] text-sm" style={{ color: 'var(--ink-muted)' }}>
+          <div className="flex justify-center text-sm" style={{ color: 'var(--ink-muted)' }}>
             <p>No sessions match this search.</p>
-            <button type="button" className="underline" onClick={() => setQuery('')}>
-              Clear search
-            </button>
           </div>
         )}
 
