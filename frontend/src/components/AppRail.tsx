@@ -496,7 +496,7 @@ export function AppRail({
         <button
           type="button"
           aria-label="Settings"
-          className="shell-button w-full justify-start"
+          className="shell-button rail-footer"
           style={{ color: section === 'settings' ? 'var(--ink)' : 'var(--ink-muted)' }}
           onClick={onSettings}
         >
@@ -506,7 +506,7 @@ export function AppRail({
         <button
           type="button"
           aria-label="Help"
-          className="shell-button w-full justify-start"
+          className="shell-button rail-footer"
           style={{ color: section === 'help' ? 'var(--ink)' : 'var(--ink-muted)' }}
           onClick={onHelp}
         >

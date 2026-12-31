@@ -625,3 +625,9 @@ body {
   outline-offset: 2px;
   border-color: var(--accent);
 }
+
+/* Left-aligned footer button in the rail (unlayered so it beats .shell-button). */
+.shell-button.rail-footer {
+  justify-content: flex-start;
+  width: 100%;
+}
