@@ -249,6 +249,49 @@ def test_abort_for_thread_cancels_only_that_threads_running_runs():
     asyncio.run(scenario())
 
 
+def test_abort_for_thread_waits_for_in_flight_abort_cleanup():
+    async def scenario():
+        cleanup_started = asyncio.Event()
+        release_cleanup = asyncio.Event()
+        cleaned = []
+
+        async def gated_cleanup(run_id):
+            try:
+                yield {"type": "RUN_STARTED"}
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cleanup_started.set()
+                await release_cleanup.wait()
+                cleaned.append(run_id)
+                raise
+
+        run = await _start(gated_cleanup, thread_id=1)
+        explicit_abort = asyncio.create_task(manager.abort(run.run_id))
+        await asyncio.wait_for(cleanup_started.wait(), timeout=1)
+        assert run.aborted is True
+        assert run.status == "running"
+
+        thread_abort = asyncio.create_task(manager.abort_for_thread(1))
+        await asyncio.sleep(0.01)
+
+        assert not thread_abort.done()
+        assert cleaned == []
+        assert run.status == "running"
+
+        release_cleanup.set()
+        await asyncio.wait_for(thread_abort, timeout=1)
+        assert await explicit_abort is True
+        assert cleaned == [run.run_id]
+        assert run.status == "interrupted"
+        assert run.task.done()
+
+        # Repeating after cleanup is a no-op.
+        await manager.abort_for_thread(1)
+        assert cleaned == [run.run_id]
+
+    asyncio.run(scenario())
+
+
 def test_forget_thread_drops_all_runs_for_that_thread():
     async def scenario():
         one = await _start(_finishing, thread_id=1)

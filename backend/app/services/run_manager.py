@@ -141,14 +141,21 @@ class RunManager:
         return True
 
     async def abort_for_thread(self, thread_id: int) -> None:
-        """Cancel and finalize every live run belonging to *thread_id*."""
+        """Cancel or await every live run belonging to *thread_id*."""
         runs = [
             run
             for run in self._runs.values()
-            if run.thread_id == thread_id and run.status == "running" and not run.aborted
+            if run.thread_id == thread_id and run.status == "running"
         ]
         for run in runs:
-            await self._cancel(run)
+            if run.aborted:
+                # Another abort is already unwinding the producer; wait for its
+                # cleanup without injecting a second cancellation into it.
+                if run.task is not None:
+                    await asyncio.wait([run.task])
+                await self._finish(run)
+            else:
+                await self._cancel(run)
 
     def forget_thread(self, thread_id: int) -> None:
         """Drop every registry entry for a deleted thread."""
