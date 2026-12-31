@@ -52,6 +52,8 @@ export interface ComposerProps {
   onRunSkill?: (skillId: string) => void
   /** Non-empty when a persisted draft was restored for this thread. */
   restoredDraft?: string | null
+  /** Increment to move focus to the textarea (ignored on initial mount). */
+  focusRequest?: number
 }
 
 /** The fragment being typed after `@` (start is the index of the `@`). */
@@ -83,6 +85,7 @@ export function Composer({
   slashItems = [],
   onRunSkill,
   restoredDraft,
+  focusRequest,
 }: ComposerProps) {
   const [enhancing, setEnhancing] = useState(false)
   const [original, setOriginal] = useState<string | null>(null)
@@ -97,6 +100,7 @@ export function Composer({
   const draftRef = useRef(draft)
   draftRef.current = draft
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const lastFocusRequest = useRef(focusRequest)
   const mentionSeq = useRef(0)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -110,6 +114,18 @@ export function Composer({
   useEffect(() => {
     setRestoredDismissed(false)
   }, [restoredDraft])
+
+  useEffect(() => {
+    if (focusRequest === undefined || focusRequest === lastFocusRequest.current) {
+      return
+    }
+    lastFocusRequest.current = focusRequest
+    const element = textareaRef.current
+    if (!element) return
+    element.focus()
+    const end = element.value.length
+    element.setSelectionRange?.(end, end)
+  }, [focusRequest])
 
   const resizeTextarea = useCallback(() => {
     const element = textareaRef.current

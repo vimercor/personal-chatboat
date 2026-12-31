@@ -253,6 +253,51 @@ describe('Composer', () => {
     expect(screen.queryByText('Draft restored')).toBeNull()
   })
 
+  it('re-shows the draft restored note when the restored draft changes after Dismiss', async () => {
+    const props = {
+      draft: 'first draft',
+      onDraftChange: vi.fn(),
+      onSend: vi.fn(),
+      onEnhance: vi.fn(),
+      agent,
+      onAgentClick: vi.fn(),
+      disabled: false,
+      restoredDraft: 'first draft',
+    }
+    const { rerender } = render(<Composer {...props} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText('Draft restored')).toBeNull()
+
+    rerender(
+      <Composer
+        {...props}
+        draft="second draft"
+        restoredDraft="second draft"
+      />,
+    )
+    expect(screen.getByText('Draft restored')).toBeTruthy()
+  })
+
+  it('focuses the textarea only when focusRequest changes, not on mount', () => {
+    const props = {
+      draft: 'hello',
+      onDraftChange: vi.fn(),
+      onSend: vi.fn(),
+      onEnhance: vi.fn(),
+      agent,
+      onAgentClick: vi.fn(),
+      disabled: false,
+    }
+    const { rerender } = render(<Composer {...props} focusRequest={3} />)
+    const box = screen.getByRole('textbox', {
+      name: 'Message draft',
+    }) as HTMLTextAreaElement
+    expect(document.activeElement).not.toBe(box)
+
+    rerender(<Composer {...props} focusRequest={4} />)
+    expect(document.activeElement).toBe(box)
+  })
+
   it('starts the textarea at one row and auto-grows up to 200px', () => {
     const props = {
       draft: '',

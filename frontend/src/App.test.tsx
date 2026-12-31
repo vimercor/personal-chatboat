@@ -4,7 +4,7 @@ import { render, screen, waitFor, fireEvent, act, cleanup, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { beforeEach } from 'vitest'
 import { StrictMode } from 'react'
-import App, { composerStopProps } from './App'
+import App, { applyQuoteDraft, composerStopProps } from './App'
 import { Composer } from './components/Composer'
 import { ApiError } from './api/client'
 import { bufferFromServer, clearBuffers, writeBuffer } from './lib/editBuffers'
@@ -1218,6 +1218,13 @@ describe('App', () => {
     const box = await screen.findByRole('textbox', { name: 'Message draft' })
 
     expect((box as HTMLTextAreaElement).value).toBe('restored text')
+  })
+
+  it('prepends a quote block to the draft and suffixes continuation lines', () => {
+    expect(applyQuoteDraft('', 'hello')).toBe('> hello')
+    expect(applyQuoteDraft('my note', 'line one\nline two')).toBe(
+      'my note\n\n> line one\n> line two',
+    )
   })
 
   it('opens the command palette with Mod+K and closes it with Escape', async () => {

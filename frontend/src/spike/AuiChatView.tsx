@@ -42,6 +42,7 @@ export interface AuiChatViewProps {
   agentName?: string
   onForkThread?: (messageId: number) => void | Promise<void>
   onReply?: (content: string) => void
+  onQuote?: (text: string) => void
   onDeleteMessage?: (messageId: number) => void | Promise<void>
   threadTitle?: string
   projectName?: string
@@ -434,11 +435,18 @@ export function AuiChatView({
   onRenameProject,
   onForkThread,
   onReply,
+  onQuote,
   onDeleteMessage,
   editorOpen,
   onToggleEditor,
   paneMenu,
 }: AuiChatViewProps) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [quote, setQuote] = useState<{
+    text: string
+    top: number
+    left: number
+  } | null>(null)
   // Recompute every render from the current useChat snapshot: the adapter
   // below must never hold a stale message list (see Review Focus).
   const projection = chat
@@ -488,8 +496,62 @@ export function AuiChatView({
   const standaloneReasoning =
     chat.reasoning !== '' && currentTurnAssistantIndex(visibleMessages) < 0
 
+  function insideCodeBlock(node: Node): boolean {
+    const element =
+      node.nodeType === Node.ELEMENT_NODE
+        ? (node as Element)
+        : node.parentElement
+    return Boolean(element?.closest('pre, .codeblock'))
+  }
+
+  function handleMouseUp() {
+    if (!onQuote) return
+    const selection = window.getSelection()
+    const text = selection?.toString().trim() ?? ''
+    if (!selection || selection.rangeCount === 0 || !text) {
+      setQuote(null)
+      return
+    }
+    const range = selection.getRangeAt(0)
+    const viewport = rootRef.current?.querySelector<HTMLElement>(
+      '[data-testid="chat-scroll"]',
+    )
+    if (!viewport || !viewport.contains(range.commonAncestorContainer)) {
+      setQuote(null)
+      return
+    }
+    if (
+      insideCodeBlock(range.startContainer) ||
+      insideCodeBlock(range.endContainer)
+    ) {
+      setQuote(null)
+      return
+    }
+    const rect =
+      typeof range.getBoundingClientRect === 'function'
+        ? range.getBoundingClientRect()
+        : null
+    setQuote({
+      text,
+      top: rect ? rect.bottom + 6 : 0,
+      left: rect ? rect.left : 0,
+    })
+  }
+
+  function handleQuoteClick() {
+    if (!quote || !onQuote) return
+    const { text } = quote
+    setQuote(null)
+    window.getSelection()?.removeAllRanges?.()
+    onQuote(text)
+  }
+
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+    <div
+      ref={rootRef}
+      onMouseUp={handleMouseUp}
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       {(threadTitle !== undefined ||
         onToggleEditor !== undefined ||
         paneMenu !== undefined) && (
@@ -636,6 +698,25 @@ export function AuiChatView({
           onReply={(id, decision) => void chat.replyPermission(id, decision)}
         />
       </div>
+      {quote && onQuote && (
+        <button
+          type="button"
+          aria-label="Quote selection"
+          className="fixed z-30 rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+          style={{
+            top: quote.top,
+            left: quote.left,
+            borderColor: 'var(--edge)',
+            backgroundColor: 'var(--surface)',
+            color: 'var(--ink)',
+            boxShadow: '0 4px 12px var(--shadow)',
+          }}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={handleQuoteClick}
+        >
+          Quote selection
+        </button>
+      )}
     </div>
   )
 }

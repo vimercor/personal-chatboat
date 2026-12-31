@@ -113,6 +113,12 @@ export function composerStopProps(
     : { streaming: false, onStop: undefined }
 }
 
+/** Append a quoted selection to the draft (prepending if the draft is empty). */
+export function applyQuoteDraft(draft: string, quote: string): string {
+  const quoted = quote.replace(/\n/g, '\n> ')
+  return draft.trim() ? `${draft}\n\n> ${quoted}` : `> ${quoted}`
+}
+
 export default function App() {
   const [agents, setAgents] = useState<Agent[]>([])
   const [threads, setThreads] = useState<Thread[]>([])
@@ -134,6 +140,7 @@ export default function App() {
   const [openCodeModal, setOpenCodeModal] = useState(false)
   const [addProjectOpen, setAddProjectOpen] = useState(false)
   const [drafts, setDrafts] = useState<DraftMap>(() => readDrafts())
+  const [composerFocusRequest, setComposerFocusRequest] = useState(0)
   const [opencodeCommands, setOpencodeCommands] = useState<OpenCodeCommand[]>([])
   const [opencodeSkills, setOpencodeSkills] = useState<OpenCodeSkill[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -226,6 +233,14 @@ export default function App() {
       setDrafts((prev) => setDraft(prev, activeThreadId, text))
     },
     [activeThreadId],
+  )
+  const handleQuote = useCallback(
+    (text: string) => {
+      if (activeThreadId === null) return
+      handleDraftChange(applyQuoteDraft(draft, text))
+      setComposerFocusRequest((request) => request + 1)
+    },
+    [activeThreadId, draft, handleDraftChange],
   )
   const handleSidebarCollapse = useCallback((collapsed: boolean) => {
     setSidebarCollapsed(collapsed)
@@ -933,6 +948,7 @@ export default function App() {
             chat={chat}
             onForkThread={handleForkThread}
             onReply={handleDraftChange}
+            onQuote={handleQuote}
             onDeleteMessage={handleDeleteMessage}
             agentName={agentName}
             threadTitle={activeThread?.title}
@@ -1036,9 +1052,16 @@ export default function App() {
           )}
           <div className="px-[var(--space-6)] pb-[var(--space-3)] max-md:px-[var(--space-3)]">
             <Composer
+              key={activeThreadId ?? 'new'}
               draft={draft}
               onDraftChange={handleDraftChange}
               onSend={handleSend}
+              restoredDraft={
+                activeThreadId !== null && drafts[String(activeThreadId)]
+                  ? drafts[String(activeThreadId)]
+                  : null
+              }
+              focusRequest={composerFocusRequest}
               agent={activeAgent}
               onAgentClick={(agent) => void handleNewChat(agent)}
               disabled={!chatReady || chat.isStreaming || hasPendingQuestion}

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { AuiChatView, resolveReloadTarget } from './AuiChatView'
 import { enhancePrompt } from '../api/chat'
 import type { UseChatResult } from '../hooks/useChat'
@@ -331,6 +331,101 @@ describe('AuiChatView', () => {
     expect(editMessage).toHaveBeenCalledWith(1, 'edited')
 
     confirmSpy.mockRestore()
+  })
+})
+
+describe('AuiChatView quote selection', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function mockSelection(range: Range, text?: string) {
+    const removeAllRanges = vi.fn()
+    vi.spyOn(window, 'getSelection').mockReturnValue({
+      rangeCount: 1,
+      getRangeAt: () => range,
+      toString: () => text ?? range.toString(),
+      removeAllRanges,
+    } as unknown as Selection)
+    return removeAllRanges
+  }
+
+  function textRange(node: Node) {
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    return range
+  }
+
+  it('shows Quote selection for message text and quotes the trimmed text', () => {
+    const onQuote = vi.fn()
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'hello world', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+      ],
+    })
+    render(<AuiChatView threadId={1} chat={chat} onQuote={onQuote} />)
+    const message = screen.getByText('hello world')
+    const removeAllRanges = mockSelection(
+      textRange(message.firstChild!),
+      '  hello world  ',
+    )
+
+    fireEvent.mouseUp(message)
+    const quoteButton = screen.getByRole('button', { name: 'Quote selection' })
+    fireEvent.click(quoteButton)
+
+    expect(onQuote).toHaveBeenCalledWith('hello world')
+    expect(removeAllRanges).toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Quote selection' })).toBeNull()
+  })
+
+  it('ignores selections outside the message viewport', () => {
+    const onQuote = vi.fn()
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'hello world', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+      ],
+    })
+    render(<AuiChatView threadId={1} chat={chat} threadTitle="Title" onQuote={onQuote} />)
+    const title = screen.getByText('Title')
+    mockSelection(textRange(title))
+
+    fireEvent.mouseUp(title)
+    expect(screen.queryByRole('button', { name: 'Quote selection' })).toBeNull()
+  })
+
+  it('ignores selections inside code blocks', () => {
+    const onQuote = vi.fn()
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'show code', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+        { id: 2, thread_id: 1, role: 'assistant', content: 'Here\n\n```js\nconst x = 1\n```', status: 'complete', created_at: '2026-01-01T00:00:01Z' },
+      ],
+    })
+    const { container } = render(
+      <AuiChatView threadId={1} chat={chat} onQuote={onQuote} />,
+    )
+    const pre = container.querySelector('.codeblock pre')
+    expect(pre).toBeTruthy()
+    mockSelection(textRange(pre!))
+
+    fireEvent.mouseUp(pre!)
+    expect(screen.queryByRole('button', { name: 'Quote selection' })).toBeNull()
+  })
+
+  it('ignores empty or whitespace-only selections', () => {
+    const onQuote = vi.fn()
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'hello world', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+      ],
+    })
+    render(<AuiChatView threadId={1} chat={chat} onQuote={onQuote} />)
+    const message = screen.getByText('hello world')
+    mockSelection(textRange(message.firstChild!), '  \n  ')
+
+    fireEvent.mouseUp(message)
+    expect(screen.queryByRole('button', { name: 'Quote selection' })).toBeNull()
   })
 })
 
