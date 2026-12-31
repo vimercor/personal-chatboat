@@ -1,5 +1,6 @@
 """HTTP routes for threads and message history."""
 
+import asyncio
 import sqlite3
 from typing import Annotated
 
@@ -23,6 +24,10 @@ from app.services.threads import (
 router = APIRouter(prefix="/api/threads", tags=["threads"])
 
 Conn = Annotated[sqlite3.Connection, Depends(get_db)]
+
+# Remote metadata is a nice-to-have on thread load; a slow/hanging OpenCode
+# server must not hold the composer hostage to the long run timeout.
+_STATE_REMOTE_TIMEOUT_SECONDS = 5.0
 
 
 class ThreadRename(pydantic.BaseModel):
@@ -73,16 +78,38 @@ async def get_opencode_state(thread_id: int, conn: Conn) -> dict:
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Thread {thread_id} is not OpenCode-backed.",
         )
-    compaction = None
+    session_id = str(mapping["session_id"])
+
+    async def latest_compaction() -> dict | None:
+        try:
+            item = await opencode.latest_compaction(session_id)
+        except opencode.OpenCodeError:
+            return None
+        return opencode_chat.public_compaction(item) if item is not None else None
+
+    async def latest_context_tokens() -> int | None:
+        return await opencode_chat.latest_context_tokens(session_id)
+
+    # Run both remote lookups concurrently under one shared short budget so a
+    # slow server cannot stack their waits: state still renders with the
+    # persisted local data when the remote calls time out or fail.
     try:
-        item = await opencode.latest_compaction(str(mapping["session_id"]))
-        if item is not None:
-            compaction = opencode_chat.public_compaction(item)
-    except opencode.OpenCodeError:
-        # Keep the locally persisted state useful when the server is down.
-        compaction = None
-    context_tokens = await opencode_chat.latest_context_tokens(
-        str(mapping["session_id"])
+        results = await asyncio.wait_for(
+            asyncio.gather(
+                latest_compaction(),
+                latest_context_tokens(),
+                return_exceptions=True,
+            ),
+            timeout=_STATE_REMOTE_TIMEOUT_SECONDS,
+        )
+    except TimeoutError:
+        results = [None, None]
+    compaction_result, tokens_result = results
+    compaction = compaction_result if isinstance(compaction_result, dict) else None
+    context_tokens = (
+        tokens_result
+        if isinstance(tokens_result, int) and not isinstance(tokens_result, bool)
+        else None
     )
     return {
         "tool_calls": opencode_state.list_tool_calls(conn, thread_id),

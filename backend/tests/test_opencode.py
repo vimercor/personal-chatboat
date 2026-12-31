@@ -3628,3 +3628,56 @@ def test_latest_context_tokens_ignores_non_int_and_absent_tokens(
 
     calls["transcripts"]["ses_test"] = [{"type": "assistant", "id": "m1"}]
     assert asyncio.run(opencode_chat.latest_context_tokens("ses_test")) is None
+
+
+def test_state_runs_remote_lookups_concurrently(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    barrier = {"count": 0, "event": None}
+
+    async def wait_for_both(result):
+        barrier["count"] += 1
+        if barrier["event"] is None:
+            barrier["event"] = asyncio.Event()
+        if barrier["count"] >= 2:
+            barrier["event"].set()
+        else:
+            await asyncio.wait_for(barrier["event"].wait(), timeout=0.5)
+        return result
+
+    async def fake_compaction(session_id: str):
+        return await wait_for_both(
+            {"status": "completed", "summary": "s", "tokens": {"input": 7}}
+        )
+
+    async def fake_latest_context_tokens(session_id: str):
+        return await wait_for_both(42)
+
+    monkeypatch.setattr(opencode, "latest_compaction", fake_compaction)
+    monkeypatch.setattr(
+        opencode_chat, "latest_context_tokens", fake_latest_context_tokens
+    )
+
+    body = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert body["compaction"]["before_tokens"] == 7
+    assert body["contextTokens"] == 42
+
+
+def test_state_times_out_slow_remote_lookups(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    monkeypatch.setattr("app.api.threads._STATE_REMOTE_TIMEOUT_SECONDS", 0.05)
+
+    async def hang(session_id: str):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(opencode, "latest_compaction", hang)
+    monkeypatch.setattr(opencode, "transcript", hang)
+
+    response = client.get(f"/api/threads/{thread['id']}/opencode")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["compaction"] is None
+    assert body["contextTokens"] is None
