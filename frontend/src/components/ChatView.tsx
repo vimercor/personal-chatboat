@@ -19,6 +19,11 @@ import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb'
 import { useInlineEdit } from '../hooks/useInlineEdit'
 import { prefersReducedMotion } from '../lib/reducedMotion'
 import { formatRelativeTime } from '../lib/dates'
+import {
+  readFavoriteModels,
+  toggleFavoriteModel,
+  writeFavoriteModels,
+} from '../lib/favoriteModels'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -410,6 +415,9 @@ interface PillMenuOption {
   value: string
   label: string
   selected: boolean
+  favorite?: boolean
+  onToggleFavorite?: () => void
+  onSelect?: () => void
 }
 
 interface PillMenuGroup {
@@ -418,8 +426,9 @@ interface PillMenuGroup {
 }
 
 /**
- * Pill trigger plus listbox menu used by the OpenCode agent, model and effort
- * pickers. Closes on Escape and on clicks outside its root.
+ * Pill trigger plus listbox menu used by the OpenCode agent and model
+ * pickers. Closes on Escape and on clicks outside its root. When searchable,
+ * a filter input sits above the inner listbox.
  */
 function PillMenu({
   label,
@@ -427,26 +436,37 @@ function PillMenu({
   disabled,
   groups,
   onSelect,
+  searchable = false,
+  onSearchChange,
 }: {
   label: string
   text: string
   disabled: boolean
   groups: PillMenuGroup[]
   onSelect: (value: string) => void
+  searchable?: boolean
+  onSearchChange?: (value: string) => void
 }) {
   const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const baseId = useId()
 
+  function closeMenu() {
+    setOpen(false)
+    setQuery('')
+    onSearchChange?.('')
+  }
+
   useEffect(() => {
     if (!open) return
     function onOutside(event: MouseEvent) {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+      if (!rootRef.current?.contains(event.target as Node)) closeMenu()
     }
     function onKey(event: KeyboardEvent) {
       if (event.key !== 'Escape') return
-      setOpen(false)
+      closeMenu()
       triggerRef.current?.focus()
     }
     document.addEventListener('mousedown', onOutside)
@@ -455,11 +475,29 @@ function PillMenu({
       document.removeEventListener('mousedown', onOutside)
       document.removeEventListener('keydown', onKey)
     }
-  }, [open])
+  }, [open, onSearchChange])
 
   useEffect(() => {
-    if (disabled) setOpen(false)
-  }, [disabled])
+    if (disabled) {
+      setOpen(false)
+      setQuery('')
+      onSearchChange?.('')
+    }
+  }, [disabled, onSearchChange])
+
+  const normalizedQuery = query.trim().toLowerCase()
+  const visibleGroups = normalizedQuery
+    ? groups
+        .map((group) => ({
+          ...group,
+          options: group.options.filter(
+            (option) =>
+              option.label.toLowerCase().includes(normalizedQuery) ||
+              option.value.toLowerCase().includes(normalizedQuery),
+          ),
+        }))
+        .filter((group) => group.options.length > 0)
+    : groups
 
   return (
     <div ref={rootRef} className="relative">
@@ -476,78 +514,148 @@ function PillMenu({
           backgroundColor: 'var(--surface)',
           color: 'var(--ink-muted)',
         }}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (open) closeMenu()
+          else setOpen(true)
+        }}
       >
         <span className="truncate">{text}</span>
         <ChevronDownIcon className="h-3 w-3" />
       </button>
       {open && (
         <div
-          role="listbox"
-          aria-label={label}
-          className="absolute bottom-full left-0 z-20 mb-[var(--space-1)] max-h-[280px] min-w-[12rem] overflow-y-auto rounded-[var(--radius-md)] border p-[var(--space-1)] shadow-lg"
+          className="absolute bottom-full left-0 z-20 mb-[var(--space-1)] min-w-[12rem] rounded-[var(--radius-md)] border p-[var(--space-1)] shadow-lg"
           style={{
             borderColor: 'var(--edge)',
             backgroundColor: 'var(--surface)',
             boxShadow: '0 8px 24px var(--shadow)',
           }}
         >
-          {groups.map((group, groupIndex) => {
-            const headingId = group.label ? `${baseId}-group-${groupIndex}` : undefined
-            const options = group.options.map((option) => (
-              <button
-                key={option.value || '__default'}
-                type="button"
-                role="option"
-                aria-selected={option.selected}
-                className="flex w-full items-center justify-between gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
-                style={{
-                  backgroundColor: option.selected ? 'var(--accent-soft)' : 'transparent',
-                  color: option.selected ? 'var(--accent)' : 'var(--ink)',
-                }}
-                onClick={() => {
-                  setOpen(false)
-                  onSelect(option.value)
-                }}
-              >
-                <span className="truncate">{option.label}</span>
-                {option.selected && (
-                  <span aria-hidden="true" style={{ color: 'var(--accent)' }}>
-                    ✓
-                  </span>
-                )}
-              </button>
-            ))
-            if (!group.label) {
-              return <div key={`ungrouped-${groupIndex}`}>{options}</div>
-            }
-            return (
+          {searchable && (
+            <input
+              type="text"
+              aria-label="Filter models"
+              placeholder="Filter models…"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value)
+                onSearchChange?.(event.target.value)
+              }}
+              className="mb-[var(--space-1)] w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm"
+              style={{
+                borderColor: 'var(--edge)',
+                backgroundColor: 'var(--surface)',
+                color: 'var(--ink)',
+              }}
+            />
+          )}
+          <div
+            role="listbox"
+            aria-label={label}
+            className="max-h-[280px] overflow-y-auto"
+          >
+            {visibleGroups.length === 0 && normalizedQuery && (
               <div
-                key={group.label}
-                role="group"
-                aria-labelledby={headingId}
-                className="mb-[var(--space-1)] last:mb-0"
+                className="px-[var(--space-2)] py-[var(--space-1)] text-sm"
+                style={{ color: 'var(--ink-faint)' }}
               >
-                <div
-                  id={headingId}
-                  role="heading"
-                  aria-level={3}
-                  className="section-label px-[var(--space-2)] py-[var(--space-1)]"
-                  style={{ color: 'var(--ink-faint)' }}
-                >
-                  {group.label}
-                </div>
-                {options}
+                No models match
               </div>
-            )
-          })}
+            )}
+            {visibleGroups.map((group, groupIndex) => {
+              const headingId = group.label ? `${baseId}-group-${groupIndex}` : undefined
+              const options = group.options.map((option) => (
+                <div
+                  key={option.value || '__default'}
+                  className="flex items-center gap-[var(--space-1)]"
+                >
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={option.selected}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                    style={{
+                      backgroundColor: option.selected ? 'var(--accent-soft)' : 'transparent',
+                      color: option.selected ? 'var(--accent)' : 'var(--ink)',
+                    }}
+                    onClick={() => {
+                      closeMenu()
+                      if (option.onSelect) option.onSelect()
+                      else onSelect(option.value)
+                    }}
+                  >
+                    <span className="truncate">{option.label}</span>
+                    {option.selected && (
+                      <span aria-hidden="true" style={{ color: 'var(--accent)' }}>
+                        ✓
+                      </span>
+                    )}
+                  </button>
+                  {option.onToggleFavorite && (
+                    <button
+                      type="button"
+                      aria-label={
+                        option.favorite
+                          ? `Unfavorite ${option.label}`
+                          : `Favorite ${option.label}`
+                      }
+                      aria-pressed={Boolean(option.favorite)}
+                      className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-sm"
+                      style={{ color: option.favorite ? 'var(--accent)' : 'var(--ink-faint)' }}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        option.onToggleFavorite?.()
+                      }}
+                    >
+                      <span aria-hidden="true">{option.favorite ? '★' : '☆'}</span>
+                    </button>
+                  )}
+                </div>
+              ))
+              if (!group.label) {
+                return <div key={`ungrouped-${groupIndex}`}>{options}</div>
+              }
+              return (
+                <div
+                  key={group.label}
+                  role="group"
+                  aria-labelledby={headingId}
+                  className="mb-[var(--space-1)] last:mb-0"
+                >
+                  <div
+                    id={headingId}
+                    role="heading"
+                    aria-level={3}
+                    className="section-label px-[var(--space-2)] py-[var(--space-1)]"
+                    style={{ color: 'var(--ink-faint)' }}
+                  >
+                    {group.label}
+                  </div>
+                  {options}
+                </div>
+              )
+            })}
+          </div>
         </div>
       )}
     </div>
   )
 }
 
-/** OpenCode-only controls: agent, model, and effort pill menus. */
+const PROVIDER_LABELS: Record<string, string> = {
+  opencode: 'OpenCode',
+  openrouter: 'OpenRouter',
+  ollama: 'Ollama',
+}
+
+/** Display label for a provider id: known names, else capitalized fallback. */
+function providerLabel(providerID: string): string {
+  if (PROVIDER_LABELS[providerID]) return PROVIDER_LABELS[providerID]
+  return providerID ? providerID.charAt(0).toUpperCase() + providerID.slice(1) : providerID
+}
+
+/** OpenCode-only controls: agent and model pill menus (effort lives in model). */
 export function OpenCodeControls({
   threadId,
   disabled,
@@ -567,6 +675,8 @@ export function OpenCodeControls({
   const [model, setModel] = useState('')
   const [variant, setVariant] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [favorites, setFavorites] = useState<string[]>(() => readFavoriteModels())
+  const [modelFilter, setModelFilter] = useState('')
 
   useEffect(() => {
     let cancelled = false
@@ -612,36 +722,62 @@ export function OpenCodeControls({
     },
   ]
 
+  function handleToggleFavorite(id: string) {
+    setFavorites((previous) => {
+      const next = toggleFavoriteModel(previous, id)
+      writeFavoriteModels(next)
+      return next
+    })
+  }
+
+  const modelOption = (item: OpenCodeModel): PillMenuOption => ({
+    value: item.id,
+    label: item.name,
+    selected: item.id === model,
+    favorite: favorites.includes(item.id),
+    onToggleFavorite: () => handleToggleFavorite(item.id),
+  })
+
   const byProvider = new Map<string, OpenCodeModel[]>()
   for (const item of models) {
     const list = byProvider.get(item.providerID) ?? []
     list.push(item)
     byProvider.set(item.providerID, list)
   }
-  const modelGroups: PillMenuGroup[] = [
-    { options: [{ value: '', label: 'Default', selected: model === '' }] },
-    ...Array.from(byProvider, ([providerID, items]) => ({
-      label: providerID,
-      options: items.map((item) => ({
-        value: item.id,
-        label: item.name,
-        selected: item.id === model,
-      })),
-    })),
-  ]
 
-  const variantGroups: PillMenuGroup[] = [
+  const favoriteModels = models.filter((item) => favorites.includes(item.id))
+
+  const modelGroups: PillMenuGroup[] = [
     {
-      label: 'Effort',
+      label: `Effort — ${selectedModel?.name ?? 'Default'}`,
       options: [
-        { value: '', label: 'Default', selected: variant === '' },
+        {
+          value: 'variant:__default',
+          label: 'Default',
+          selected: variant === '',
+          onSelect: () => void handleVariantChange(''),
+        },
         ...variants.map((id) => ({
-          value: id,
+          value: `variant:${id}`,
           label: id,
           selected: variant === id,
+          onSelect: () => void handleVariantChange(id),
         })),
       ],
     },
+    ...(favoriteModels.length > 0 && modelFilter === ''
+      ? [
+          {
+            label: 'Favorites',
+            options: favoriteModels.map(modelOption),
+          },
+        ]
+      : []),
+    { options: [{ value: '', label: 'Default', selected: model === '' }] },
+    ...Array.from(byProvider, ([providerID, items]) => ({
+      label: providerLabel(providerID),
+      options: items.map(modelOption),
+    })),
   ]
 
   async function handleModelChange(next: string) {
@@ -714,16 +850,9 @@ export function OpenCodeControls({
         disabled={disabled}
         groups={modelGroups}
         onSelect={(next) => void handleModelChange(next)}
+        searchable
+        onSearchChange={setModelFilter}
       />
-      {variants.length > 0 && (
-        <PillMenu
-          label="OpenCode variant"
-          text={variant || 'Default'}
-          disabled={disabled}
-          groups={variantGroups}
-          onSelect={(next) => void handleVariantChange(next)}
-        />
-      )}
       {error && (
         <span role="alert" style={{ color: 'var(--accent)' }}>
           {error}
