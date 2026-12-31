@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
@@ -19,7 +19,8 @@ import {
 } from '../components/ChatView'
 import { ThinkingBlock } from '../components/ThinkingBlock'
 import { useCopy } from '../hooks/useCopy'
-import { projectToParts } from './projectToParts'
+import { prefersReducedMotion } from '../lib/reducedMotion'
+import { currentTurnAssistantIndex, projectToParts } from './projectToParts'
 import {
   FormRenderer,
   MarkdownTextRenderer,
@@ -132,11 +133,10 @@ function AuiMessage({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(original?.content ?? '')
   const isUser = message.role === 'user'
-  const canEdit = original !== undefined && isUser && !streaming
-  const canFork =
-    original !== undefined && !streaming && original.status !== 'streaming'
-  const canDelete =
-    original !== undefined && !streaming && original.status !== 'streaming'
+  const busy = streaming || chat.isStreaming
+  const canEdit = original !== undefined && isUser && !busy
+  const canFork = original !== undefined && !busy
+  const canDelete = original !== undefined && !busy
 
   if (editing && original) {
     return (
@@ -204,7 +204,7 @@ function AuiMessage({
       {original && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <CopyAction content={original.content} />
-          {onReply && !streaming && original.content !== '' && (
+          {onReply && !busy && original.content !== '' && (
             <button
               type="button"
               style={{ color: 'var(--ink-muted)' }}
@@ -314,6 +314,63 @@ export function AuiChatView({
     },
   })
 
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [isNearBottom, setIsNearBottom] = useState(true)
+  const isNearBottomRef = useRef(true)
+  const hasChat = chat !== undefined
+
+  useEffect(() => {
+    isNearBottomRef.current = isNearBottom
+  }, [isNearBottom])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const onScroll = () => {
+      setIsNearBottom(el.scrollHeight - el.scrollTop - el.clientHeight <= 80)
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [hasChat])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || !isNearBottom) return
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      })
+    }
+  }, [chat?.messages, chat?.reasoning, chat?.isStreaming, isNearBottom, hasChat])
+
+  // A window resize changes how many lines fit; stay pinned to the latest
+  // message only when the reader was already at the bottom.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (!isNearBottomRef.current) return
+      if (typeof el.scrollTo === 'function') {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'auto' })
+      }
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasChat])
+
+  function jumpToLatest() {
+    const el = scrollRef.current
+    if (!el) return
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      })
+    }
+    setIsNearBottom(true)
+  }
+
   if (!chat) {
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center">
@@ -329,11 +386,8 @@ export function AuiChatView({
     .reverse()
     .find((m) => m.role === 'assistant')
   const lastUser = [...visibleMessages].reverse().find((m) => m.role === 'user')
-  const hasCurrentTurnAssistant =
-    lastUser !== undefined &&
-    visibleMessages.indexOf(lastAssistant as Message) > visibleMessages.indexOf(lastUser)
   const standaloneReasoning =
-    chat.reasoning !== '' && !hasCurrentTurnAssistant
+    chat.reasoning !== '' && currentTurnAssistantIndex(visibleMessages) < 0
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -361,110 +415,131 @@ export function AuiChatView({
           </div>
         </header>
       )}
-      <div
-        data-testid="chat-scroll"
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto"
-        style={{ backgroundColor: 'var(--bg)' }}
-      >
-        <div className="mx-auto flex w-full min-w-0 max-w-[945px] flex-col px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)]">
-          <AssistantRuntimeProvider runtime={runtime}>
-            <ThreadPrimitive.Root
-              style={{ flex: 1, display: 'flex', flexDirection: 'column' }}
-            >
-              <ThreadPrimitive.Viewport style={{ flex: 1, overflowY: 'auto' }}>
-                {projection.messages.length === 0 ? (
-                  <p
-                    data-testid="chat-empty"
-                    className="py-[var(--space-6)] text-center text-sm"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    No messages yet — say hello to get started.
-                  </p>
-                ) : (
-                  <ThreadPrimitive.Messages>
-                    {({ message }) => {
-                      const original = chat.messages.find(
-                        (m) => String(m.id) === message.id,
-                      )
-                      const streaming = original?.status === 'streaming'
-                      const canRedo =
-                        message.role === 'assistant' &&
-                        original !== undefined &&
-                        original.id === lastAssistant?.id &&
-                        !chat.isStreaming
-                      return (
-                        <AuiMessage
-                          message={message}
-                          original={original}
-                          chat={chat}
-                          agentName={agentName}
-                          canRedo={canRedo}
-                          isLastUser={original?.id === lastUser?.id}
-                          streaming={streaming}
-                          onForkThread={onForkThread}
-                          onReply={onReply}
-                          onDeleteMessage={onDeleteMessage}
-                        />
-                      )
-                    }}
-                  </ThreadPrimitive.Messages>
-                )}
-                {standaloneReasoning && (
-                  <ThinkingBlock
-                    text={chat.reasoning}
-                    streaming={chat.isStreaming}
-                  />
-                )}
-              </ThreadPrimitive.Viewport>
-              {showComposer && (
-                <ComposerPrimitive.Root
-                  style={{ marginTop: 12, display: 'flex', gap: 8 }}
-                >
-                  <ComposerPrimitive.Input
-                    placeholder="Type a message…"
-                    style={{ flex: 1, padding: 8 }}
-                  />
-                  <ComposerPrimitive.Send>Send</ComposerPrimitive.Send>
-                </ComposerPrimitive.Root>
-              )}
-            </ThreadPrimitive.Root>
-          </AssistantRuntimeProvider>
-          {chat.compaction && (
-            <CompactionBlock compaction={chat.compaction} />
-          )}
-          {chat.compactionDraft.running && (
-            <div
-              data-testid="compaction-live"
-              role="status"
-              className="rounded-[var(--radius-lg)] border px-[var(--space-4)] py-[var(--space-3)] text-sm"
-              style={{
-                borderColor: 'var(--edge)',
-                backgroundColor: 'var(--surface)',
-                color: 'var(--ink)',
-              }}
-            >
-              Compacting conversation…
-              {chat.compactionDraft.text && (
+      <AssistantRuntimeProvider runtime={runtime}>
+        <ThreadPrimitive.Root
+          style={{
+            flex: 1,
+            minHeight: 0,
+            minWidth: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            backgroundColor: 'var(--bg)',
+          }}
+        >
+          <ThreadPrimitive.Viewport
+            ref={scrollRef}
+            data-testid="chat-scroll"
+            className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
+          >
+            <div className="mx-auto flex w-full min-w-0 max-w-[945px] flex-col px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)]">
+              {projection.messages.length === 0 ? (
                 <p
-                  className="mt-[var(--space-2)] whitespace-pre-wrap"
+                  data-testid="chat-empty"
+                  className="py-[var(--space-6)] text-center text-sm"
                   style={{ color: 'var(--ink-muted)' }}
                 >
-                  {chat.compactionDraft.text}
+                  No messages yet — say hello to get started.
                 </p>
+              ) : (
+                <ThreadPrimitive.Messages>
+                  {({ message }) => {
+                    const original = chat.messages.find(
+                      (m) => String(m.id) === message.id,
+                    )
+                    const streaming = original?.status === 'streaming'
+                    const canRedo =
+                      message.role === 'assistant' &&
+                      original !== undefined &&
+                      original.id === lastAssistant?.id &&
+                      !chat.isStreaming
+                    return (
+                      <AuiMessage
+                        message={message}
+                        original={original}
+                        chat={chat}
+                        agentName={agentName}
+                        canRedo={canRedo}
+                        isLastUser={original?.id === lastUser?.id}
+                        streaming={streaming}
+                        onForkThread={onForkThread}
+                        onReply={onReply}
+                        onDeleteMessage={onDeleteMessage}
+                      />
+                    )
+                  }}
+                </ThreadPrimitive.Messages>
+              )}
+              {standaloneReasoning && (
+                <ThinkingBlock
+                  text={chat.reasoning}
+                  streaming={chat.isStreaming}
+                />
+              )}
+              {chat.compaction && (
+                <CompactionBlock compaction={chat.compaction} />
+              )}
+              {chat.compactionDraft.running && (
+                <div
+                  data-testid="compaction-live"
+                  role="status"
+                  className="rounded-[var(--radius-lg)] border px-[var(--space-4)] py-[var(--space-3)] text-sm"
+                  style={{
+                    borderColor: 'var(--edge)',
+                    backgroundColor: 'var(--surface)',
+                    color: 'var(--ink)',
+                  }}
+                >
+                  Compacting conversation…
+                  {chat.compactionDraft.text && (
+                    <p
+                      className="mt-[var(--space-2)] whitespace-pre-wrap"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      {chat.compactionDraft.text}
+                    </p>
+                  )}
+                </div>
+              )}
+              {chat.usage && <UsageLine usage={chat.usage} />}
+              {chat.error && (
+                <div
+                  role="alert"
+                  className="rounded-[var(--radius-md)] border border-[var(--edge)] bg-[var(--accent-soft)] px-[var(--space-3)] py-[var(--space-2)] text-sm text-[var(--accent)]"
+                >
+                  {chat.error}
+                </div>
               )}
             </div>
-          )}
-          {chat.usage && <UsageLine usage={chat.usage} />}
-          {chat.error && (
-            <div
-              role="alert"
-              className="rounded-[var(--radius-md)] border border-[var(--edge)] bg-[var(--accent-soft)] px-[var(--space-3)] py-[var(--space-2)] text-sm text-[var(--accent)]"
+          </ThreadPrimitive.Viewport>
+          {showComposer && (
+            <ComposerPrimitive.Root
+              style={{ marginTop: 12, display: 'flex', gap: 8 }}
             >
-              {chat.error}
-            </div>
+              <ComposerPrimitive.Input
+                placeholder="Type a message…"
+                style={{ flex: 1, padding: 8 }}
+              />
+              <ComposerPrimitive.Send>Send</ComposerPrimitive.Send>
+            </ComposerPrimitive.Root>
           )}
-        </div>
-      </div>
+        </ThreadPrimitive.Root>
+      </AssistantRuntimeProvider>
+      {!isNearBottom && (
+        <button
+          type="button"
+          aria-label="Jump to latest message"
+          className="absolute right-[var(--space-4)] bottom-[var(--space-4)] z-10 rounded-[var(--radius-lg)] border px-[var(--space-3)] py-[var(--space-1)] text-xs"
+          style={{
+            borderColor: 'var(--edge)',
+            backgroundColor: 'var(--surface)',
+            color: 'var(--ink)',
+            boxShadow: '0 4px 12px var(--shadow)',
+          }}
+          onClick={jumpToLatest}
+        >
+          ↓ Jump to latest
+        </button>
+      )}
       <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
         <FormRenderer
           forms={chat.forms}

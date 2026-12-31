@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { projectToParts } from './projectToParts'
+import { currentTurnAssistantIndex, projectToParts } from './projectToParts'
 import type { UseChatResult } from '../hooks/useChat'
 import type { Message } from '../types'
 
@@ -89,7 +89,14 @@ describe('projectToParts', () => {
         msg(3, 'user', 'thanks', 'complete', '2026-01-01T00:00:10Z'),
       ],
       toolCalls: [
-        { id: 'tc1', name: 'get_weather', input: { city: 'Paris' }, status: 'success', output: { temp: 18 } },
+        {
+          id: 'tc1',
+          name: 'get_weather',
+          input: { city: 'Paris' },
+          status: 'success',
+          output: { temp: 18 },
+          created_at: '2026-01-01T00:00:05Z',
+        },
       ],
     })
     const { messages } = projectToParts(chat)
@@ -169,18 +176,99 @@ describe('projectToParts', () => {
     expect(tool.result).toEqual({ message: 'boom' })
   })
 
-  it('keeps reasoning on the assistant message when an optimistic user row trails it', () => {
+  it('does not attach reasoning to a prior turn when an optimistic user row trails it', () => {
     const chat = mockChat({
       messages: [
         msg(1, 'user', 'go', 'complete', '2026-01-01T00:00:00Z'),
         msg(2, 'assistant', 'answering', 'streaming', '2026-01-01T00:00:01Z'),
-        msg(3, 'user', 'queued', 'streaming', '2026-01-01T00:00:02Z'),
+        msg(3, 'user', 'queued', 'complete', '2026-01-01T00:00:02Z'),
       ],
       reasoning: 'step by step',
       isStreaming: true,
     })
     const { messages } = projectToParts(chat)
     const parts = messages[1].content as any[]
-    expect(parts[0]).toMatchObject({ type: 'reasoning', text: 'step by step' })
+    expect(parts.some((part) => part.type === 'reasoning')).toBe(false)
+    expect(parts[0]).toMatchObject({ type: 'text', text: 'answering' })
+  })
+
+  it('leaves reasoning standalone when it arrives after a new user row but before any assistant row', () => {
+    const chat = mockChat({
+      messages: [
+        msg(1, 'user', 'first', 'complete', '2026-01-01T00:00:00Z'),
+        msg(2, 'assistant', 'first reply', 'complete', '2026-01-01T00:00:01Z'),
+        msg(3, 'user', 'second', 'complete', '2026-01-01T00:00:02Z'),
+      ],
+      reasoning: 'thinking about the second question',
+      isStreaming: true,
+    })
+    const { messages } = projectToParts(chat)
+    const priorParts = messages[1].content as any[]
+    expect(priorParts.some((part) => part.type === 'reasoning')).toBe(false)
+    expect(
+      messages.some((message) =>
+        (message.content as any[]).some((part) => part.type === 'reasoning'),
+      ),
+    ).toBe(false)
+  })
+
+  it('keeps a live timestamp-less tool call hidden until the current turn has an assistant row', () => {
+    const common = {
+      messages: [
+        msg(1, 'user', 'first', 'complete', '2026-01-01T00:00:00Z'),
+        msg(2, 'assistant', 'first reply', 'complete', '2026-01-01T00:00:01Z'),
+        msg(3, 'user', 'second', 'complete', '2026-01-01T00:00:02Z'),
+      ],
+      toolCalls: [
+        { id: 'tc-live', name: 'bash', input: { cmd: 'ls' }, status: 'running' as const },
+      ],
+      isStreaming: true,
+    }
+    const before = projectToParts(mockChat(common)).messages
+    const priorParts = before[1].content as any[]
+    expect(priorParts.some((part) => part.type === 'tool-call')).toBe(false)
+    expect(
+      before.some((message) =>
+        (message.content as any[]).some((part) => part.type === 'tool-call'),
+      ),
+    ).toBe(false)
+
+    const after = projectToParts(
+      mockChat({
+        ...common,
+        messages: [
+          ...common.messages,
+          msg(4, 'assistant', '', 'streaming', '2026-01-01T00:00:03Z'),
+        ],
+      }),
+    ).messages
+    const secondParts = after[3].content as any[]
+    expect(secondParts.filter((part) => part.type === 'tool-call')).toHaveLength(1)
+    expect(secondParts.find((part) => part.type === 'tool-call').toolCallId).toBe(
+      'tc-live',
+    )
+  })
+})
+
+describe('currentTurnAssistantIndex', () => {
+  it('returns the last assistant after the last user row and -1 when absent', () => {
+    expect(
+      currentTurnAssistantIndex([
+        msg(1, 'user', 'q1'),
+        msg(2, 'assistant', 'a1'),
+        msg(3, 'user', 'q2'),
+        msg(4, 'assistant', 'a2'),
+        msg(5, 'assistant', 'a2b'),
+      ]),
+    ).toBe(4)
+    expect(
+      currentTurnAssistantIndex([
+        msg(1, 'user', 'q1'),
+        msg(2, 'assistant', 'a1'),
+        msg(3, 'user', 'q2'),
+      ]),
+    ).toBe(-1)
+    expect(currentTurnAssistantIndex([msg(1, 'assistant', 'a1')])).toBe(0)
+    expect(currentTurnAssistantIndex([])).toBe(-1)
   })
 })

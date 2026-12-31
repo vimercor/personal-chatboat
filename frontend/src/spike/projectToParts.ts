@@ -26,25 +26,48 @@ function timeOf(message: Message): number {
 }
 
 /**
+ * Index of the assistant row that owns the current turn's live reasoning and
+ * timestamp-less tool calls, or -1 when the current turn has no assistant row
+ * yet. The current turn starts after the last user row, so a trailing
+ * optimistic/queued user row is a new turn and an earlier assistant row never
+ * receives the new turn's live state. Among multiple assistant rows in the
+ * active turn, the last one owns those parts.
+ */
+export function currentTurnAssistantIndex(visible: Message[]): number {
+  let turnStart = -1
+  for (let i = visible.length - 1; i >= 0; i--) {
+    if (visible[i].role === 'user') {
+      turnStart = i
+      break
+    }
+  }
+  for (let i = visible.length - 1; i > turnStart; i--) {
+    if (visible[i].role === 'assistant') return i
+  }
+  return -1
+}
+
+/**
  * Pick the assistant message a tool call belongs to.
  *
- * Live TOOL_CALL_START events carry no `created_at`; those attach to the last
- * assistant message (the current turn). A timestamped call attaches to the
- * last assistant message of its turn whose row started at or before the call;
- * when the tool started before the assistant's text row (the normal streaming
- * order for tool-first turns) it attaches to the first assistant row of the
- * turn. Calls in a turn with no assistant row yet return -1 and stay hidden
- * until the row appears (the ActivityDrawer shows live activity meanwhile).
+ * Live TOOL_CALL_START events carry no `created_at`; those attach only to the
+ * current turn's assistant row, or stay hidden (-1) until that row exists. A
+ * timestamped call attaches to the last assistant message of its turn whose
+ * row started at or before the call; when the tool started before the
+ * assistant's text row (the normal streaming order for tool-first turns) it
+ * attaches to the first assistant row of the turn. Calls in a turn with no
+ * assistant row yet return -1 and stay hidden until the row appears (the
+ * ActivityDrawer shows live activity meanwhile).
  */
 function assignToolCall(
   call: ToolCall,
   visible: Message[],
   assistantIndices: number[],
-  lastAssistantIndex: number,
+  currentAssistantIndex: number,
 ): number {
   if (assistantIndices.length === 0) return -1
   const callTime = call.created_at ? new Date(call.created_at).getTime() : NaN
-  if (!Number.isFinite(callTime)) return lastAssistantIndex
+  if (!Number.isFinite(callTime)) return currentAssistantIndex
 
   let turnStart = -1
   for (let i = visible.length - 1; i >= 0; i--) {
@@ -73,12 +96,11 @@ export function projectToParts(chat: UseChatResult): {
   const assistantIndices = visible
     .map((message, index) => (message.role === 'assistant' ? index : -1))
     .filter((index) => index >= 0)
-  const lastAssistantIndex =
-    assistantIndices.length > 0 ? assistantIndices[assistantIndices.length - 1] : -1
+  const activeAssistantIndex = currentTurnAssistantIndex(visible)
 
   const callsByMessage = new Map<number, ToolCall[]>()
   for (const call of chat.toolCalls) {
-    const target = assignToolCall(call, visible, assistantIndices, lastAssistantIndex)
+    const target = assignToolCall(call, visible, assistantIndices, activeAssistantIndex)
     if (target < 0) continue
     const list = callsByMessage.get(target) ?? []
     list.push(call)
@@ -100,9 +122,10 @@ export function projectToParts(chat: UseChatResult): {
     > = []
     const role = message.role === 'system' ? 'system' : message.role === 'assistant' ? 'assistant' : 'user'
 
-    // Reasoning belongs to the last assistant message, even if an optimistic
-    // user row was appended after it while streaming.
-    if (idx === lastAssistantIndex && chat.reasoning) {
+    // Reasoning belongs only to the current turn's assistant message. A
+    // trailing optimistic user row starts a new turn, so reasoning stays
+    // standalone in AuiChatView until that turn's assistant row exists.
+    if (idx === activeAssistantIndex && chat.reasoning) {
       parts.push({ type: 'reasoning', text: chat.reasoning })
     }
 

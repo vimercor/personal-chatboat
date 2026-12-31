@@ -115,6 +115,103 @@ describe('AuiChatView', () => {
     expect(screen.getByText(/\$0\.0123/)).toBeTruthy()
   })
 
+  it('renders streamed reasoning once when a new user row precedes the assistant row', () => {
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'first', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+        { id: 2, thread_id: 1, role: 'assistant', content: 'first reply', status: 'complete', created_at: '2026-01-01T00:00:01Z' },
+        { id: 3, thread_id: 1, role: 'user', content: 'second', status: 'complete', created_at: '2026-01-01T00:00:02Z' },
+      ],
+      reasoning: 'thinking about the second question',
+      isStreaming: true,
+    })
+    render(<AuiChatView threadId={1} chat={chat} />)
+    expect(screen.getAllByTestId('thinking-block')).toHaveLength(1)
+    expect(screen.getAllByText('thinking about the second question')).toHaveLength(1)
+  })
+
+  it('gates edit, fork, delete, and reply while any response is streaming', () => {
+    const onForkThread = vi.fn(async () => {})
+    const onDeleteMessage = vi.fn(async () => {})
+    const onReply = vi.fn()
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'first', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+        { id: 2, thread_id: 1, role: 'assistant', content: 'first reply', status: 'complete', created_at: '2026-01-01T00:00:01Z' },
+        { id: 3, thread_id: 1, role: 'user', content: 'second', status: 'complete', created_at: '2026-01-01T00:00:02Z' },
+        { id: 4, thread_id: 1, role: 'assistant', content: 'working', status: 'streaming', created_at: '2026-01-01T00:00:03Z' },
+      ],
+      isStreaming: true,
+    })
+    render(
+      <AuiChatView
+        threadId={1}
+        chat={chat}
+        onForkThread={onForkThread}
+        onDeleteMessage={onDeleteMessage}
+        onReply={onReply}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: /Fork conversation from here/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete message' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Edit message' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Redo response' })).toBeNull()
+  })
+
+  it('scrolls the chat-scroll viewport and offers jump to latest when scrolled up', () => {
+    const scrollTo = vi.fn()
+    const original = HTMLElement.prototype.scrollTo
+    HTMLElement.prototype.scrollTo = scrollTo
+    try {
+      const first = {
+        id: 1, thread_id: 1, role: 'user' as const, content: 'hello',
+        status: 'complete' as const, created_at: '2026-01-01T00:00:00Z',
+      }
+      const reply = {
+        id: 2, thread_id: 1, role: 'assistant' as const, content: 'hi there',
+        status: 'complete' as const, created_at: '2026-01-01T00:00:01Z',
+      }
+      const { rerender } = render(
+        <AuiChatView threadId={1} chat={mockChat({ messages: [first, reply] })} />,
+      )
+      const scroller = screen.getByTestId('chat-scroll')
+      expect(scroller.className).toContain('overflow-y-auto')
+      expect(scrollTo).toHaveBeenCalled()
+
+      Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 1000 })
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 })
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        writable: true,
+        value: 0,
+      })
+      fireEvent.scroll(scroller)
+      expect(
+        screen.getByRole('button', { name: 'Jump to latest message' }),
+      ).toBeTruthy()
+
+      scrollTo.mockClear()
+      rerender(
+        <AuiChatView
+          threadId={1}
+          chat={mockChat({ messages: [first, reply, { ...first, id: 3, content: 'again' }] })}
+        />,
+      )
+      expect(scrollTo).not.toHaveBeenCalled()
+
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Jump to latest message' }),
+      )
+      expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'smooth' })
+      expect(
+        screen.queryByRole('button', { name: 'Jump to latest message' }),
+      ).toBeNull()
+    } finally {
+      HTMLElement.prototype.scrollTo = original
+    }
+  })
+
   it('wires message action buttons to the chat hook and callbacks', () => {
     const redoMessage = vi.fn(async () => {})
     const editMessage = vi.fn(async () => {})
