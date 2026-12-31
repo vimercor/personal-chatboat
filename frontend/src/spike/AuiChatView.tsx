@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   AssistantRuntimeProvider,
   AuiIf,
@@ -12,6 +12,7 @@ import type {
   MessageState,
   ThreadMessageLike,
 } from '@assistant-ui/react'
+import { enhancePrompt } from '../api/chat'
 import type { UseChatResult } from '../hooks/useChat'
 import {
   ChatHeader,
@@ -198,32 +199,99 @@ function AuiMessage({
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(original?.content ?? '')
+  const draftRef = useRef(draft)
+  const [enhancing, setEnhancing] = useState(false)
+  const [enhanceError, setEnhanceError] = useState<string | null>(null)
+  const [enhancedFrom, setEnhancedFrom] = useState<string | null>(null)
   const isUser = message.role === 'user'
   const busy = streaming || chat.isStreaming
   const canEdit = original !== undefined && isUser && !busy
   const canFork = original !== undefined && !busy
   const canDelete = original !== undefined && !busy
 
+  function updateDraft(value: string) {
+    draftRef.current = value
+    setDraft(value)
+  }
+
+  async function handleEnhance() {
+    const text = draft.trim()
+    if (!text || enhancing) return
+    const before = draft
+    setEnhancing(true)
+    setEnhanceError(null)
+    try {
+      const improved = await enhancePrompt(text)
+      if (draftRef.current.trim() === before.trim()) {
+        setEnhancedFrom(before)
+        updateDraft(improved)
+      } else {
+        setEnhanceError('Draft changed while enhancing — enhance not applied')
+      }
+    } catch (error) {
+      setEnhanceError(error instanceof Error ? error.message : 'Enhance failed')
+    } finally {
+      setEnhancing(false)
+    }
+  }
+
   if (editing && original) {
     return (
       <div
-        className="my-3 flex flex-col gap-2 rounded-[var(--radius-lg)] border p-[var(--space-3)]"
+        className="flex w-full max-w-[85%] flex-col gap-2 self-end rounded-[var(--radius-lg)] border px-[var(--space-4)] py-[var(--space-2)]"
         style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
       >
         <textarea
           aria-label="Edit message"
-          className="w-full resize-y rounded-[var(--radius-md)] border p-[var(--space-2)] text-sm"
-          style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--bg)' }}
+          className="w-full resize-y rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
+          style={{
+            borderColor: 'var(--edge)',
+            backgroundColor: 'var(--bg)',
+            color: 'var(--ink)',
+          }}
           value={draft}
           rows={3}
           autoFocus
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => updateDraft(event.target.value)}
         />
-        <div className="flex justify-end gap-2 text-xs">
+        {enhanceError && (
+          <p role="alert" className="text-xs" style={{ color: 'var(--danger)' }}>
+            {enhanceError}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+          {enhancedFrom !== null && (
+            <button
+              type="button"
+              className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)]"
+              style={{ color: 'var(--ink-muted)' }}
+              onClick={() => {
+                updateDraft(enhancedFrom)
+                setEnhancedFrom(null)
+                setEnhanceError(null)
+              }}
+            >
+              Undo enhance
+            </button>
+          )}
           <button
             type="button"
+            className="shell-button disabled:cursor-not-allowed disabled:opacity-40"
+            style={{ color: 'var(--accent)' }}
+            disabled={enhancing || draft.trim() === ''}
+            title="Enhance prompt — rewrite the draft before sending"
+            onClick={() => void handleEnhance()}
+          >
+            {enhancing ? 'Enhancing…' : '✦ Enhance'}
+          </button>
+          <button
+            type="button"
+            className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)]"
+            style={{ color: 'var(--ink-muted)' }}
             onClick={() => {
-              setDraft(original.content)
+              updateDraft(original.content)
+              setEnhancedFrom(null)
+              setEnhanceError(null)
               setEditing(false)
             }}
           >
@@ -231,6 +299,8 @@ function AuiMessage({
           </button>
           <button
             type="button"
+            className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] font-medium disabled:opacity-50"
+            style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
             disabled={!draft.trim()}
             onClick={() => {
               if (

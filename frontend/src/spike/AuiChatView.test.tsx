@@ -1,8 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
 import { AuiChatView, resolveReloadTarget } from './AuiChatView'
+import { enhancePrompt } from '../api/chat'
 import type { UseChatResult } from '../hooks/useChat'
 import type { Message } from '../types'
+
+vi.mock('../api/chat', () => ({
+  enhancePrompt: vi.fn(),
+}))
 
 function mockChat(overrides: Partial<UseChatResult> = {}): UseChatResult {
   return {
@@ -326,6 +331,33 @@ describe('AuiChatView', () => {
     expect(editMessage).toHaveBeenCalledWith(1, 'edited')
 
     confirmSpy.mockRestore()
+  })
+})
+
+describe('AuiChatView editing', () => {
+  it('enhances the edit draft and can undo before saving', async () => {
+    vi.mocked(enhancePrompt).mockReset()
+    vi.mocked(enhancePrompt).mockResolvedValue('improved draft')
+    const editMessage = vi.fn(async () => {})
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'hello', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+      ],
+      editMessage,
+    })
+    render(<AuiChatView threadId={1} chat={chat} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
+    const textarea = screen.getByLabelText('Edit message') as HTMLTextAreaElement
+    expect(textarea.value).toBe('hello')
+
+    fireEvent.click(screen.getByRole('button', { name: /Enhance/ }))
+    await waitFor(() => expect(textarea.value).toBe('improved draft'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo enhance' }))
+    expect(textarea.value).toBe('hello')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save & resend' }))
+    expect(editMessage).toHaveBeenCalledWith(1, 'hello')
   })
 })
 

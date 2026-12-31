@@ -30,7 +30,6 @@ import {
   readCachedTheme,
   type ThemeId,
 } from './lib/themes'
-import { deleteMessage } from './api/chat'
 import { dropThreadBuffers, hasDirtyBuffers } from './lib/editBuffers'
 import { readDrafts, setDraft, writeDrafts, type DraftMap } from './lib/drafts'
 import {
@@ -685,8 +684,7 @@ export default function App() {
   const handleDeleteMessage = useCallback(
     async (messageId: number) => {
       if (activeThreadId === null) return
-      await deleteMessage(messageId, activeThreadId)
-      await chat.load()
+      await chat.deleteMessage(messageId)
     },
     [activeThreadId, chat],
   )
