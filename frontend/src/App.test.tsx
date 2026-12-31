@@ -1220,6 +1220,79 @@ describe('App', () => {
     expect((box as HTMLTextAreaElement).value).toBe('restored text')
   })
 
+  it('shows the draft restored note on open, hides it on Dismiss, and keeps it hidden while typing', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    localStorage.setItem(
+      'chatbot.drafts',
+      JSON.stringify({ '10': 'restored text' }),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+    expect((box as HTMLTextAreaElement).value).toBe('restored text')
+    expect(await screen.findByText('Draft restored')).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText('Draft restored')).toBeNull()
+
+    fireEvent.change(box, { target: { value: 'restored text plus more' } })
+    expect(screen.queryByText('Draft restored')).toBeNull()
+  })
+
+  it('does not show the draft restored note for a fresh draft typed into an empty thread', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+    expect(screen.queryByText('Draft restored')).toBeNull()
+
+    fireEvent.change(box, { target: { value: 'fresh draft' } })
+    expect((box as HTMLTextAreaElement).value).toBe('fresh draft')
+    expect(screen.queryByText('Draft restored')).toBeNull()
+  })
+
+  it('shows the draft restored note again when switching to another thread with a persisted draft', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([
+      thread,
+      { ...thread, id: 11, title: 'Second thread' },
+    ])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    localStorage.setItem(
+      'chatbot.drafts',
+      JSON.stringify({ '10': 'first persisted', '11': 'second persisted' }),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    await screen.findByRole('textbox', { name: 'Message draft' })
+    expect(await screen.findByText('Draft restored')).toBeTruthy()
+
+    await userEvent.click(
+      within(screen.getByLabelText('Projects')).getByRole('button', {
+        name: 'Home',
+      }),
+    )
+    await userEvent.click(await screen.findByText('Second thread'))
+    const second = await screen.findByRole('textbox', {
+      name: 'Message draft',
+    })
+    expect((second as HTMLTextAreaElement).value).toBe('second persisted')
+    expect(await screen.findByText('Draft restored')).toBeTruthy()
+  })
+
   it('prepends a quote block to the draft and suffixes continuation lines', () => {
     expect(applyQuoteDraft('', 'hello')).toBe('> hello')
     expect(applyQuoteDraft('my note', 'line one\nline two')).toBe(

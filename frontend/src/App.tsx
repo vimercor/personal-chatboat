@@ -140,6 +140,12 @@ export default function App() {
   const [openCodeModal, setOpenCodeModal] = useState(false)
   const [addProjectOpen, setAddProjectOpen] = useState(false)
   const [drafts, setDrafts] = useState<DraftMap>(() => readDrafts())
+  const [restoredDraftSnapshot, setRestoredDraftSnapshot] = useState<{
+    threadId: number
+    text: string
+  } | null>(null)
+  const draftsRef = useRef(drafts)
+  draftsRef.current = drafts
   const [composerFocusRequest, setComposerFocusRequest] = useState(0)
   const [opencodeCommands, setOpencodeCommands] = useState<OpenCodeCommand[]>([])
   const [opencodeSkills, setOpencodeSkills] = useState<OpenCodeSkill[]>([])
@@ -217,6 +223,24 @@ export default function App() {
 
   const draft =
     activeThreadId === null ? '' : (drafts[String(activeThreadId)] ?? '')
+  // Snapshot the persisted draft that was present when a thread opened, so the
+  // "Draft restored" note never appears for a draft the user just typed and
+  // stays dismissed while they keep editing. The render guard keeps the
+  // previous thread's snapshot from flashing on the new thread.
+  useEffect(() => {
+    if (activeThreadId === null) {
+      setRestoredDraftSnapshot(null)
+      return
+    }
+    const persisted = draftsRef.current[String(activeThreadId)]
+    setRestoredDraftSnapshot(
+      persisted ? { threadId: activeThreadId, text: persisted } : null,
+    )
+  }, [activeThreadId])
+  const restoredDraft =
+    restoredDraftSnapshot?.threadId === activeThreadId
+      ? restoredDraftSnapshot.text
+      : null
   // Drafts are persisted from the state React committed, never from inside an
   // updater: updaters must stay pure, and in development StrictMode calls them
   // twice. The ref is the last state written; it starts as what was just read,
@@ -231,6 +255,11 @@ export default function App() {
     (text: string) => {
       if (activeThreadId === null) return
       setDrafts((prev) => setDraft(prev, activeThreadId, text))
+      if (text.length === 0) {
+        setRestoredDraftSnapshot((current) =>
+          current?.threadId === activeThreadId ? null : current,
+        )
+      }
     },
     [activeThreadId],
   )
@@ -1056,11 +1085,7 @@ export default function App() {
               draft={draft}
               onDraftChange={handleDraftChange}
               onSend={handleSend}
-              restoredDraft={
-                activeThreadId !== null && drafts[String(activeThreadId)]
-                  ? drafts[String(activeThreadId)]
-                  : null
-              }
+              restoredDraft={restoredDraft}
               focusRequest={composerFocusRequest}
               agent={activeAgent}
               onAgentClick={(agent) => void handleNewChat(agent)}

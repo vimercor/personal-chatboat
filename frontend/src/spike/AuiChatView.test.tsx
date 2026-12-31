@@ -413,6 +413,29 @@ describe('AuiChatView quote selection', () => {
     expect(screen.queryByRole('button', { name: 'Quote selection' })).toBeNull()
   })
 
+  it('hides the quote button when the selection is released outside the view', () => {
+    const onQuote = vi.fn()
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'hello world', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+      ],
+    })
+    render(<AuiChatView threadId={1} chat={chat} onQuote={onQuote} />)
+    const message = screen.getByText('hello world')
+    mockSelection(textRange(message.firstChild!))
+
+    fireEvent.mouseUp(message)
+    expect(screen.getByRole('button', { name: 'Quote selection' })).toBeTruthy()
+
+    fireEvent.mouseUp(document.body)
+    expect(screen.queryByRole('button', { name: 'Quote selection' })).toBeNull()
+
+    fireEvent.mouseUp(message)
+    expect(screen.getByRole('button', { name: 'Quote selection' })).toBeTruthy()
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('button', { name: 'Quote selection' })).toBeNull()
+  })
+
   it('ignores empty or whitespace-only selections', () => {
     const onQuote = vi.fn()
     const chat = mockChat({

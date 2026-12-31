@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AssistantRuntimeProvider,
   AuiIf,
@@ -447,6 +447,73 @@ export function AuiChatView({
     top: number
     left: number
   } | null>(null)
+
+  function readQuoteSelection(): {
+    text: string
+    top: number
+    left: number
+  } | null {
+    const selection = window.getSelection()
+    const text = selection?.toString().trim() ?? ''
+    if (!selection || selection.rangeCount === 0 || !text) return null
+    const range = selection.getRangeAt(0)
+    const viewport = rootRef.current?.querySelector<HTMLElement>(
+      '[data-testid="chat-scroll"]',
+    )
+    if (!viewport || !viewport.contains(range.commonAncestorContainer)) {
+      return null
+    }
+    if (
+      insideCodeBlock(range.startContainer) ||
+      insideCodeBlock(range.endContainer)
+    ) {
+      return null
+    }
+    const rect =
+      typeof range.getBoundingClientRect === 'function'
+        ? range.getBoundingClientRect()
+        : null
+    return {
+      text,
+      top: rect ? rect.bottom + 6 : 0,
+      left: rect ? rect.left : 0,
+    }
+  }
+
+  // Hide the quote affordance when the user clicks away, releases a
+  // selection outside the transcript, or collapses the selection.
+  useEffect(() => {
+    function handleDocumentMouseDown(event: MouseEvent) {
+      const target = event.target as Element | null
+      if (target?.closest?.('[data-quote-selection]')) return
+      setQuote(null)
+    }
+    function handleDocumentMouseUp(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setQuote(null)
+    }
+    function handleSelectionChange() {
+      if (readQuoteSelection() === null) setQuote(null)
+    }
+    document.addEventListener('mousedown', handleDocumentMouseDown)
+    document.addEventListener('mouseup', handleDocumentMouseUp)
+    document.addEventListener('selectionchange', handleSelectionChange)
+    return () => {
+      document.removeEventListener('mousedown', handleDocumentMouseDown)
+      document.removeEventListener('mouseup', handleDocumentMouseUp)
+      document.removeEventListener('selectionchange', handleSelectionChange)
+    }
+    // readQuoteSelection only reads stable refs and window state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  function insideCodeBlock(node: Node): boolean {
+    const element =
+      node.nodeType === Node.ELEMENT_NODE
+        ? (node as Element)
+        : node.parentElement
+    return Boolean(element?.closest('pre, .codeblock'))
+  }
+
   // Recompute every render from the current useChat snapshot: the adapter
   // below must never hold a stale message list (see Review Focus).
   const projection = chat
@@ -496,46 +563,9 @@ export function AuiChatView({
   const standaloneReasoning =
     chat.reasoning !== '' && currentTurnAssistantIndex(visibleMessages) < 0
 
-  function insideCodeBlock(node: Node): boolean {
-    const element =
-      node.nodeType === Node.ELEMENT_NODE
-        ? (node as Element)
-        : node.parentElement
-    return Boolean(element?.closest('pre, .codeblock'))
-  }
-
   function handleMouseUp() {
     if (!onQuote) return
-    const selection = window.getSelection()
-    const text = selection?.toString().trim() ?? ''
-    if (!selection || selection.rangeCount === 0 || !text) {
-      setQuote(null)
-      return
-    }
-    const range = selection.getRangeAt(0)
-    const viewport = rootRef.current?.querySelector<HTMLElement>(
-      '[data-testid="chat-scroll"]',
-    )
-    if (!viewport || !viewport.contains(range.commonAncestorContainer)) {
-      setQuote(null)
-      return
-    }
-    if (
-      insideCodeBlock(range.startContainer) ||
-      insideCodeBlock(range.endContainer)
-    ) {
-      setQuote(null)
-      return
-    }
-    const rect =
-      typeof range.getBoundingClientRect === 'function'
-        ? range.getBoundingClientRect()
-        : null
-    setQuote({
-      text,
-      top: rect ? rect.bottom + 6 : 0,
-      left: rect ? rect.left : 0,
-    })
+    setQuote(readQuoteSelection())
   }
 
   function handleQuoteClick() {
@@ -701,6 +731,7 @@ export function AuiChatView({
       {quote && onQuote && (
         <button
           type="button"
+          data-quote-selection
           aria-label="Quote selection"
           className="fixed z-30 rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
           style={{
