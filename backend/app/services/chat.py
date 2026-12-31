@@ -15,6 +15,7 @@ import sqlite3
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -451,7 +452,11 @@ def truncate_from(conn: sqlite3.Connection, thread_id: int, message_id: int) -> 
 
 
 async def regenerate(
-    conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
+    conn: sqlite3.Connection,
+    thread_id: int,
+    assistant_message_id: int,
+    *,
+    run_id: str | None = None,
 ) -> AsyncIterator[dict]:
     """Delete the target assistant reply chain, then replay the preceding user text.
 
@@ -472,12 +477,20 @@ async def regenerate(
         # replayed run does not duplicate it.
         conn.execute("DELETE FROM messages WHERE id = ?", (preceding["id"],))
         conn.commit()
-    async for event in stream_run(conn, thread_id, user_text):
-        yield event
+    async with aclosing(
+        stream_run(conn, thread_id, user_text, run_id=run_id)
+    ) as stream:
+        async for event in stream:
+            yield event
 
 
 async def edit_and_regenerate(
-    conn: sqlite3.Connection, thread_id: int, message_id: int, new_text: str
+    conn: sqlite3.Connection,
+    thread_id: int,
+    message_id: int,
+    new_text: str,
+    *,
+    run_id: str | None = None,
 ) -> AsyncIterator[dict]:
     """Replace the user message's text, drop it and everything after, and re-run.
 
@@ -491,8 +504,11 @@ async def edit_and_regenerate(
         "DELETE FROM messages WHERE thread_id = ? AND id >= ?", (thread_id, message_id)
     )
     conn.commit()
-    async for event in stream_run(conn, thread_id, new_text):
-        yield event
+    async with aclosing(
+        stream_run(conn, thread_id, new_text, run_id=run_id)
+    ) as stream:
+        async for event in stream:
+            yield event
 
 
 def _insert_briefing(
@@ -589,7 +605,11 @@ def _tool_message(call: ToolCall, call_id: str, result: str) -> dict[str, object
 
 
 async def stream_run(
-    conn: sqlite3.Connection, thread_id: int, user_text: str
+    conn: sqlite3.Connection,
+    thread_id: int,
+    user_text: str,
+    *,
+    run_id: str | None = None,
 ) -> AsyncIterator[dict]:
     """Yield SSE payload dicts for one chat run, persisting messages as it goes."""
     validate_run(conn, thread_id, user_text)
@@ -600,7 +620,7 @@ async def stream_run(
     data_dir = settings.app_data_dir
     offers_memory = not agent["system"] and bool(agent["memory_key"] or "")
 
-    run_id = uuid.uuid4().hex
+    run_id = run_id or uuid.uuid4().hex
     base = {"runId": run_id, "threadId": thread_id}
 
     # Lazy sweep "before the next run": annotate threads left pending by an

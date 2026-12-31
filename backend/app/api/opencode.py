@@ -7,20 +7,27 @@ import os
 import sqlite3
 import subprocess
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import pydantic
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app.api.sse import sse_event
+from app.api.runs import run_response, start_run
 from app.db import get_db
 from app.models import OpenCodeThreadCreate, Thread
 from app.providers import opencode
-from app.services import agent_config, opencode_chat, opencode_state, workspaces
+from app.services import (
+    agent_config,
+    opencode_chat,
+    opencode_state,
+    run_manager,
+    workspaces,
+)
 from app.services import opencode_threads as opencode_threads_service
+from app.services import threads as threads_service
 from app.services.opencode_chat import EmptyMessageError, RevertTargetError
 from app.services.opencode_threads import (
     AgentNotAllowedError,
@@ -1124,15 +1131,29 @@ async def cancel_form(thread_id: int, body: FormCancelRequest, conn: Conn) -> No
     opencode_state.resolve_form(conn, thread_id, body.form_id, status="cancelled")
 
 
-async def _event_stream(
-    conn: sqlite3.Connection, thread_id: int, text: str
-) -> AsyncIterator[str]:
-    async for event in opencode_chat.stream_run(conn, thread_id, text):
-        yield sse_event(event)
+async def _start(
+    request: Request,
+    conn: sqlite3.Connection,
+    thread_id: int,
+    make: Callable[[sqlite3.Connection, str], AsyncIterator[dict]],
+) -> StreamingResponse:
+    """Run ``make(conn, run_id)`` in the background and stream it."""
+    path = request.app.state.settings.database_path
+    run = await start_run(
+        thread_id=thread_id,
+        thread_title=threads_service.get_thread(conn, thread_id).title,
+        engine="opencode",
+        factory=lambda run_id: run_manager.with_connection(
+            path, lambda own: make(own, run_id)
+        ),
+    )
+    return run_response(run)
 
 
 @router.post("/chat")
-async def chat(body: OpenCodeChatRequest, conn: Conn) -> StreamingResponse:
+async def chat(
+    body: OpenCodeChatRequest, request: Request, conn: Conn
+) -> StreamingResponse:
     """Stream one OpenCode turn as the app's SSE event vocabulary."""
     try:
         opencode_chat.validate_run(conn, body.thread_id, body.text)
@@ -1149,14 +1170,20 @@ async def chat(body: OpenCodeChatRequest, conn: Conn) -> StreamingResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
 
-    return StreamingResponse(
-        _event_stream(conn, body.thread_id, body.text),
-        media_type="text/event-stream",
+    return await _start(
+        request,
+        conn,
+        body.thread_id,
+        lambda own, run_id: opencode_chat.stream_run(
+            own, body.thread_id, body.text, run_id=run_id
+        ),
     )
 
 
 @router.post("/chat/{thread_id}/compact")
-async def compact_session(thread_id: int, conn: Conn) -> StreamingResponse:
+async def compact_session(
+    thread_id: int, request: Request, conn: Conn
+) -> StreamingResponse:
     """Compact an OpenCode session and stream the summary progress."""
     try:
         opencode_chat.validate_chat(conn, thread_id)
@@ -1171,16 +1198,17 @@ async def compact_session(thread_id: int, conn: Conn) -> StreamingResponse:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
 
-    async def stream() -> AsyncIterator[str]:
-        async for event in opencode_chat.compact_run(conn, thread_id):
-            yield sse_event(event)
-
-    return StreamingResponse(stream(), media_type="text/event-stream")
+    return await _start(
+        request,
+        conn,
+        thread_id,
+        lambda own, run_id: opencode_chat.compact_run(own, thread_id, run_id=run_id),
+    )
 
 
 @router.post("/chat/{thread_id}/redo")
 async def redo_reply(
-    thread_id: int, body: OpenCodeRedoRequest, conn: Conn
+    thread_id: int, body: OpenCodeRedoRequest, request: Request, conn: Conn
 ) -> StreamingResponse:
     """Redo an OpenCode reply: revert remotely, then replay the user text."""
     try:
@@ -1191,16 +1219,19 @@ async def redo_reply(
     except RevertTargetError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    async def stream() -> AsyncIterator[str]:
-        async for event in opencode_chat.regenerate(conn, thread_id, body.message_id):
-            yield sse_event(event)
-
-    return StreamingResponse(stream(), media_type="text/event-stream")
+    return await _start(
+        request,
+        conn,
+        thread_id,
+        lambda own, run_id: opencode_chat.regenerate(
+            own, thread_id, body.message_id, run_id=run_id
+        ),
+    )
 
 
 @router.post("/chat/{thread_id}/edit")
 async def edit_message(
-    thread_id: int, body: OpenCodeEditRequest, conn: Conn
+    thread_id: int, body: OpenCodeEditRequest, request: Request, conn: Conn
 ) -> StreamingResponse:
     """Edit an OpenCode user message: revert remotely, then regenerate."""
     try:
@@ -1213,13 +1244,14 @@ async def edit_message(
     except RevertTargetError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    async def stream() -> AsyncIterator[str]:
-        async for event in opencode_chat.edit_and_regenerate(
-            conn, thread_id, body.message_id, body.text
-        ):
-            yield sse_event(event)
-
-    return StreamingResponse(stream(), media_type="text/event-stream")
+    return await _start(
+        request,
+        conn,
+        thread_id,
+        lambda own, run_id: opencode_chat.edit_and_regenerate(
+            own, thread_id, body.message_id, body.text, run_id=run_id
+        ),
+    )
 
 
 @router.post(
@@ -1321,7 +1353,7 @@ async def switch_model(thread_id: int, body: OpenCodeModelRequest, conn: Conn) -
 
 @router.post("/chat/{thread_id}/command")
 async def run_command(
-    thread_id: int, body: OpenCodeCommandRequest, conn: Conn
+    thread_id: int, body: OpenCodeCommandRequest, request: Request, conn: Conn
 ) -> StreamingResponse:
     """Run a slash command and stream its events."""
     try:
@@ -1333,18 +1365,24 @@ async def run_command(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="name is required")
     display = f"/{name} {body.text}".strip()
 
-    async def stream() -> AsyncIterator[str]:
-        async for event in opencode_chat.stream_run(
-            conn, thread_id, display, command=name, command_text=body.text
-        ):
-            yield sse_event(event)
-
-    return StreamingResponse(stream(), media_type="text/event-stream")
+    return await _start(
+        request,
+        conn,
+        thread_id,
+        lambda own, run_id: opencode_chat.stream_run(
+            own,
+            thread_id,
+            display,
+            command=name,
+            command_text=body.text,
+            run_id=run_id,
+        ),
+    )
 
 
 @router.post("/chat/{thread_id}/skill")
 async def run_skill(
-    thread_id: int, body: OpenCodeSkillRequest, conn: Conn
+    thread_id: int, body: OpenCodeSkillRequest, request: Request, conn: Conn
 ) -> StreamingResponse:
     """Activate a skill and stream its events."""
     try:
@@ -1362,17 +1400,19 @@ async def run_skill(
         else f"Skill: {skill_id}"
     )
 
-    async def stream() -> AsyncIterator[str]:
-        async for event in opencode_chat.stream_run(
-            conn,
+    return await _start(
+        request,
+        conn,
+        thread_id,
+        lambda own, run_id: opencode_chat.stream_run(
+            own,
             thread_id,
             display,
             skill_id=skill_id,
             skill_text=body.text,
-        ):
-            yield sse_event(event)
-
-    return StreamingResponse(stream(), media_type="text/event-stream")
+            run_id=run_id,
+        ),
+    )
 
 
 @router.post("/chat/{thread_id}/delete", status_code=status.HTTP_204_NO_CONTENT)

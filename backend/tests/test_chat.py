@@ -3,6 +3,8 @@
 import asyncio
 import json
 import sqlite3
+import threading
+import time
 from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
@@ -13,7 +15,7 @@ from fastapi.testclient import TestClient
 import app.providers.openrouter as openrouter
 import app.services.chat as chat
 from app.config import Settings
-from app.db import get_db, init_db
+from app.db import ensure_initialized, get_db
 from app.main import create_app
 from app.providers.events import TextDelta, ToolCallDelta
 from app.services.agent_memory import TRUNCATION_MARKER, set_budgets, write_memory
@@ -27,7 +29,8 @@ _CREATED_AT = "2026-01-01T00:00:00+00:00"
 @pytest.fixture
 def db_path(tmp_path: Path) -> Path:
     path = tmp_path / "chat.sqlite3"
-    init_db(path)
+    # As at app startup, so run connections do not migrate the test data again.
+    ensure_initialized(path)
     return path
 
 
@@ -175,19 +178,38 @@ def test_tool_calls_are_ignored_when_no_tool_is_offered(
 
 
 def test_abort_mid_content_persists_interrupted_partial(
-    conn: sqlite3.Connection, thread_id: int, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
+    conn: sqlite3.Connection,
+    thread_id: int,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _patch_stream(monkeypatch, _ok_fake)
+    async def blocked_fake(
+        messages: list[dict[str, str]], model: str, **_kwargs: object
+    ) -> AsyncIterator[TextDelta]:
+        yield TextDelta("Hello")
+        # Bounded so a broken abort fails the test instead of hanging it.
+        await asyncio.sleep(5)
+        yield TextDelta(" world")
 
-    async def run() -> None:
-        gen = stream_run(conn, thread_id, "hi there")
-        async for event in gen:
-            if event["type"] == "TEXT_MESSAGE_CONTENT":
-                break
-        await gen.aclose()  # simulate client abort mid-stream
+    _patch_stream(monkeypatch, blocked_fake)
 
-    asyncio.run(run())
+    with client:
+        post = threading.Thread(
+            target=client.post,
+            args=("/api/chat",),
+            kwargs={"json": {"thread_id": thread_id, "text": "hi there"}},
+        )
+        post.start()
+        deadline = time.monotonic() + 5
+        while not any(m.content == "Hello" for m in get_messages(conn, thread_id)):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        run = client.get(f"/api/runs/thread/{thread_id}").json()["run"]
 
+        assert client.post(f"/api/runs/{run['runId']}/abort").status_code == 204
+        post.join(timeout=5)
+
+    assert not post.is_alive()
     assistant = _assistant_row(conn, thread_id)
     assert assistant.status == "interrupted"
     assert assistant.content == "Hello"

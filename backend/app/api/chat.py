@@ -1,16 +1,17 @@
 """HTTP route for streaming chat runs as server-sent events."""
 
 import sqlite3
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Annotated
 
 import pydantic
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
-from app.api.sse import sse_event
+from app.api.runs import run_response, start_run
 from app.db import get_db
 from app.services import chat as chat_service
+from app.services import run_manager
 from app.services.chat import (
     EmptyMessageError,
     RedoTargetNotFoundError,
@@ -42,18 +43,29 @@ class EditRequest(pydantic.BaseModel):
     content: str
 
 
-def _sse(event: dict) -> str:
-    """Format one event as ``event: <TYPE>\\ndata: <json>\\n\\n``."""
-    return sse_event(event)
-
-
-async def _event_stream(conn: sqlite3.Connection, thread_id: int, text: str) -> AsyncIterator[str]:
-    async for event in chat_service.stream_run(conn, thread_id, text):
-        yield _sse(event)
+async def _start(
+    request: Request,
+    conn: sqlite3.Connection,
+    thread_id: int,
+    make: Callable[[sqlite3.Connection, str], AsyncIterator[dict]],
+) -> StreamingResponse:
+    """Run ``make(conn, run_id)`` in the background and stream it."""
+    path = request.app.state.settings.database_path
+    run = await start_run(
+        thread_id=thread_id,
+        thread_title=chat_service.get_thread(conn, thread_id).title,
+        engine="local",
+        factory=lambda run_id: run_manager.with_connection(
+            path, lambda own: make(own, run_id)
+        ),
+    )
+    return run_response(run)
 
 
 @router.post("")
-def run_chat(body: ChatRequest, conn: Conn) -> StreamingResponse:
+async def run_chat(
+    body: ChatRequest, request: Request, conn: Conn
+) -> StreamingResponse:
     try:
         chat_service.validate_run(conn, body.thread_id, body.text)
     except EmptyMessageError as exc:
@@ -63,14 +75,20 @@ def run_chat(body: ChatRequest, conn: Conn) -> StreamingResponse:
     except ThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
-    return StreamingResponse(
-        _event_stream(conn, body.thread_id, body.text),
-        media_type="text/event-stream",
+    return await _start(
+        request,
+        conn,
+        body.thread_id,
+        lambda own, run_id: chat_service.stream_run(
+            own, body.thread_id, body.text, run_id=run_id
+        ),
     )
 
 
 @router.post("/{assistant_message_id}/redo")
-def redo_reply(assistant_message_id: int, body: RedoRequest, conn: Conn) -> StreamingResponse:
+async def redo_reply(
+    assistant_message_id: int, body: RedoRequest, request: Request, conn: Conn
+) -> StreamingResponse:
     try:
         chat_service.resolve_redo_target(conn, body.thread_id, assistant_message_id)
     except RedoTargetNotFoundError as exc:
@@ -78,9 +96,13 @@ def redo_reply(assistant_message_id: int, body: RedoRequest, conn: Conn) -> Stre
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    return StreamingResponse(
-        _redo_stream(conn, body.thread_id, assistant_message_id),
-        media_type="text/event-stream",
+    return await _start(
+        request,
+        conn,
+        body.thread_id,
+        lambda own, run_id: chat_service.regenerate(
+            own, body.thread_id, assistant_message_id, run_id=run_id
+        ),
     )
 
 
@@ -96,7 +118,9 @@ def delete_message(message_id: int, thread_id: int, conn: Conn) -> None:
 
 
 @router.post("/{message_id}/edit")
-def edit_message(message_id: int, body: EditRequest, conn: Conn) -> StreamingResponse:
+async def edit_message(
+    message_id: int, body: EditRequest, request: Request, conn: Conn
+) -> StreamingResponse:
     try:
         chat_service.resolve_edit_target(conn, body.thread_id, message_id)
         chat_service.validate_run(conn, body.thread_id, body.content)
@@ -109,21 +133,11 @@ def edit_message(message_id: int, body: EditRequest, conn: Conn) -> StreamingRes
     except ThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
-    return StreamingResponse(
-        _edit_stream(conn, body.thread_id, message_id, body.content),
-        media_type="text/event-stream",
+    return await _start(
+        request,
+        conn,
+        body.thread_id,
+        lambda own, run_id: chat_service.edit_and_regenerate(
+            own, body.thread_id, message_id, body.content, run_id=run_id
+        ),
     )
-
-
-async def _redo_stream(
-    conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
-) -> AsyncIterator[str]:
-    async for event in chat_service.regenerate(conn, thread_id, assistant_message_id):
-        yield _sse(event)
-
-
-async def _edit_stream(
-    conn: sqlite3.Connection, thread_id: int, message_id: int, content: str
-) -> AsyncIterator[str]:
-    async for event in chat_service.edit_and_regenerate(conn, thread_id, message_id, content):
-        yield _sse(event)

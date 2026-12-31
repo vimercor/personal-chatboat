@@ -17,13 +17,14 @@ from app.api.export import router as export_router
 from app.api.folders import router as folders_router
 from app.api.opencode import router as opencode_router
 from app.api.projects import router as projects_router
+from app.api.runs import router as runs_router
 from app.api.search import router as search_router
 from app.api.settings import router as settings_router
 from app.api.setup import router as setup_router
 from app.api.threads import router as threads_router
 from app.config import Settings
 from app.db import ensure_initialized, set_db_path
-from app.services import app_settings
+from app.services import app_settings, run_manager
 from app.services.chat import mark_stale_streaming_interrupted
 from app.services.data_dir import _row_counts, adopt_legacy_database, ensure_data_dir
 from app.services.session_notes import sweep_notes
@@ -152,6 +153,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             log.exception("memory bootstrap failed")
         ensure_initialized(settings.database_path)
         set_db_path(settings.database_path)
+        run_manager.manager.reset()
         conn = sqlite3.connect(settings.database_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         try:
@@ -165,7 +167,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 log.exception("session note sweep failed at startup")
         finally:
             conn.close()
-        yield
+        try:
+            yield
+        finally:
+            await run_manager.manager.shutdown()
 
     app = FastAPI(title="Personal Chatbot", lifespan=lifespan)
     app.state.settings = settings
@@ -191,6 +196,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(enhance_router)
     app.include_router(export_router)
     app.include_router(chat_router)
+    app.include_router(runs_router)
     app.include_router(opencode_router)
     from app.api.models import router as models_router
 

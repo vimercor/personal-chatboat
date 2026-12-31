@@ -7,6 +7,7 @@ import sqlite3
 import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Any
 
 from app.models import Thread
@@ -271,6 +272,7 @@ async def stream_run(
     command_text: str | None = None,
     skill_id: str | None = None,
     skill_text: str = "",
+    run_id: str | None = None,
 ) -> AsyncIterator[dict]:
     """Yield app SSE events while an OpenCode session answers *user_text*.
 
@@ -282,7 +284,7 @@ async def stream_run(
     mapping = validate_run(conn, thread_id, user_text)
     session_id = str(mapping["session_id"])
 
-    run_id = uuid.uuid4().hex
+    run_id = run_id or uuid.uuid4().hex
     base = {"runId": run_id, "threadId": thread_id}
 
     if existing_user_id is None:
@@ -750,13 +752,13 @@ async def stream_run(
 
 
 async def compact_run(
-    conn: sqlite3.Connection, thread_id: int
+    conn: sqlite3.Connection, thread_id: int, *, run_id: str | None = None
 ) -> AsyncIterator[dict]:
     """Ask OpenCode to compact a session and stream the summary progress."""
     mapping = validate_chat(conn, thread_id)
     session_id = str(mapping["session_id"])
 
-    run_id = uuid.uuid4().hex
+    run_id = run_id or uuid.uuid4().hex
     base = {"runId": run_id, "threadId": thread_id}
     started = False
 
@@ -864,10 +866,10 @@ def _preceding_user(
     ).fetchone()
 
 
-def _run_error(thread_id: int, message: str) -> dict:
+def _run_error(thread_id: int, message: str, run_id: str | None = None) -> dict:
     """Synthetic RUN_ERROR payload for failures before stream_run takes over."""
     return {
-        "runId": uuid.uuid4().hex,
+        "runId": run_id or uuid.uuid4().hex,
         "threadId": thread_id,
         "type": "RUN_ERROR",
         "delta": "",
@@ -926,7 +928,11 @@ async def delete_from(
 
 
 async def regenerate(
-    conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
+    conn: sqlite3.Connection,
+    thread_id: int,
+    assistant_message_id: int,
+    *,
+    run_id: str | None = None,
 ) -> AsyncIterator[dict]:
     """Redo an OpenCode reply: revert remotely when mapped, then replay the text."""
     try:
@@ -950,14 +956,22 @@ async def regenerate(
         OpenCodeThreadNotFoundError,
         opencode.OpenCodeError,
     ) as exc:
-        yield _run_error(thread_id, str(exc))
+        yield _run_error(thread_id, str(exc), run_id)
         return
-    async for event in stream_run(conn, thread_id, str(preceding["content"])):
-        yield event
+    async with aclosing(
+        stream_run(conn, thread_id, str(preceding["content"]), run_id=run_id)
+    ) as stream:
+        async for event in stream:
+            yield event
 
 
 async def edit_and_regenerate(
-    conn: sqlite3.Connection, thread_id: int, message_id: int, new_text: str
+    conn: sqlite3.Connection,
+    thread_id: int,
+    message_id: int,
+    new_text: str,
+    *,
+    run_id: str | None = None,
 ) -> AsyncIterator[dict]:
     """Edit an OpenCode user message: revert remotely when mapped, then replay."""
     try:
@@ -982,10 +996,13 @@ async def edit_and_regenerate(
         OpenCodeThreadNotFoundError,
         opencode.OpenCodeError,
     ) as exc:
-        yield _run_error(thread_id, str(exc))
+        yield _run_error(thread_id, str(exc), run_id)
         return
-    async for event in stream_run(conn, thread_id, new_text):
-        yield event
+    async with aclosing(
+        stream_run(conn, thread_id, new_text, run_id=run_id)
+    ) as stream:
+        async for event in stream:
+            yield event
 
 
 async def fork(conn: sqlite3.Connection, thread_id: int, message_id: int) -> Thread:

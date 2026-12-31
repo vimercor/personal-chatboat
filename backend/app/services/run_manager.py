@@ -21,7 +21,12 @@ logger = logging.getLogger(__name__)
 TERMINAL_STATUSES = frozenset({"finished", "error", "interrupted"})
 RECENT_TTL_SECONDS = 300
 
-_TERMINAL_EVENTS = {"RUN_FINISHED": "finished", "RUN_ERROR": "error"}
+_TERMINAL_EVENTS = {
+    "RUN_FINISHED": "finished",
+    "RUN_ERROR": "error",
+    "COMPACTION_ENDED": "finished",
+    "COMPACTION_FAILED": "error",
+}
 
 
 class RunNotFoundError(Exception):
@@ -48,6 +53,8 @@ class Run:
     events: list[dict] = field(default_factory=list)
     task: asyncio.Task | None = None
     aborted: bool = False
+    # True once no more events can arrive; a terminal status may come earlier.
+    closed: bool = False
     condition: asyncio.Condition = field(default_factory=asyncio.Condition)
 
 
@@ -101,6 +108,7 @@ class RunManager:
         if run.status not in TERMINAL_STATUSES:
             run.status = "interrupted"
         run.finished_at = run.finished_at or _utc_now()
+        run.closed = True
         await self._notify(run)
 
     async def _notify(self, run: Run) -> None:
@@ -112,13 +120,13 @@ class RunManager:
         cursor = max(after, 0)
         while True:
             async with run.condition:
-                while len(run.events) <= cursor and run.status == "running":
+                while len(run.events) <= cursor and not run.closed:
                     await run.condition.wait()
                 pending = run.events[cursor:]
             for event in pending:
                 yield event
             cursor += len(pending)
-            if run.status in TERMINAL_STATUSES and cursor >= len(run.events):
+            if run.closed and cursor >= len(run.events):
                 return
 
     async def abort(self, run_id: str) -> bool:

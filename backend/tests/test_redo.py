@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.db import get_db, init_db
+from app.db import ensure_initialized, get_db
 from app.main import create_app
 from app.services.chat import regenerate, stream_run
 from app.services.threads import create_thread, get_messages
@@ -19,7 +19,8 @@ _CREATED_AT = "2026-01-01T00:00:00+00:00"
 @pytest.fixture
 def db_path(tmp_path: Path) -> Path:
     path = tmp_path / "redo.sqlite3"
-    init_db(path)
+    # As at app startup, so run connections do not migrate the test data again.
+    ensure_initialized(path)
     return path
 
 
@@ -190,3 +191,5 @@ def test_redo_route_streams_sse(client: TestClient, thread_id: int) -> None:
         if line.startswith("data: ")
     ]
     assert all(d["threadId"] == thread_id for d in data)
+    run = client.get(f"/api/runs/thread/{thread_id}").json()["run"]
+    assert {d["runId"] for d in data} == {run["runId"]}

@@ -8,14 +8,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.db import get_db, init_db
+from app.db import ensure_initialized, get_db
 from app.main import create_app
 
 
 @pytest.fixture
 def db_path(tmp_path: Path) -> Path:
     path = tmp_path / "edit.sqlite3"
-    init_db(path)
+    # As at app startup, so run connections do not migrate the test data again.
+    ensure_initialized(path)
     return path
 
 
@@ -153,6 +154,8 @@ def test_edit_stream_wire_format(client) -> None:
     ]
     payload = json.loads(data_lines[0])
     assert payload["threadId"] == thread_id
+    run = client.get(f"/api/runs/thread/{thread_id}").json()["run"]
+    assert payload["runId"] == run["runId"]
 
 
 def test_delete_message_truncates_from_point(client) -> None:
