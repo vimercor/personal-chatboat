@@ -1,0 +1,259 @@
+"""RunManager: background runs with buffered replay and abort."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from app import db
+from app.services import run_manager
+from app.services.run_manager import (
+    RECENT_TTL_SECONDS,
+    RunConflictError,
+    RunNotFoundError,
+    manager,
+)
+
+
+@pytest.fixture(autouse=True)
+def _reset_manager():
+    manager.reset()
+    yield
+    manager.reset()
+
+
+async def _start(factory, thread_id=1):
+    return await manager.start(
+        thread_id=thread_id, thread_title="Title", engine="local", factory=factory
+    )
+
+
+async def _collect(run_id, after=0):
+    return [event async for event in manager.subscribe(run_id, after)]
+
+
+async def _finishing(run_id):
+    yield {"type": "RUN_STARTED", "runId": run_id}
+    yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "hi"}
+    yield {"type": "RUN_FINISHED"}
+
+
+def _blocked(gate, cleanups=None):
+    async def stream(run_id):
+        try:
+            yield {"type": "RUN_STARTED"}
+            await gate.wait()
+            yield {"type": "RUN_FINISHED"}
+        finally:
+            if cleanups is not None:
+                cleanups.append(run_id)
+
+    return stream
+
+
+def test_start_buffers_events_with_sequence_and_marks_finished():
+    async def scenario():
+        run = await _start(_finishing)
+        events = await _collect(run.run_id)
+
+        assert [event["seq"] for event in events] == [1, 2, 3]
+        assert events[0] == {"type": "RUN_STARTED", "runId": run.run_id, "seq": 1}
+        assert run.status == "finished"
+        assert run.finished_at is not None
+        assert manager.list_active() == []
+        assert manager.for_thread(1) == {
+            "runId": run.run_id,
+            "threadId": 1,
+            "threadTitle": "Title",
+            "engine": "local",
+            "status": "finished",
+            "startedAt": run.started_at,
+            "finishedAt": run.finished_at,
+        }
+        assert manager.for_thread(2) is None
+
+    asyncio.run(scenario())
+
+
+def test_subscribe_after_replays_only_missed_events():
+    async def scenario():
+        gate = asyncio.Event()
+
+        async def stream(run_id):
+            for delta in ("a", "b", "c"):
+                yield {"type": "TEXT_MESSAGE_CONTENT", "delta": delta}
+            await gate.wait()
+            yield {"type": "RUN_FINISHED"}
+
+        run = await _start(stream)
+        subscription = manager.subscribe(run.run_id, after=2)
+
+        first = await anext(subscription)
+        assert (first["seq"], first["delta"]) == (3, "c")
+        assert run.status == "running"
+        assert [item["runId"] for item in manager.list_active()] == [run.run_id]
+
+        gate.set()
+        assert [event["seq"] async for event in subscription] == [4]
+
+    asyncio.run(scenario())
+
+
+def test_subscribe_unknown_run_raises():
+    async def scenario():
+        with pytest.raises(RunNotFoundError):
+            await _collect("missing")
+
+    asyncio.run(scenario())
+
+
+def test_producer_ending_without_terminal_event_is_interrupted():
+    async def scenario():
+        async def stream(run_id):
+            yield {"type": "RUN_STARTED"}
+
+        async def failing(run_id):
+            yield {"type": "RUN_STARTED"}
+            raise RuntimeError("boom")
+
+        for thread_id, factory in ((1, stream), (2, failing)):
+            run = await _start(factory, thread_id)
+            assert len(await _collect(run.run_id)) == 1
+            assert run.status == "interrupted"
+            assert run.finished_at is not None
+
+    asyncio.run(scenario())
+
+
+def test_run_error_marks_error():
+    async def scenario():
+        async def stream(run_id):
+            yield {"type": "RUN_ERROR", "message": "nope"}
+
+        run = await _start(stream)
+        await _collect(run.run_id)
+        assert run.status == "error"
+
+    asyncio.run(scenario())
+
+
+def test_second_live_run_for_same_thread_conflicts():
+    async def scenario():
+        gate = asyncio.Event()
+        run = await _start(_blocked(gate))
+
+        with pytest.raises(RunConflictError):
+            await _start(_finishing)
+
+        gate.set()
+        await _collect(run.run_id)
+        again = await _start(_finishing)
+        assert again.run_id != run.run_id
+        assert manager.for_thread(1)["runId"] == again.run_id
+        await _collect(again.run_id)
+
+    asyncio.run(scenario())
+
+
+def test_abort_cancels_producer_and_marks_interrupted():
+    async def scenario():
+        cleanups = []
+        run = await _start(_blocked(asyncio.Event(), cleanups))
+        subscriber = asyncio.create_task(_collect(run.run_id))
+        await asyncio.sleep(0.01)
+
+        assert await manager.abort(run.run_id) is True
+        assert cleanups == [run.run_id]
+        assert run.status == "interrupted"
+        assert run.finished_at is not None
+        assert [event["seq"] for event in await subscriber] == [1]
+        assert await manager.abort(run.run_id) is False
+        with pytest.raises(RunNotFoundError):
+            await manager.abort("missing")
+
+    asyncio.run(scenario())
+
+
+def test_abort_before_producer_starts_marks_interrupted():
+    async def scenario():
+        run = await _start(_finishing)
+
+        assert await manager.abort(run.run_id) is True
+        assert run.status == "interrupted"
+        assert run.finished_at is not None
+        assert await _collect(run.run_id) == []
+
+    asyncio.run(scenario())
+
+
+def test_shutdown_cancels_all_runs():
+    async def scenario():
+        cleanups = []
+        run = await _start(_blocked(asyncio.Event(), cleanups))
+        subscriber = asyncio.create_task(_collect(run.run_id))
+        await asyncio.sleep(0.01)
+
+        await manager.shutdown()
+
+        assert run.task.done()
+        assert run.status == "interrupted"
+        assert cleanups == [run.run_id]
+        assert manager.get(run.run_id) is None
+        assert len(await subscriber) == 1
+
+    asyncio.run(scenario())
+
+
+def test_expired_terminal_runs_are_reaped():
+    async def scenario():
+        run = await _start(_finishing)
+        await _collect(run.run_id)
+        await run.task
+        manager.list_active()
+        assert manager.get(run.run_id) is run
+
+        expired = datetime.now(UTC) - timedelta(seconds=RECENT_TTL_SECONDS + 1)
+        run.finished_at = expired.isoformat()
+        manager.list_active()
+
+        assert manager.get(run.run_id) is None
+        with pytest.raises(RunNotFoundError):
+            await _collect(run.run_id)
+
+    asyncio.run(scenario())
+
+
+class _FakeConnection:
+    closed = False
+
+    def close(self):
+        self.closed = True
+
+
+def test_with_connection_closes_connection(monkeypatch, tmp_path):
+    conn = _FakeConnection()
+    monkeypatch.setattr(db, "connect_to", lambda path: conn)
+
+    async def make(received):
+        assert received is conn
+        yield {"type": "RUN_STARTED"}
+        raise RuntimeError("boom")
+
+    async def scenario():
+        events = []
+        with pytest.raises(RuntimeError):
+            async for event in run_manager.with_connection(tmp_path / "x.db", make):
+                events.append(event)
+        assert events == [{"type": "RUN_STARTED"}]
+
+    asyncio.run(scenario())
+    assert conn.closed
+
+
+def test_connect_to_initializes_and_configures_connection(tmp_path):
+    conn = db.connect_to(tmp_path / "data" / "app.db")
+    try:
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert conn.execute("SELECT name FROM agents").fetchone()["name"]
+    finally:
+        conn.close()

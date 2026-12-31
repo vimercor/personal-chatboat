@@ -503,13 +503,18 @@ def ensure_initialized(path: Path) -> None:
             _initialized_paths.add(path)
 
 
-def get_db() -> Iterator[sqlite3.Connection]:
-    """FastAPI dependency yielding a connection for one request."""
-    path = _db_path or settings.database_path
+def connect_to(path: Path) -> sqlite3.Connection:
+    """Open a configured connection to *path*; the caller closes it."""
     ensure_initialized(path)
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def get_db() -> Iterator[sqlite3.Connection]:
+    """FastAPI dependency yielding a connection for one request."""
+    conn = connect_to(_db_path or settings.database_path)
     try:
         yield conn
     finally:
