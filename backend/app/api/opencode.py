@@ -1464,6 +1464,13 @@ async def delete_message(
 ) -> None:
     """Delete an OpenCode message and everything after it, remotely and locally."""
     try:
+        opencode_chat.validate_delete_target(conn, thread_id, body.message_id)
+    except OpenCodeThreadNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RevertTargetError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    await run_manager.manager.abort_for_thread(thread_id)
+    try:
         await opencode_chat.delete_from(conn, thread_id, body.message_id)
     except OpenCodeThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

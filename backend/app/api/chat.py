@@ -139,8 +139,15 @@ async def continue_reply(
 
 
 @router.delete("/{message_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_message(message_id: int, thread_id: int, conn: Conn) -> None:
+async def delete_message(message_id: int, thread_id: int, conn: Conn) -> None:
     """Delete a message and everything after it (three-dot menu action)."""
+    try:
+        chat_service.validate_truncate_target(conn, thread_id, message_id)
+    except RedoTargetNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    await run_manager.manager.abort_for_thread(thread_id)
     try:
         chat_service.truncate_from(conn, thread_id, message_id)
     except RedoTargetNotFoundError as exc:

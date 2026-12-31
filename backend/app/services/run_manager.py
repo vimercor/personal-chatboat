@@ -140,6 +140,22 @@ class RunManager:
         await self._cancel(run)
         return True
 
+    async def abort_for_thread(self, thread_id: int) -> None:
+        """Cancel and finalize every live run belonging to *thread_id*."""
+        runs = [
+            run
+            for run in self._runs.values()
+            if run.thread_id == thread_id and run.status == "running" and not run.aborted
+        ]
+        for run in runs:
+            await self._cancel(run)
+
+    def forget_thread(self, thread_id: int) -> None:
+        """Drop every registry entry for a deleted thread."""
+        for run_id, run in list(self._runs.items()):
+            if run.thread_id == thread_id:
+                del self._runs[run_id]
+
     async def _cancel(self, run: Run) -> None:
         run.aborted = True
         run.task.cancel()

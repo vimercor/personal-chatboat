@@ -445,12 +445,10 @@ def resolve_edit_target(
         )
 
 
-def truncate_from(conn: sqlite3.Connection, thread_id: int, message_id: int) -> None:
-    """Delete *message_id* and every message after it in the thread.
-
-    Backs the three-dot menu's Delete action: removing a message truncates the
-    conversation from that point (no branches), consistent with redo/edit.
-    """
+def validate_truncate_target(
+    conn: sqlite3.Connection, thread_id: int, message_id: int
+) -> None:
+    """Raise unless *message_id* can be truncated from this local thread."""
     if is_opencode_thread(conn, thread_id):
         raise ValueError("OpenCode threads cannot be truncated locally.")
     row = conn.execute(
@@ -461,6 +459,15 @@ def truncate_from(conn: sqlite3.Connection, thread_id: int, message_id: int) -> 
         raise RedoTargetNotFoundError(
             f"Message {message_id} does not exist in thread {thread_id}."
         )
+
+
+def truncate_from(conn: sqlite3.Connection, thread_id: int, message_id: int) -> None:
+    """Delete *message_id* and every message after it in the thread.
+
+    Backs the three-dot menu's Delete action: removing a message truncates the
+    conversation from that point (no branches), consistent with redo/edit.
+    """
+    validate_truncate_target(conn, thread_id, message_id)
     conn.execute(
         "DELETE FROM messages WHERE thread_id = ? AND id >= ?", (thread_id, message_id)
     )

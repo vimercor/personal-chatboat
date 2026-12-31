@@ -949,10 +949,10 @@ async def continue_run(
             yield event
 
 
-async def delete_from(
+def validate_delete_target(
     conn: sqlite3.Connection, thread_id: int, message_id: int
-) -> None:
-    """Delete a local message and everything after it, remotely and locally."""
+) -> str | None:
+    """Return the remote message id for *message_id*, or raise before mutation."""
     validate_chat(conn, thread_id)
     row = conn.execute(
         "SELECT id FROM messages WHERE id = ? AND thread_id = ?",
@@ -960,7 +960,14 @@ async def delete_from(
     ).fetchone()
     if row is None:
         raise RevertTargetError("Delete target does not exist in this thread.")
-    remote_id = opencode_state.get_remote_message_id(conn, message_id)
+    return opencode_state.get_remote_message_id(conn, message_id)
+
+
+async def delete_from(
+    conn: sqlite3.Connection, thread_id: int, message_id: int
+) -> None:
+    """Delete a local message and everything after it, remotely and locally."""
+    remote_id = validate_delete_target(conn, thread_id, message_id)
     if remote_id is not None:
         await _revert_remote(conn, thread_id, remote_id)
     conn.execute(

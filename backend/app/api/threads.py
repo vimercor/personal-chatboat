@@ -11,7 +11,7 @@ from app.db import get_db
 from app.models import Message, Thread, ThreadCreate, ThreadFolderUpdate
 from app.providers import opencode
 from app.services import folders as folders_service
-from app.services import opencode_chat, opencode_state
+from app.services import opencode_chat, opencode_state, run_manager
 from app.services import opencode_threads as opencode_threads_service
 from app.services import threads as threads_service
 from app.services.recall import SOURCES
@@ -132,8 +132,10 @@ async def delete_thread(thread_id: int, conn: Conn) -> None:
         threads_service.get_thread(conn, thread_id)
     except ThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    await run_manager.manager.abort_for_thread(thread_id)
     await opencode_threads_service.delete_opencode_session(conn, thread_id)
     threads_service.delete_thread(conn, thread_id)
+    run_manager.manager.forget_thread(thread_id)
     opencode_threads_service.cleanup_system_agent(conn)
 
 

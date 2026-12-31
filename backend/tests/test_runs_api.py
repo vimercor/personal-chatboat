@@ -9,7 +9,12 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from test_opencode import calls, chat_agents  # noqa: F401 - shared OpenCode fakes
+from test_opencode import (  # noqa: F401 - shared OpenCode fakes
+    FakeEventStream,
+    _events,
+    calls,
+    chat_agents,
+)
 
 import app.providers.openrouter as openrouter
 import app.services.chat as chat_service
@@ -480,3 +485,203 @@ def test_compact_route_status_follows_the_compaction_outcome(
     ]
     assert events == ["RUN_STARTED", f"COMPACTION_{outcome.upper()}", "RUN_FINISHED"]
     assert _run_of(client, thread_id)["status"] == expected
+
+
+def test_delete_thread_aborts_active_run_and_forgets_registry(
+    client: TestClient, gate: threading.Event  # noqa: F811
+) -> None:
+    thread_id = _thread(client)
+    _start_local(client, thread_id)
+    run = _run_of(client, thread_id)
+    assert run["status"] == "running"
+    run_obj = run_manager.manager.get(run["runId"])
+    assert run_obj is not None
+
+    response = client.delete(f"/api/threads/{thread_id}")
+
+    assert response.status_code == 204
+    assert run_obj.status == "interrupted"
+    assert client.get("/api/threads").json() == []
+    assert client.get(f"/api/threads/{thread_id}/messages").json() == []
+    assert client.get("/api/runs").json() == {"runs": []}
+    assert _run_of(client, thread_id) is None
+
+
+def test_delete_message_aborts_active_run_before_truncating(
+    client: TestClient, gate: threading.Event  # noqa: F811
+) -> None:
+    thread_id = _thread(client)
+    _start_local(client, thread_id)
+    run = _run_of(client, thread_id)
+    run_obj = run_manager.manager.get(run["runId"])
+    assert run_obj is not None
+    messages = client.get(f"/api/threads/{thread_id}/messages").json()
+    assert [message["role"] for message in messages] == ["user", "assistant"]
+
+    response = client.delete(f"/api/chat/{messages[0]['id']}?thread_id={thread_id}")
+
+    assert response.status_code == 204
+    assert run_obj.status == "interrupted"
+    assert client.get(f"/api/threads/{thread_id}/messages").json() == []
+    assert _run_of(client, thread_id)["status"] == "interrupted"
+
+
+def test_opencode_delete_aborts_active_run_before_remote_revert(
+    client: TestClient,
+    calls: dict,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created = client.post(
+        "/api/opencode/threads", json={"title": "Probe", "agent": "ask-chat"}
+    )
+    assert created.status_code == 201, created.text
+    thread_id = created.json()["id"]
+    calls["transcripts"]["ses_test"] = [
+        {"type": "assistant", "id": "msg_a1"},
+        {"type": "user", "id": "msg_u1"},
+    ]
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Hi!"))
+    )
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread_id, "text": "hello"}
+    ) as response:
+        assert response.status_code == 200
+        "".join(response.iter_text())
+
+    messages = client.get(f"/api/threads/{thread_id}/messages").json()
+    assert [message["role"] for message in messages] == ["user", "assistant"]
+    target_id = messages[0]["id"]
+
+    release = threading.Event()
+
+    class GatedEventStream:
+        async def __aenter__(self):
+            async def gen():
+                data = {"sessionID": "ses_test", "assistantMessageID": "msg_2"}
+                yield {"type": "server.connected", "data": {}}
+                yield {
+                    "type": "session.text.delta",
+                    "data": {**data, "ordinal": 0, "delta": "partial"},
+                }
+                deadline = time.monotonic() + 10
+                while not release.is_set() and time.monotonic() < deadline:
+                    await asyncio.sleep(0.005)
+                yield {"type": "session.execution.succeeded", "data": data}
+
+            return gen()
+
+        async def __aexit__(self, *args) -> bool:
+            return False
+
+    monkeypatch.setattr(opencode, "event_stream", lambda: GatedEventStream())
+    try:
+        _post_and_disconnect(
+            client,
+            "/api/opencode/chat",
+            {"thread_id": thread_id, "text": "again"},
+            "TEXT_MESSAGE_CONTENT",
+        )
+        run = _run_of(client, thread_id)
+        assert run["status"] == "running"
+        run_obj = run_manager.manager.get(run["runId"])
+        assert run_obj is not None
+
+        revert_statuses: list[str] = []
+        original_revert_stage = opencode.revert_stage
+
+        async def recording_revert_stage(session_id: str, message_id: str) -> None:
+            revert_statuses.append(run_obj.status)
+            await original_revert_stage(session_id, message_id)
+
+        monkeypatch.setattr(opencode, "revert_stage", recording_revert_stage)
+
+        response = client.post(
+            f"/api/opencode/chat/{thread_id}/delete",
+            json={"message_id": target_id},
+        )
+
+        assert response.status_code == 204
+        assert run_obj.status == "interrupted"
+        assert revert_statuses == ["interrupted"]
+        assert ("stage", "ses_test", "msg_u1") in calls["reverts"]
+        assert ("commit", "ses_test") in calls["reverts"]
+        assert client.get(f"/api/threads/{thread_id}/messages").json() == []
+    finally:
+        release.set()
+
+
+def test_delete_unknown_message_does_not_abort_active_run(
+    client: TestClient, gate: threading.Event  # noqa: F811
+) -> None:
+    thread_id = _thread(client)
+    _start_local(client, thread_id)
+    run = _run_of(client, thread_id)
+    run_obj = run_manager.manager.get(run["runId"])
+    assert run_obj is not None
+
+    response = client.delete(f"/api/chat/999999?thread_id={thread_id}")
+
+    assert response.status_code == 404
+    assert run_obj.status == "running"
+    assert _run_of(client, thread_id)["status"] == "running"
+    gate.set()
+    _wait_for_status(client, thread_id, "finished")
+
+
+def test_opencode_delete_invalid_target_does_not_abort_active_run(
+    client: TestClient,
+    calls: dict,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created = client.post(
+        "/api/opencode/threads", json={"title": "Probe", "agent": "ask-chat"}
+    )
+    assert created.status_code == 201, created.text
+    thread_id = created.json()["id"]
+    release = threading.Event()
+
+    class GatedEventStream:
+        async def __aenter__(self):
+            async def gen():
+                data = {"sessionID": "ses_test", "assistantMessageID": "msg_1"}
+                yield {"type": "server.connected", "data": {}}
+                yield {
+                    "type": "session.text.delta",
+                    "data": {**data, "ordinal": 0, "delta": "partial"},
+                }
+                deadline = time.monotonic() + 10
+                while not release.is_set() and time.monotonic() < deadline:
+                    await asyncio.sleep(0.005)
+                yield {"type": "session.execution.succeeded", "data": data}
+
+            return gen()
+
+        async def __aexit__(self, *args) -> bool:
+            return False
+
+    monkeypatch.setattr(opencode, "event_stream", lambda: GatedEventStream())
+    try:
+        _post_and_disconnect(
+            client,
+            "/api/opencode/chat",
+            {"thread_id": thread_id, "text": "hello"},
+            "TEXT_MESSAGE_CONTENT",
+        )
+        run = _run_of(client, thread_id)
+        assert run["status"] == "running"
+        run_obj = run_manager.manager.get(run["runId"])
+        assert run_obj is not None
+
+        response = client.post(
+            f"/api/opencode/chat/{thread_id}/delete",
+            json={"message_id": 999999},
+        )
+
+        assert response.status_code == 400
+        assert run_obj.status == "running"
+        assert _run_of(client, thread_id)["status"] == "running"
+        assert client.post(f"/api/runs/{run['runId']}/abort").status_code == 204
+        assert run_obj.status == "interrupted"
+    finally:
+        release.set()

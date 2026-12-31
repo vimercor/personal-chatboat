@@ -223,6 +223,53 @@ def test_expired_terminal_runs_are_reaped():
     asyncio.run(scenario())
 
 
+def test_abort_for_thread_cancels_only_that_threads_running_runs():
+    async def scenario():
+        cleanups = []
+        first = await _start(_blocked(asyncio.Event(), cleanups), thread_id=1)
+        second = await _start(_blocked(asyncio.Event(), cleanups), thread_id=2)
+        await asyncio.sleep(0.01)
+
+        await manager.abort_for_thread(1)
+
+        assert cleanups == [first.run_id]
+        assert first.status == "interrupted"
+        assert second.status == "running"
+        assert manager.get(first.run_id) is first
+        assert manager.get(second.run_id) is second
+
+        # A thread with no runs is a no-op.
+        await manager.abort_for_thread(999)
+        assert second.status == "running"
+
+        await manager.abort_for_thread(2)
+        assert cleanups == [first.run_id, second.run_id]
+        assert second.status == "interrupted"
+
+    asyncio.run(scenario())
+
+
+def test_forget_thread_drops_all_runs_for_that_thread():
+    async def scenario():
+        one = await _start(_finishing, thread_id=1)
+        await _collect(one.run_id)
+        two = await _start(_finishing, thread_id=1)
+        await _collect(two.run_id)
+        other = await _start(_finishing, thread_id=2)
+        await _collect(other.run_id)
+
+        manager.forget_thread(1)
+
+        assert manager.get(one.run_id) is None
+        assert manager.get(two.run_id) is None
+        assert manager.get(other.run_id) is other
+        assert manager.for_thread(1) is None
+        assert manager.for_thread(2) is not None
+        manager.forget_thread(999)
+
+    asyncio.run(scenario())
+
+
 class _FakeConnection:
     closed = False
 
