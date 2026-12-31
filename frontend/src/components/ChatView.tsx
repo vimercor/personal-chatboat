@@ -21,6 +21,7 @@ import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb'
 import { useInlineEdit } from '../hooks/useInlineEdit'
 import { prefersReducedMotion } from '../lib/reducedMotion'
 import { formatRelativeTime } from '../lib/dates'
+import { countLaterMessages, editNoticeText } from '../lib/editNotice'
 import {
   readFavoriteModels,
   toggleFavoriteModel,
@@ -190,7 +191,7 @@ export function ChatView({
   }
 
   // Any user message is editable: the backend drops it and everything after
-  // it, then re-runs with the new text. Rows before the last one warn first.
+  // it, then re-runs with the new text. Rows before the last one show a notice.
   let lastUserIndex = -1
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role === 'user') {
@@ -286,10 +287,9 @@ export function ChatView({
           const showTurnDivider = message.role === 'user' && hasEarlierMessage
           const canRedo = message.role === 'assistant' && isLast && !isStreaming
           const canEdit = message.role === 'user' && !isStreaming
-          const removed = messages.length - index - 1
           const editWarning =
             message.role === 'user' && index < lastUserIndex
-              ? `Editing this message will remove ${removed} later message${removed === 1 ? '' : 's'}. Continue?`
+              ? (editNoticeText(countLaterMessages(messages, index)) ?? undefined)
               : undefined
           const canFork = !isStreaming && message.status !== 'streaming'
           return (

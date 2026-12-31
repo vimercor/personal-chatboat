@@ -22,7 +22,7 @@ export interface MessageRowProps {
   onReply?: (content: string) => void
   /** Deletes this message and everything after it (three-dot menu). */
   onDeleteMessage?: () => void
-  /** Warns before editing truncates later turns; cancel keeps the editor open. */
+  /** Notice shown in the editor when saving will replace later replies. */
   editWarning?: string
   /** Only the last message in the thread is redoable/editable. */
   canRedo: boolean
@@ -251,6 +251,16 @@ export function MessageRow({
           autoFocus
           onChange={(event) => setDraft(event.target.value)}
         />
+        {editWarning && (
+          <p
+            role="note"
+            data-testid="edit-notice"
+            className="text-xs"
+            style={{ color: 'var(--ink-muted)' }}
+          >
+            {editWarning}
+          </p>
+        )}
         <div className="flex justify-end gap-2 text-xs">
           <button
             type="button"
@@ -268,7 +278,6 @@ export function MessageRow({
             style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
             disabled={!draft.trim()}
             onClick={() => {
-              if (editWarning && !window.confirm(editWarning)) return
               setEditing(false)
               onEdit?.(draft.trim())
             }}

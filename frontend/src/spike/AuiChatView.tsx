@@ -21,6 +21,7 @@ import {
   UsageLine,
 } from '../components/ChatView'
 import { useCopy } from '../hooks/useCopy'
+import { countLaterMessages, editNoticeText } from '../lib/editNotice'
 import { prefersReducedMotion } from '../lib/reducedMotion'
 import {
   ChainOfThought,
@@ -243,6 +244,14 @@ function AuiMessage({
   }
 
   if (editing && original) {
+    const notice = isLastUser
+      ? null
+      : editNoticeText(
+          countLaterMessages(
+            chat.messages,
+            chat.messages.findIndex((m) => m.id === original.id),
+          ),
+        )
     return (
       <div
         className="flex w-full max-w-[85%] flex-col gap-2 self-end rounded-[var(--radius-lg)] border px-[var(--space-4)] py-[var(--space-2)]"
@@ -264,6 +273,16 @@ function AuiMessage({
         {enhanceError && (
           <p role="alert" className="text-xs" style={{ color: 'var(--danger)' }}>
             {enhanceError}
+          </p>
+        )}
+        {notice && (
+          <p
+            role="note"
+            data-testid="edit-notice"
+            className="text-xs"
+            style={{ color: 'var(--ink-muted)' }}
+          >
+            {notice}
           </p>
         )}
         <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
@@ -310,14 +329,6 @@ function AuiMessage({
             style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
             disabled={!draft.trim()}
             onClick={() => {
-              if (
-                !isLastUser &&
-                !window.confirm(
-                  'Editing this message will remove the messages after it. Continue?',
-                )
-              ) {
-                return
-              }
               setEditing(false)
               void chat.editMessage(original.id, draft.trim())
             }}

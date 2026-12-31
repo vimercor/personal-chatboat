@@ -487,6 +487,49 @@ describe('AuiChatView editing', () => {
   })
 })
 
+describe('AuiChatView edit notice', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const row = (id: number, role: Message['role'], content: string): Message => ({
+    id,
+    thread_id: 1,
+    role,
+    content,
+    status: 'complete',
+    created_at: '2026-01-01T00:00:00Z',
+  })
+
+  it('shows how many later replies will be replaced and saves without a prompt', () => {
+    const editMessage = vi.fn(async () => {})
+    const confirmSpy = vi.spyOn(window, 'confirm')
+    const messages = [
+      row(1, 'user', 'q1'),
+      row(2, 'assistant', 'r1'),
+      row(3, 'context', 'briefing'),
+      row(4, 'user', 'q2'),
+    ]
+    render(<AuiChatView threadId={1} chat={mockChat({ messages, editMessage })} />)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit message' })[0])
+    expect(screen.getByTestId('edit-notice').textContent).toBe(
+      '2 later replies will be replaced.',
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save & resend' }))
+    expect(editMessage).toHaveBeenCalledWith(1, 'q1')
+    expect(confirmSpy).not.toHaveBeenCalled()
+  })
+
+  it('shows no notice on the last user message', () => {
+    const messages = [row(1, 'user', 'q1'), row(2, 'assistant', 'r1')]
+    render(<AuiChatView threadId={1} chat={mockChat({ messages })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit message' }))
+    expect(screen.getByLabelText('Edit message')).toBeTruthy()
+    expect(screen.queryByTestId('edit-notice')).toBeNull()
+  })
+})
+
 describe('AuiChatView continue', () => {
   const rows = (status: Message['status']): Message[] => [
     { id: 1, thread_id: 1, role: 'user', content: 'hello', status: 'complete', created_at: '2026-01-01T00:00:00Z' },

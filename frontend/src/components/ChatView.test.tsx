@@ -360,40 +360,39 @@ describe('ChatView', () => {
     expect(screen.getByText(/10 in \/ 4 out tokens/)).toBeTruthy()
   })
 
-  it('lets you edit an older user message after confirming truncation', async () => {
+  it('lets you edit an older user message after showing what gets replaced', async () => {
     const user = userEvent.setup()
     const first = u('q1')
     const r1 = a('r1')
+    const briefing = c('briefing')
     const second = u('q2')
     const r2 = a('r2')
     const editMessage = vi.fn().mockResolvedValue(undefined)
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const confirm = vi.spyOn(window, 'confirm')
     render(
       <ChatView
         threadId={9}
         engine="opencode"
-        chat={makeChat([first, r1, second, r2], { editMessage })}
+        chat={makeChat([first, r1, briefing, second, r2], { editMessage })}
       />,
     )
 
     const edits = screen.getAllByRole('button', { name: 'Edit message' })
     expect(edits).toHaveLength(2)
     await user.click(edits[0])
+    expect(screen.getByTestId('edit-notice').textContent).toBe(
+      '3 later replies will be replaced.',
+    )
+    await user.click(screen.getByRole('button', { name: /cancel/i }))
+    expect(editMessage).not.toHaveBeenCalled()
+
+    await user.click(screen.getAllByRole('button', { name: 'Edit message' })[0])
     const box = screen.getByRole('textbox', { name: 'Edit message' })
     await user.clear(box)
     await user.type(box, 'q1 edited')
     await user.click(screen.getByRole('button', { name: /save & resend/i }))
 
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(editMessage).not.toHaveBeenCalled()
-    // Cancelling keeps the editor open with the typed text.
-    expect(
-      (screen.getByRole('textbox', { name: 'Edit message' }) as HTMLTextAreaElement)
-        .value,
-    ).toBe('q1 edited')
-
-    confirm.mockReturnValue(true)
-    await user.click(screen.getByRole('button', { name: /save & resend/i }))
+    expect(confirm).not.toHaveBeenCalled()
     await waitFor(() =>
       expect(editMessage).toHaveBeenCalledWith(first.id, 'q1 edited'),
     )
@@ -446,6 +445,7 @@ describe('ChatView', () => {
     )
 
     await user.click(screen.getByRole('button', { name: 'Edit message' }))
+    expect(screen.queryByTestId('edit-notice')).toBeNull()
     const box = screen.getByRole('textbox', { name: 'Edit message' })
     await user.clear(box)
     await user.type(box, 'q1 edited')

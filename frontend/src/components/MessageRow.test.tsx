@@ -96,6 +96,30 @@ describe('MessageRow', () => {
     expect(screen.queryByRole('textbox')).toBeNull()
   })
 
+  it('test_edit_shows_notice_and_resends_without_confirm', async () => {
+    const onEdit = vi.fn()
+    const confirmSpy = vi.spyOn(window, 'confirm')
+    const user = userEvent.setup()
+    render(
+      <MessageRow
+        message={msg({ role: 'user', content: 'original text' })}
+        canRedo={false}
+        canEdit
+        onEdit={onEdit}
+        editWarning="1 later reply will be replaced."
+      />,
+    )
+    expect(screen.queryByTestId('edit-notice')).toBeNull()
+    await user.click(screen.getByRole('button', { name: /edit message/i }))
+    const notice = screen.getByRole('note')
+    expect(notice.getAttribute('data-testid')).toBe('edit-notice')
+    expect(notice.textContent).toBe('1 later reply will be replaced.')
+
+    await user.click(screen.getByRole('button', { name: /save & resend/i }))
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith('original text')
+    expect(confirmSpy).not.toHaveBeenCalled()
+  })
+
   it('test_edit_cancel_discards_changes', async () => {
     const onEdit = vi.fn()
     const user = userEvent.setup()
