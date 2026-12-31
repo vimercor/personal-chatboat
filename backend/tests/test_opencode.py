@@ -91,6 +91,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
         "created": [],
         "deleted": [],
         "prompts": [],
+        "prompt_skills": [],
         "interrupts": [],
         "permissions": [],
         "forms": [],
@@ -118,8 +119,9 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
     async def fake_delete_session(session_id: str):
         recorded["deleted"].append(session_id)
 
-    async def fake_prompt(session_id: str, text: str):
+    async def fake_prompt(session_id: str, text: str, *, skills=None):
         recorded["prompts"].append((session_id, text))
+        recorded["prompt_skills"].append(skills or [])
 
     async def fake_interrupt(session_id: str):
         recorded["interrupts"].append(session_id)
@@ -1548,6 +1550,78 @@ def test_skill_streams_and_invokes_skill(
     assert "event: RUN_FINISHED" in body
     assert calls["skills"] == [("ses_test", "review")]
     assert calls["prompts"] == []
+
+
+def test_prompt_forwards_skills_when_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict = {}
+
+    async def fake_request(method: str, path: str, **kwargs):
+        captured.update(kwargs.get("json_body") or {})
+        return {}
+
+    monkeypatch.setattr(opencode, "_request", fake_request)
+    asyncio.run(opencode.prompt("ses_test", "check this", skills=["review"]))
+    assert captured == {"text": "check this", "skills": ["review"]}
+    captured.clear()
+    asyncio.run(opencode.prompt("ses_test", "hello"))
+    assert captured == {"text": "hello"}
+
+
+def test_skill_with_text_uses_one_prompt_with_skills(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Done"))
+    )
+    with client.stream(
+        "POST",
+        f"/api/opencode/chat/{thread['id']}/skill",
+        json={"skill_id": "review", "text": "check this"},
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+    assert "event: RUN_FINISHED" in body
+    assert calls["skills"] == []
+    assert calls["prompts"] == [("ses_test", "check this")]
+    assert calls["prompt_skills"] == [["review"]]
+
+
+def test_latest_context_tokens_none_when_compaction_is_newer_than_assistant(
+    client: TestClient, calls: dict
+) -> None:
+    calls["transcripts"]["ses_test"] = [
+        {"type": "compaction", "id": "c1", "tokens": {"input": 999}},
+        {"type": "assistant", "id": "m1", "tokens": {"input": 100}},
+    ]
+    result = asyncio.run(opencode_chat.context_usage("ses_test"))
+    assert result == {"tokens": None, "compacted": True}
+    assert asyncio.run(opencode_chat.latest_context_tokens("ses_test")) is None
+
+
+def test_latest_context_tokens_reads_assistant_after_compaction(
+    client: TestClient, calls: dict
+) -> None:
+    calls["transcripts"]["ses_test"] = [
+        {"type": "assistant", "id": "m2", "tokens": {"input": 30}},
+        {"type": "compaction", "id": "c1", "tokens": {"input": 999}},
+        {"type": "assistant", "id": "m1", "tokens": {"input": 1000}},
+    ]
+    result = asyncio.run(opencode_chat.context_usage("ses_test"))
+    assert result == {"tokens": 30, "compacted": False}
+
+
+def test_state_reports_compacted_context_after_compaction(
+    client: TestClient, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    calls["transcripts"]["ses_test"] = [
+        {"type": "compaction", "id": "c1", "tokens": {"input": 999}},
+        {"type": "assistant", "id": "m1", "tokens": {"input": 100}},
+    ]
+    body = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert body["contextTokens"] is None
+    assert body["contextCompacted"] is True
 
 
 def test_delete_message_reverts_remotely_and_removes_local_rows(
@@ -3596,6 +3670,7 @@ def test_state_exposes_context_tokens_from_latest_assistant(
     ]
     body = client.get(f"/api/threads/{thread['id']}/opencode").json()
     assert body["contextTokens"] == 1200
+    assert body["contextCompacted"] is False
 
 
 def test_state_context_tokens_none_when_transcript_fails(
@@ -3610,6 +3685,7 @@ def test_state_context_tokens_none_when_transcript_fails(
     response = client.get(f"/api/threads/{thread['id']}/opencode")
     assert response.status_code == 200
     assert response.json()["contextTokens"] is None
+    assert response.json()["contextCompacted"] is False
 
 
 def test_latest_context_tokens_ignores_non_int_and_absent_tokens(
@@ -3651,17 +3727,16 @@ def test_state_runs_remote_lookups_concurrently(
             {"status": "completed", "summary": "s", "tokens": {"input": 7}}
         )
 
-    async def fake_latest_context_tokens(session_id: str):
-        return await wait_for_both(42)
+    async def fake_context_usage(session_id: str):
+        return await wait_for_both({"tokens": 42, "compacted": False})
 
     monkeypatch.setattr(opencode, "latest_compaction", fake_compaction)
-    monkeypatch.setattr(
-        opencode_chat, "latest_context_tokens", fake_latest_context_tokens
-    )
+    monkeypatch.setattr(opencode_chat, "context_usage", fake_context_usage)
 
     body = client.get(f"/api/threads/{thread['id']}/opencode").json()
     assert body["compaction"]["before_tokens"] == 7
     assert body["contextTokens"] == 42
+    assert body["contextCompacted"] is False
 
 
 def test_state_times_out_slow_remote_lookups(
@@ -3681,3 +3756,4 @@ def test_state_times_out_slow_remote_lookups(
     body = response.json()
     assert body["compaction"] is None
     assert body["contextTokens"] is None
+    assert body["contextCompacted"] is False

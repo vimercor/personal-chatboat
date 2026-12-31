@@ -280,9 +280,10 @@ class OpenCodeCommandRequest(pydantic.BaseModel):
 
 
 class OpenCodeSkillRequest(pydantic.BaseModel):
-    """Activate a registered skill in an OpenCode session."""
+    """Activate a registered skill in an OpenCode session, with optional text."""
 
     skill_id: str
+    text: str = ""
 
 
 class OpenCodeDeleteRequest(pydantic.BaseModel):
@@ -1358,7 +1359,11 @@ async def run_skill(
 
     async def stream() -> AsyncIterator[str]:
         async for event in opencode_chat.stream_run(
-            conn, thread_id, f"Skill: {skill_id}", skill_id=skill_id
+            conn,
+            thread_id,
+            f"Skill: {skill_id}",
+            skill_id=skill_id,
+            skill_text=body.text,
         ):
             yield sse_event(event)
 

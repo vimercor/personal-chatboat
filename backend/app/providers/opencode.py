@@ -176,9 +176,14 @@ async def create_session(
     return session
 
 
-async def prompt(session_id: str, text: str) -> None:
-    """Queue a user prompt on an existing session."""
-    await _request("POST", f"/api/session/{session_id}/prompt", json_body={"text": text})
+async def prompt(
+    session_id: str, text: str, *, skills: list[str] | None = None
+) -> None:
+    """Queue a user prompt on an existing session, optionally with skills."""
+    body: dict[str, Any] = {"text": text}
+    if skills:
+        body["skills"] = skills
+    await _request("POST", f"/api/session/{session_id}/prompt", json_body=body)
 
 
 async def interrupt(session_id: str) -> None:

@@ -181,20 +181,28 @@ def _token_count(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-async def latest_context_tokens(session_id: str) -> int | None:
-    """Return context tokens occupied by the newest assistant message.
+async def context_usage(session_id: str) -> dict[str, Any]:
+    """Return context token usage and whether a compaction awaits a reply.
 
-    The transcript is newest-first. Context occupancy sums the uncached input
-    with cache reads and writes; the reply's output tokens do not count.
-    Missing or non-int values count as zero; the whole value is ``None`` when
-    no assistant message carries tokens or the transcript cannot be read.
+    The transcript is newest-first. When a compaction item is newer than any
+    assistant message carrying tokens, context occupancy is unknown until the
+    next assistant reply: ``{"tokens": None, "compacted": True}``. Otherwise
+    the first assistant message with token counts wins, summing uncached input
+    with cache reads and writes (output does not count). Missing or non-int
+    values count as zero; no assistant / transcript failure yields
+    ``{"tokens": None, "compacted": False}``.
     """
     try:
         items = await opencode.transcript(session_id)
     except opencode.OpenCodeError:
-        return None
+        return {"tokens": None, "compacted": False}
     for item in items:
-        if not isinstance(item, dict) or item.get("type") != "assistant":
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        if kind == "compaction":
+            return {"tokens": None, "compacted": True}
+        if kind != "assistant":
             continue
         tokens = item.get("tokens")
         if not isinstance(tokens, dict):
@@ -202,12 +210,20 @@ async def latest_context_tokens(session_id: str) -> int | None:
         cache = tokens.get("cache")
         if not isinstance(cache, dict):
             cache = {}
-        return (
-            _token_count(tokens.get("input"))
-            + _token_count(cache.get("read"))
-            + _token_count(cache.get("write"))
-        )
-    return None
+        return {
+            "tokens": (
+                _token_count(tokens.get("input"))
+                + _token_count(cache.get("read"))
+                + _token_count(cache.get("write"))
+            ),
+            "compacted": False,
+        }
+    return {"tokens": None, "compacted": False}
+
+
+async def latest_context_tokens(session_id: str) -> int | None:
+    """Return context tokens occupied by the newest assistant message."""
+    return (await context_usage(session_id))["tokens"]
 
 
 async def _reconcile(
@@ -253,12 +269,14 @@ async def stream_run(
     command: str | None = None,
     command_text: str | None = None,
     skill_id: str | None = None,
+    skill_text: str = "",
 ) -> AsyncIterator[dict]:
     """Yield app SSE events while an OpenCode session answers *user_text*.
 
     When *existing_user_id* is given, the user row already exists (a redo
     replay) and is reused instead of inserting a new one. *command* runs a
-    slash command instead of a plain prompt; *skill_id* activates a skill.
+    slash command instead of a plain prompt; *skill_id* activates a skill,
+    sending *skill_text* as one prompt with that skill when non-empty.
     """
     mapping = validate_run(conn, thread_id, user_text)
     session_id = str(mapping["session_id"])
@@ -308,7 +326,9 @@ async def stream_run(
 
     try:
         async with opencode_bus.subscribe(session_id) as events:
-            if skill_id:
+            if skill_id and skill_text.strip():
+                await opencode.prompt(session_id, skill_text, skills=[skill_id])
+            elif skill_id:
                 await opencode.invoke_skill(session_id, skill_id)
             elif command:
                 await opencode.send_command(

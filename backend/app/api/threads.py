@@ -87,8 +87,8 @@ async def get_opencode_state(thread_id: int, conn: Conn) -> dict:
             return None
         return opencode_chat.public_compaction(item) if item is not None else None
 
-    async def latest_context_tokens() -> int | None:
-        return await opencode_chat.latest_context_tokens(session_id)
+    async def context_usage() -> dict:
+        return await opencode_chat.context_usage(session_id)
 
     # Run both remote lookups concurrently under one shared short budget so a
     # slow server cannot stack their waits: state still renders with the
@@ -97,20 +97,23 @@ async def get_opencode_state(thread_id: int, conn: Conn) -> dict:
         results = await asyncio.wait_for(
             asyncio.gather(
                 latest_compaction(),
-                latest_context_tokens(),
+                context_usage(),
                 return_exceptions=True,
             ),
             timeout=_STATE_REMOTE_TIMEOUT_SECONDS,
         )
     except TimeoutError:
         results = [None, None]
-    compaction_result, tokens_result = results
+    compaction_result, usage_result = results
     compaction = compaction_result if isinstance(compaction_result, dict) else None
+    usage = usage_result if isinstance(usage_result, dict) else {}
+    raw_tokens = usage.get("tokens")
     context_tokens = (
-        tokens_result
-        if isinstance(tokens_result, int) and not isinstance(tokens_result, bool)
+        raw_tokens
+        if isinstance(raw_tokens, int) and not isinstance(raw_tokens, bool)
         else None
     )
+    context_compacted = bool(usage.get("compacted"))
     return {
         "tool_calls": opencode_state.list_tool_calls(conn, thread_id),
         "permissions": opencode_state.list_permissions(conn, thread_id),
@@ -118,6 +121,7 @@ async def get_opencode_state(thread_id: int, conn: Conn) -> dict:
         "usage": opencode_state.get_usage(conn, thread_id),
         "compaction": compaction,
         "contextTokens": context_tokens,
+        "contextCompacted": context_compacted,
     }
 
 
