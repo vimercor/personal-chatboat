@@ -1097,3 +1097,54 @@ describe('ChatView day separators', () => {
     ).toBeTruthy()
   })
 })
+
+describe('ChatView conversation map', () => {
+  it('renders the turn rail for two or more user turns and jumps to the clicked turn', () => {
+    const original = HTMLElement.prototype.scrollIntoView
+    const seen: HTMLElement[] = []
+    const scrollIntoView = vi.fn(function (this: HTMLElement) {
+      seen.push(this)
+    })
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement['scrollIntoView']
+    try {
+      const first = u('first question')
+      const reply = a('first reply')
+      const second = u('second question')
+      const secondReply = a('second reply')
+      render(
+        <ChatView
+          threadId={9}
+          chat={makeChat([first, reply, second, secondReply])}
+        />,
+      )
+
+      const nav = screen.getByRole('navigation', { name: 'Conversation map' })
+      expect(nav).toBeTruthy()
+      expect(within(nav).getAllByRole('button')).toHaveLength(2)
+
+      fireEvent.click(
+        within(nav).getByRole('button', {
+          name: 'Jump to turn 2: second question',
+        }),
+      )
+
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        block: 'start',
+        behavior: 'smooth',
+      })
+      expect(seen[0]).toBe(
+        document.querySelector(`[data-message-id="${second.id}"]`),
+      )
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original
+    }
+  })
+
+  it('hides the conversation map for a single user turn', () => {
+    render(
+      <ChatView threadId={9} chat={makeChat([u('only question'), a('reply')])} />,
+    )
+    expect(screen.queryByTestId('conversation-map')).toBeNull()
+  })
+})

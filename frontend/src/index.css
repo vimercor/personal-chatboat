@@ -574,7 +574,8 @@ body {
   }
   .msg-menu-trigger,
   .msg-actions,
-  .codeblock-copy {
+  .codeblock-copy,
+  .conversation-map-tick {
     transition: none;
   }
   .card {

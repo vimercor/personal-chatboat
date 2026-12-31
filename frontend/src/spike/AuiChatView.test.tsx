@@ -847,3 +847,97 @@ describe('AuiChatView day separators', () => {
     expect(today.nextElementSibling?.textContent).toContain('message 3')
   })
 })
+
+describe('AuiChatView conversation map', () => {
+  it('renders the turn rail for two or more user turns and jumps to the clicked turn', () => {
+    const original = HTMLElement.prototype.scrollIntoView
+    const seen: HTMLElement[] = []
+    const scrollIntoView = vi.fn(function (this: HTMLElement) {
+      seen.push(this)
+    })
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement['scrollIntoView']
+    try {
+      const chat = mockChat({
+        messages: [
+          {
+            id: 1,
+            thread_id: 1,
+            role: 'user',
+            content: 'first question',
+            status: 'complete',
+            created_at: '2026-01-01T00:00:00Z',
+          },
+          {
+            id: 2,
+            thread_id: 1,
+            role: 'assistant',
+            content: 'first reply',
+            status: 'complete',
+            created_at: '2026-01-01T00:00:01Z',
+          },
+          {
+            id: 3,
+            thread_id: 1,
+            role: 'user',
+            content: 'second question',
+            status: 'complete',
+            created_at: '2026-01-01T00:00:02Z',
+          },
+          {
+            id: 4,
+            thread_id: 1,
+            role: 'assistant',
+            content: 'second reply',
+            status: 'complete',
+            created_at: '2026-01-01T00:00:03Z',
+          },
+        ],
+      })
+      render(<AuiChatView threadId={1} chat={chat} />)
+
+      const nav = screen.getByRole('navigation', { name: 'Conversation map' })
+      expect(nav).toBeTruthy()
+      expect(within(nav).getAllByRole('button')).toHaveLength(2)
+
+      fireEvent.click(
+        within(nav).getByRole('button', {
+          name: 'Jump to turn 2: second question',
+        }),
+      )
+
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        block: 'start',
+        behavior: 'smooth',
+      })
+      expect(seen[0]).toBe(document.querySelector('[data-message-id="3"]'))
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original
+    }
+  })
+
+  it('hides the conversation map for a single user turn', () => {
+    const chat = mockChat({
+      messages: [
+        {
+          id: 1,
+          thread_id: 1,
+          role: 'user',
+          content: 'only question',
+          status: 'complete',
+          created_at: '2026-01-01T00:00:00Z',
+        },
+        {
+          id: 2,
+          thread_id: 1,
+          role: 'assistant',
+          content: 'reply',
+          status: 'complete',
+          created_at: '2026-01-01T00:00:01Z',
+        },
+      ],
+    })
+    render(<AuiChatView threadId={1} chat={chat} />)
+    expect(screen.queryByTestId('conversation-map')).toBeNull()
+  })
+})

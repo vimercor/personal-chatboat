@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   AssistantRuntimeProvider,
   MessagePrimitive,
@@ -14,6 +14,7 @@ import type {
 } from '@assistant-ui/react'
 import { enhancePrompt } from '../api/chat'
 import type { UseChatResult } from '../hooks/useChat'
+import { ConversationMap } from '../components/ConversationMap'
 import { DaySeparator } from '../components/DaySeparator'
 import { EmptyThreadState } from '../components/EmptyThreadState'
 import { ErrorBanner } from '../components/ErrorBanner'
@@ -22,6 +23,7 @@ import {
   CompactionBlock,
   UsageLine,
 } from '../components/ChatView'
+import { useConversationMap } from '../hooks/useConversationMap'
 import { useCopy } from '../hooks/useCopy'
 import { useStickyScroll } from '../hooks/useStickyScroll'
 import { dayKey } from '../lib/dates'
@@ -64,6 +66,8 @@ export interface AuiChatViewProps {
   onToggleEditor?: () => void
   paneMenu?: React.ReactNode
 }
+
+const EMPTY_MESSAGES: Message[] = []
 
 /** Coalesce adjacent reasoning and tool calls into one chain-of-thought group. */
 const groupThoughtBy = groupPartByType({
@@ -548,6 +552,20 @@ export function AuiChatView({
   paneMenu,
 }: AuiChatViewProps) {
   const rootRef = useRef<HTMLDivElement>(null)
+  const mapScrollRef = useRef<HTMLElement | null>(null)
+  const hasChat = Boolean(chat)
+  // ThreadPrimitive renders the viewport inside this root; grab its scroll
+  // element after commit (layout effects run before the map hook's effects).
+  useLayoutEffect(() => {
+    mapScrollRef.current =
+      rootRef.current?.querySelector<HTMLElement>('[data-testid="chat-scroll"]') ??
+      null
+  }, [threadId, hasChat])
+  const {
+    turns: mapTurns,
+    activeMessageId: mapActiveMessageId,
+    jumpToMessage: jumpToMapMessage,
+  } = useConversationMap(mapScrollRef, chat ? chat.messages : EMPTY_MESSAGES)
   const [quote, setQuote] = useState<{
     text: string
     top: number
@@ -821,6 +839,11 @@ export function AuiChatView({
           </ThreadPrimitive.Viewport>
         </ThreadPrimitive.Root>
       </AssistantRuntimeProvider>
+      <ConversationMap
+        turns={mapTurns}
+        activeMessageId={mapActiveMessageId}
+        onJump={jumpToMapMessage}
+      />
       <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
         <FormRenderer
           forms={chat.forms}

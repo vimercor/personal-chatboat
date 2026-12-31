@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
+import { ConversationMap } from './ConversationMap'
 import { CostMeter } from './CostMeter'
 import { DaySeparator } from './DaySeparator'
 import { EmptyThreadState } from './EmptyThreadState'
@@ -20,6 +21,7 @@ import type { Compaction, Message, Usage } from '../types'
 import { MessageRow } from './MessageRow'
 import { ThinkingBlock } from './ThinkingBlock'
 import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb'
+import { useConversationMap } from '../hooks/useConversationMap'
 import { useInlineEdit } from '../hooks/useInlineEdit'
 import { useStickyScroll } from '../hooks/useStickyScroll'
 import { dayKey, formatRelativeTime } from '../lib/dates'
@@ -123,6 +125,11 @@ export function ChatView({
     threadId,
     `${messages.length}:${last?.content.length ?? 0}:${last?.status ?? ''}:${reasoning.length}`,
   )
+  const {
+    turns: mapTurns,
+    activeMessageId: mapActiveMessageId,
+    jumpToMessage: jumpToMapMessage,
+  } = useConversationMap(scrollRef, messages)
   const [announcement, setAnnouncement] = useState('')
   const wasStreaming = useRef(false)
 
@@ -319,6 +326,11 @@ export function ChatView({
         )}
         </div>
       </div>
+      <ConversationMap
+        turns={mapTurns}
+        activeMessageId={mapActiveMessageId}
+        onJump={jumpToMapMessage}
+      />
       {!isNearBottom && (
         <button
           type="button"
