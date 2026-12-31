@@ -181,6 +181,7 @@ function AuiMessage({
   chat,
   agentName,
   canRedo,
+  isLastMessage,
   isLastUser,
   streaming,
   onForkThread,
@@ -192,6 +193,7 @@ function AuiMessage({
   chat: UseChatResult
   agentName?: string
   canRedo: boolean
+  isLastMessage: boolean
   isLastUser: boolean
   streaming: boolean
   onForkThread?: (messageId: number) => void | Promise<void>
@@ -209,6 +211,7 @@ function AuiMessage({
   const canEdit = original !== undefined && isUser && !busy
   const canFork = original !== undefined && !busy
   const canDelete = original !== undefined && !busy
+  const canContinue = isLastMessage && !busy
 
   function updateDraft(value: string) {
     draftRef.current = value
@@ -401,7 +404,7 @@ function AuiMessage({
               ↻ Redo
             </button>
           )}
-          {original.role === 'assistant' && original.status === 'interrupted' && !busy && (
+          {original.role === 'assistant' && original.status === 'interrupted' && canContinue && (
             <button
               type="button"
               aria-label="Continue response"
@@ -657,6 +660,7 @@ export function AuiChatView({
                     <AuiMessage
                       message={message}
                       original={original}
+                      isLastMessage={original !== undefined && original.id === visibleMessages.at(-1)?.id}
                       chat={chat}
                       agentName={agentName}
                       canRedo={canRedo}

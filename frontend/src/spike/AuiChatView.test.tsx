@@ -502,6 +502,20 @@ describe('AuiChatView continue', () => {
     expect(screen.queryByRole('button', { name: 'Continue response' })).toBeNull()
   })
 
+  const trailing = (role: 'user' | 'context'): Message => (
+    { id: 3, thread_id: 1, role, content: 'next', status: 'complete', created_at: '2026-01-01T00:00:02Z' }
+  )
+
+  it('hides Continue on an interrupted reply that is not last', () => {
+    render(<AuiChatView threadId={1} chat={mockChat({ messages: [...rows('interrupted'), trailing('user')] })} />)
+    expect(screen.queryByRole('button', { name: 'Continue response' })).toBeNull()
+  })
+
+  it('keeps Continue when only a briefing follows the interrupted reply', () => {
+    render(<AuiChatView threadId={1} chat={mockChat({ messages: [...rows('interrupted'), trailing('context')] })} />)
+    expect(screen.getByRole('button', { name: 'Continue response' })).toBeTruthy()
+  })
+
   it('hides Continue while the chat is streaming', () => {
     render(<AuiChatView threadId={1} chat={mockChat({ messages: rows('interrupted'), isStreaming: true })} />)
     expect(screen.queryByRole('button', { name: 'Continue response' })).toBeNull()

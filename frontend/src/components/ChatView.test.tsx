@@ -864,6 +864,16 @@ describe('ChatView continue', () => {
     expect(chat.continueMessage).toHaveBeenCalledWith(messages[1].id)
   })
 
+  it('hides Continue on an interrupted reply that is not last', () => {
+    render(<ChatView threadId={9} chat={makeChat([...interrupted(), u('q2')])} />)
+    expect(screen.queryByRole('button', { name })).toBeNull()
+  })
+
+  it('keeps Continue when only a briefing follows the interrupted reply', () => {
+    render(<ChatView threadId={9} chat={makeChat([...interrupted(), c('briefing')])} />)
+    expect(screen.getByRole('button', { name })).toBeTruthy()
+  })
+
   it('hides Continue while streaming', () => {
     render(<ChatView threadId={9} chat={makeChat(interrupted(), { isStreaming: true })} />)
     expect(screen.queryByRole('button', { name })).toBeNull()
