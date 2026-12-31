@@ -4,6 +4,7 @@ import { render, screen, waitFor, cleanup, fireEvent, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import { Composer } from './Composer'
 import { enhancePrompt } from '../api/chat'
+import { writePrompts } from '../lib/promptLibrary'
 import type { Agent } from '../types'
 
 vi.mock('../api/chat', () => ({
@@ -626,5 +627,122 @@ describe('Composer slash menu', () => {
   it('does not open when no slash items are supplied', async () => {
     setup({ draft: '/' })
     expect(screen.queryByRole('listbox', { name: 'Slash commands' })).toBeNull()
+  })
+})
+
+function PromptHarness({
+  initialDraft = '',
+  onSend = vi.fn(),
+}: {
+  initialDraft?: string
+  onSend?: (text: string) => void
+}) {
+  const [draft, setDraft] = useState(initialDraft)
+  return (
+    <Composer
+      draft={draft}
+      onDraftChange={setDraft}
+      onSend={onSend}
+      agent={agent}
+      onAgentClick={() => undefined}
+      disabled={false}
+    />
+  )
+}
+
+describe('Composer prompt library', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it('saves the current draft as a prompt and inserts it later', async () => {
+    render(<PromptHarness initialDraft="Explain this code" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Prompts' }))
+    await userEvent.type(screen.getByLabelText('Prompt title'), 'Explain')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(screen.getByRole('button', { name: 'Explain' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Explain' }))
+    expect(
+      (screen.getByLabelText('Message draft') as HTMLTextAreaElement).value,
+    ).toBe('Explain this code\n\nExplain this code')
+    expect(screen.queryByLabelText('Prompt title')).toBeNull()
+  })
+
+  it('disables Save when the title or draft is blank', async () => {
+    render(<PromptHarness />)
+    await userEvent.click(screen.getByRole('button', { name: 'Prompts' }))
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    await userEvent.type(screen.getByLabelText('Prompt title'), 'Empty')
+    expect(save.disabled).toBe(true)
+    cleanup()
+    render(<PromptHarness initialDraft="Some text" />)
+    await userEvent.click(screen.getByRole('button', { name: 'Prompts' }))
+    const save2 = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement
+    expect(save2.disabled).toBe(true)
+    await userEvent.type(screen.getByLabelText('Prompt title'), 'Some')
+    expect(save2.disabled).toBe(false)
+  })
+
+  it('asks for variables before inserting and inserts nothing until all are filled', async () => {
+    writePrompts([{ id: 'p1', title: 'Fix bug', body: 'Fix {{file}} in {{repo}}' }])
+    const onSend = vi.fn()
+    render(<PromptHarness onSend={onSend} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Prompts' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fix bug' }))
+    const insert = screen.getByRole('button', {
+      name: 'Insert prompt',
+    }) as HTMLButtonElement
+    expect(insert.disabled).toBe(true)
+    await userEvent.type(screen.getByLabelText('Value for file'), 'app.ts')
+    expect(insert.disabled).toBe(true)
+    await userEvent.type(screen.getByLabelText('Value for repo'), 'chatbot')
+    expect(insert.disabled).toBe(false)
+    await userEvent.click(insert)
+    expect(
+      (screen.getByLabelText('Message draft') as HTMLTextAreaElement).value,
+    ).toBe('Fix app.ts in chatbot')
+    expect(onSend).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(screen.getByLabelText('Message draft'))
+    expect(screen.queryByRole('button', { name: 'Insert prompt' })).toBeNull()
+  })
+
+  it('returns to the list from the variable form with Cancel', async () => {
+    writePrompts([{ id: 'p1', title: 'Fix bug', body: 'Fix {{file}}' }])
+    render(<PromptHarness />)
+    await userEvent.click(screen.getByRole('button', { name: 'Prompts' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Fix bug' }))
+    expect(screen.getByLabelText('Value for file')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('Value for file')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Fix bug' })).toBeTruthy()
+  })
+
+  it('edits and deletes saved prompts and closes on Escape', async () => {
+    writePrompts([{ id: 'p1', title: 'Old', body: 'Old body' }])
+    render(<PromptHarness />)
+    await userEvent.click(screen.getByRole('button', { name: 'Prompts' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Edit prompt Old' }))
+    const title = screen.getByLabelText('Prompt title') as HTMLInputElement
+    expect(title.value).toBe('Old')
+    expect((screen.getByLabelText('Prompt body') as HTMLTextAreaElement).value).toBe(
+      'Old body',
+    )
+    await userEvent.clear(title)
+    await userEvent.type(title, 'New')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(screen.getByRole('button', { name: 'New' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete prompt New' }))
+    expect(screen.queryByRole('button', { name: 'New' })).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByLabelText('Prompt title')).toBeNull()
+  })
+
+  it('closes the prompt menu on outside click', async () => {
+    render(<PromptHarness />)
+    await userEvent.click(screen.getByRole('button', { name: 'Prompts' }))
+    expect(screen.getByLabelText('Prompt title')).toBeTruthy()
+    await userEvent.click(document.body)
+    expect(screen.queryByLabelText('Prompt title')).toBeNull()
   })
 })

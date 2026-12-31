@@ -5,6 +5,17 @@ import type { Agent } from '../types'
 import { ContextRing } from './ContextRing'
 import type { ContextSegment } from './ContextRing'
 import { ArrowUpIcon, SquareIcon } from './icons'
+import {
+  applyPromptDraft,
+  deletePrompt,
+  extractTemplateVariables,
+  newPromptId,
+  readPrompts,
+  renderTemplate,
+  upsertPrompt,
+  writePrompts,
+} from '../lib/promptLibrary'
+import type { PromptTemplate } from '../lib/promptLibrary'
 
 export interface SlashItem {
   kind: 'command' | 'skill'
@@ -99,6 +110,14 @@ export function Composer({
   const [slashDismissedFor, setSlashDismissedFor] = useState<string | null>(null)
   const [restoredDismissed, setRestoredDismissed] = useState(false)
   const [historyIndex, setHistoryIndex] = useState<number | null>(null)
+  const [promptMenuOpen, setPromptMenuOpen] = useState(false)
+  const [prompts, setPrompts] = useState<PromptTemplate[]>([])
+  const [promptTitle, setPromptTitle] = useState('')
+  const [promptBody, setPromptBody] = useState('')
+  const [editingPromptId, setEditingPromptId] = useState<string | null>(null)
+  const [variablePrompt, setVariablePrompt] = useState<PromptTemplate | null>(null)
+  const [variableValues, setVariableValues] = useState<Record<string, string>>({})
+  const promptMenuRef = useRef<HTMLDivElement>(null)
   const historyDraftRef = useRef('')
   /** Latest draft, so the async enhance resolution can detect mid-flight edits. */
   const draftRef = useRef(draft)
@@ -274,6 +293,106 @@ export function Composer({
     caretToEndRef.current = true
     textareaRef.current?.focus()
   }
+
+  function resetPromptForm() {
+    setPromptTitle('')
+    setPromptBody('')
+    setEditingPromptId(null)
+  }
+
+  function openPromptMenu() {
+    setPrompts(readPrompts())
+    setVariablePrompt(null)
+    setVariableValues({})
+    resetPromptForm()
+    setPromptMenuOpen(true)
+  }
+
+  function closePromptMenu() {
+    setPromptMenuOpen(false)
+    setVariablePrompt(null)
+    setVariableValues({})
+    resetPromptForm()
+  }
+
+  function insertRenderedPrompt(rendered: string) {
+    onDraftChange(applyPromptDraft(draftRef.current, rendered))
+    setHistoryIndex(null)
+    closePromptMenu()
+    caretToEndRef.current = true
+    textareaRef.current?.focus()
+  }
+
+  function choosePrompt(template: PromptTemplate) {
+    const variables = extractTemplateVariables(template.body)
+    if (variables.length === 0) {
+      insertRenderedPrompt(renderTemplate(template.body, {}))
+      return
+    }
+    setVariablePrompt(template)
+    setVariableValues(Object.fromEntries(variables.map((name) => [name, ''])))
+  }
+
+  function savePrompt() {
+    const title = promptTitle.trim()
+    if (editingPromptId) {
+      const body = promptBody.trim()
+      if (!title || !body) return
+      const next = upsertPrompt(prompts, { id: editingPromptId, title, body })
+      setPrompts(next)
+      writePrompts(next)
+      resetPromptForm()
+      return
+    }
+    if (!title || draft.trim() === '') return
+    const next = upsertPrompt(prompts, {
+      id: newPromptId(),
+      title,
+      body: draft,
+    })
+    setPrompts(next)
+    writePrompts(next)
+    resetPromptForm()
+  }
+
+  function startEditPrompt(template: PromptTemplate) {
+    setEditingPromptId(template.id)
+    setPromptTitle(template.title)
+    setPromptBody(template.body)
+    setVariablePrompt(null)
+  }
+
+  function removePrompt(id: string) {
+    const next = deletePrompt(prompts, id)
+    setPrompts(next)
+    writePrompts(next)
+    if (editingPromptId === id) resetPromptForm()
+    if (variablePrompt?.id === id) {
+      setVariablePrompt(null)
+      setVariableValues({})
+    }
+  }
+
+  useEffect(() => {
+    if (!promptMenuOpen) return
+    function handleDocumentKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        closePromptMenu()
+      }
+    }
+    function handleDocumentMouseDown(event: MouseEvent) {
+      const target = event.target as Node | null
+      if (target && promptMenuRef.current?.contains(target)) return
+      closePromptMenu()
+    }
+    document.addEventListener('keydown', handleDocumentKeyDown)
+    document.addEventListener('mousedown', handleDocumentMouseDown)
+    return () => {
+      document.removeEventListener('keydown', handleDocumentKeyDown)
+      document.removeEventListener('mousedown', handleDocumentMouseDown)
+    }
+  })
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (slashOpen) {
@@ -581,6 +700,233 @@ export function Composer({
       )}
       <div className="mt-[var(--space-2)] flex items-end justify-between gap-[var(--space-2)]">
         <div className="flex min-w-0 flex-wrap items-center gap-[var(--space-2)]">
+          <div ref={promptMenuRef} className="relative">
+            <button
+              type="button"
+              aria-label="Prompts"
+              title="Prompts"
+              className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
+              style={{
+                backgroundColor: promptMenuOpen
+                  ? 'var(--accent-soft)'
+                  : 'transparent',
+                color: promptMenuOpen ? 'var(--accent)' : 'var(--ink-muted)',
+              }}
+              onClick={() =>
+                promptMenuOpen ? closePromptMenu() : openPromptMenu()
+              }
+            >
+              Prompts
+            </button>
+            {promptMenuOpen && (
+              <div
+                className="absolute bottom-full left-0 z-30 mb-[var(--space-1)] max-h-[360px] w-[280px] overflow-y-auto rounded-[var(--radius-md)] border p-[var(--space-2)] shadow-lg"
+                style={{
+                  borderColor: 'var(--edge)',
+                  backgroundColor: 'var(--surface)',
+                  boxShadow: '0 8px 24px var(--shadow)',
+                }}
+                role="dialog"
+                aria-label="Prompt library"
+              >
+                {variablePrompt ? (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      const variables = extractTemplateVariables(
+                        variablePrompt.body,
+                      )
+                      if (
+                        variables.some(
+                          (name) => (variableValues[name] ?? '').trim() === '',
+                        )
+                      ) {
+                        return
+                      }
+                      insertRenderedPrompt(
+                        renderTemplate(variablePrompt.body, variableValues),
+                      )
+                    }}
+                  >
+                    <div
+                      role="heading"
+                      aria-level={3}
+                      className="mb-[var(--space-1)] text-xs font-medium uppercase"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      {variablePrompt.title}
+                    </div>
+                    {extractTemplateVariables(variablePrompt.body).map(
+                      (name) => (
+                        <label
+                          key={name}
+                          className="mb-[var(--space-2)] block text-xs"
+                          style={{ color: 'var(--ink-muted)' }}
+                        >
+                          <span>{name}</span>
+                          <input
+                            type="text"
+                            aria-label={`Value for ${name}`}
+                            className="mt-[var(--space-1)] w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none"
+                            style={{
+                              borderColor: 'var(--edge)',
+                              backgroundColor: 'var(--surface)',
+                              color: 'var(--ink)',
+                            }}
+                            value={variableValues[name] ?? ''}
+                            onChange={(event) =>
+                              setVariableValues((values) => ({
+                                ...values,
+                                [name]: event.target.value,
+                              }))
+                            }
+                          />
+                        </label>
+                      ),
+                    )}
+                    <div className="flex items-center justify-end gap-[var(--space-2)]">
+                      <button
+                        type="button"
+                        className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
+                        style={{ color: 'var(--ink-muted)' }}
+                        onClick={() => {
+                          setVariablePrompt(null)
+                          setVariableValues({})
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="shell-button text-xs disabled:cursor-not-allowed disabled:opacity-40"
+                        style={{ color: 'var(--accent)' }}
+                        disabled={extractTemplateVariables(
+                          variablePrompt.body,
+                        ).some(
+                          (name) =>
+                            (variableValues[name] ?? '').trim() === '',
+                        )}
+                      >
+                        Insert prompt
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <>
+                    {prompts.length > 0 && (
+                      <div
+                        className="mb-[var(--space-2)]"
+                        role="group"
+                        aria-label="Saved prompts"
+                      >
+                        {prompts.map((template) => (
+                          <div
+                            key={template.id}
+                            className="flex items-center gap-[var(--space-1)]"
+                          >
+                            <button
+                              type="button"
+                              className="min-w-0 flex-1 truncate rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                              style={{ color: 'var(--ink)' }}
+                              onClick={() => choosePrompt(template)}
+                            >
+                              {template.title}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Edit prompt ${template.title}`}
+                              className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-xs"
+                              style={{ color: 'var(--ink-muted)' }}
+                              onClick={() => startEditPrompt(template)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Delete prompt ${template.title}`}
+                              className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-xs"
+                              style={{ color: 'var(--ink-muted)' }}
+                              onClick={() => removePrompt(template.id)}
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div
+                      className="border-t pt-[var(--space-2)]"
+                      style={{ borderColor: 'var(--edge)' }}
+                    >
+                      <div
+                        role="heading"
+                        aria-level={3}
+                        className="mb-[var(--space-1)] text-xs font-medium uppercase"
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
+                        Save current draft as prompt
+                      </div>
+                      <input
+                        type="text"
+                        aria-label="Prompt title"
+                        placeholder="Title"
+                        className="mb-[var(--space-2)] w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none"
+                        style={{
+                          borderColor: 'var(--edge)',
+                          backgroundColor: 'var(--surface)',
+                          color: 'var(--ink)',
+                        }}
+                        value={promptTitle}
+                        onChange={(event) => setPromptTitle(event.target.value)}
+                      />
+                      {editingPromptId && (
+                        <textarea
+                          aria-label="Prompt body"
+                          rows={3}
+                          className="mb-[var(--space-2)] w-full resize-none rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none"
+                          style={{
+                            borderColor: 'var(--edge)',
+                            backgroundColor: 'var(--surface)',
+                            color: 'var(--ink)',
+                          }}
+                          value={promptBody}
+                          onChange={(event) =>
+                            setPromptBody(event.target.value)
+                          }
+                        />
+                      )}
+                      <div className="flex items-center justify-end gap-[var(--space-2)]">
+                        {editingPromptId && (
+                          <button
+                            type="button"
+                            className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
+                            style={{ color: 'var(--ink-muted)' }}
+                            onClick={resetPromptForm}
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="shell-button text-xs disabled:cursor-not-allowed disabled:opacity-40"
+                          style={{ color: 'var(--accent)' }}
+                          disabled={
+                            promptTitle.trim() === '' ||
+                            (editingPromptId
+                              ? promptBody.trim() === ''
+                              : draft.trim() === '')
+                          }
+                          onClick={savePrompt}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
           {toolbar}
         </div>
         <div
