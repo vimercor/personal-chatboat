@@ -1,22 +1,17 @@
 /** Conversation column: loads the thread's messages and streams new turns. */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
 import {
-  getOpenCodeCommands,
   getOpenCodeConfig,
   getOpenCodeModels,
   getOpenCodeSession,
-  getOpenCodeSkills,
   switchOpenCodeAgent,
   switchOpenCodeModel,
 } from '../api/opencode'
-import type {
-  OpenCodeCommand,
-  OpenCodeModel,
-  OpenCodeSkill,
-} from '../api/opencode'
+import type { OpenCodeModel } from '../api/opencode'
+import { ChevronDownIcon } from './icons'
 import type { Compaction, Message, Usage } from '../types'
 import { MessageRow } from './MessageRow'
 import { ThinkingBlock } from './ThinkingBlock'
@@ -411,24 +406,162 @@ export function UsageLine({ usage }: { usage: Usage }) {
   )
 }
 
-/** OpenCode-only controls: agent/model pickers, slash commands, and skills. */
+interface PillMenuOption {
+  value: string
+  label: string
+  selected: boolean
+}
+
+interface PillMenuGroup {
+  label?: string
+  options: PillMenuOption[]
+}
+
+/**
+ * Pill trigger plus listbox menu used by the OpenCode agent, model and effort
+ * pickers. Closes on Escape and on clicks outside its root.
+ */
+function PillMenu({
+  label,
+  text,
+  disabled,
+  groups,
+  onSelect,
+}: {
+  label: string
+  text: string
+  disabled: boolean
+  groups: PillMenuGroup[]
+  onSelect: (value: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const baseId = useId()
+
+  useEffect(() => {
+    if (!open) return
+    function onOutside(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      setOpen(false)
+      triggerRef.current?.focus()
+    }
+    document.addEventListener('mousedown', onOutside)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onOutside)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (disabled) setOpen(false)
+  }, [disabled])
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        className="inline-flex max-w-[240px] items-center gap-[var(--space-1)] rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+        style={{
+          borderColor: 'var(--edge)',
+          backgroundColor: 'var(--surface)',
+          color: 'var(--ink-muted)',
+        }}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="truncate">{text}</span>
+        <ChevronDownIcon className="h-3 w-3" />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-label={label}
+          className="absolute bottom-full left-0 z-20 mb-[var(--space-1)] max-h-[280px] min-w-[12rem] overflow-y-auto rounded-[var(--radius-md)] border p-[var(--space-1)] shadow-lg"
+          style={{
+            borderColor: 'var(--edge)',
+            backgroundColor: 'var(--surface)',
+            boxShadow: '0 8px 24px var(--shadow)',
+          }}
+        >
+          {groups.map((group, groupIndex) => {
+            const headingId = group.label ? `${baseId}-group-${groupIndex}` : undefined
+            const options = group.options.map((option) => (
+              <button
+                key={option.value || '__default'}
+                type="button"
+                role="option"
+                aria-selected={option.selected}
+                className="flex w-full items-center justify-between gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                style={{
+                  backgroundColor: option.selected ? 'var(--accent-soft)' : 'transparent',
+                  color: option.selected ? 'var(--accent)' : 'var(--ink)',
+                }}
+                onClick={() => {
+                  setOpen(false)
+                  onSelect(option.value)
+                }}
+              >
+                <span className="truncate">{option.label}</span>
+                {option.selected && (
+                  <span aria-hidden="true" style={{ color: 'var(--accent)' }}>
+                    ✓
+                  </span>
+                )}
+              </button>
+            ))
+            if (!group.label) {
+              return <div key={`ungrouped-${groupIndex}`}>{options}</div>
+            }
+            return (
+              <div
+                key={group.label}
+                role="group"
+                aria-labelledby={headingId}
+                className="mb-[var(--space-1)] last:mb-0"
+              >
+                <div
+                  id={headingId}
+                  role="heading"
+                  aria-level={3}
+                  className="section-label px-[var(--space-2)] py-[var(--space-1)]"
+                  style={{ color: 'var(--ink-faint)' }}
+                >
+                  {group.label}
+                </div>
+                {options}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** OpenCode-only controls: agent, model, and effort pill menus. */
 export function OpenCodeControls({
   threadId,
   disabled,
-  onCommandSelected,
-  onRunSkill,
   onAgentChange,
+  onModelWindowChange,
 }: {
   threadId: number
   disabled: boolean
-  onCommandSelected: (name: string) => void
-  onRunSkill: (skillId: string) => void
   /** Reports the session's live agent after load and successful switches. */
   onAgentChange?: (agent: string) => void
+  /** Reports the active model's context window after load and switches. */
+  onModelWindowChange?: (contextWindow: number | null) => void
 }) {
   const [models, setModels] = useState<OpenCodeModel[]>([])
-  const [commands, setCommands] = useState<OpenCodeCommand[]>([])
-  const [skills, setSkills] = useState<OpenCodeSkill[]>([])
   const [agents, setAgents] = useState<string[]>([])
   const [agent, setAgent] = useState('')
   const [model, setModel] = useState('')
@@ -439,22 +572,21 @@ export function OpenCodeControls({
     let cancelled = false
     void Promise.all([
       getOpenCodeModels(),
-      getOpenCodeCommands(),
-      getOpenCodeSkills(),
       getOpenCodeSession(threadId),
       getOpenCodeConfig(),
     ])
-      .then(([modelList, commandList, skillList, session, config]) => {
+      .then(([modelList, session, config]) => {
         if (cancelled) return
         setModels(modelList.models)
-        setCommands(commandList.commands)
-        setSkills(skillList.skills)
         setAgents(config.agents)
         setAgent(session.agent)
         const [base, selectedVariant = ''] = (session.model ?? '').split('#')
         setModel(base)
         setVariant(selectedVariant)
         onAgentChange?.(session.agent)
+        onModelWindowChange?.(
+          modelList.models.find((item) => item.id === base)?.contextWindow ?? null,
+        )
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -464,10 +596,53 @@ export function OpenCodeControls({
     return () => {
       cancelled = true
     }
-  }, [threadId, onAgentChange])
+  }, [threadId, onAgentChange, onModelWindowChange])
 
-  const variants =
-    models.find((item) => item.id === model)?.variants ?? []
+  const selectedModel = models.find((item) => item.id === model)
+  const variants = selectedModel?.variants ?? []
+
+  const agentOptions = agents.length === 0 && agent ? [agent] : agents
+  const agentGroups: PillMenuGroup[] = [
+    {
+      options: agentOptions.map((name) => ({
+        value: name,
+        label: name,
+        selected: name === agent,
+      })),
+    },
+  ]
+
+  const byProvider = new Map<string, OpenCodeModel[]>()
+  for (const item of models) {
+    const list = byProvider.get(item.providerID) ?? []
+    list.push(item)
+    byProvider.set(item.providerID, list)
+  }
+  const modelGroups: PillMenuGroup[] = [
+    { options: [{ value: '', label: 'Default', selected: model === '' }] },
+    ...Array.from(byProvider, ([providerID, items]) => ({
+      label: providerID,
+      options: items.map((item) => ({
+        value: item.id,
+        label: item.name,
+        selected: item.id === model,
+      })),
+    })),
+  ]
+
+  const variantGroups: PillMenuGroup[] = [
+    {
+      label: 'Effort',
+      options: [
+        { value: '', label: 'Default', selected: variant === '' },
+        ...variants.map((id) => ({
+          value: id,
+          label: id,
+          selected: variant === id,
+        })),
+      ],
+    },
+  ]
 
   async function handleModelChange(next: string) {
     const previousModel = model
@@ -477,6 +652,9 @@ export function OpenCodeControls({
     setError(null)
     try {
       await switchOpenCodeModel(threadId, next)
+      onModelWindowChange?.(
+        models.find((item) => item.id === next)?.contextWindow ?? null,
+      )
     } catch (err) {
       setModel(previousModel)
       setVariant(previousVariant)
@@ -513,6 +691,9 @@ export function OpenCodeControls({
       const [base, selectedVariant = ''] = (session.model ?? '').split('#')
       setModel(base)
       setVariant(selectedVariant)
+      onModelWindowChange?.(
+        models.find((item) => item.id === base)?.contextWindow ?? null,
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not refresh session')
     }
@@ -520,96 +701,29 @@ export function OpenCodeControls({
 
   return (
     <div className="flex flex-wrap items-center gap-[var(--space-2)] text-xs">
-      <label className="flex items-center gap-1" style={{ color: 'var(--ink-muted)' }}>
-        Agent
-        <select
-          aria-label="OpenCode agent"
-          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
-          style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-          value={agent}
-          disabled={disabled}
-          onChange={(event) => void handleAgentChange(event.target.value)}
-        >
-          {agents.length === 0 && agent && <option value={agent}>{agent}</option>}
-          {agents.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex items-center gap-1" style={{ color: 'var(--ink-muted)' }}>
-        Model
-        <select
-          aria-label="OpenCode model"
-          className="max-w-[240px] rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
-          style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-          value={model}
-          disabled={disabled}
-          onChange={(event) => void handleModelChange(event.target.value)}
-        >
-          <option value="">Default</option>
-          {models.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name} ({item.providerID})
-            </option>
-          ))}
-        </select>
-      </label>
+      <PillMenu
+        label="OpenCode agent"
+        text={agent || 'Agent'}
+        disabled={disabled}
+        groups={agentGroups}
+        onSelect={(next) => void handleAgentChange(next)}
+      />
+      <PillMenu
+        label="OpenCode model"
+        text={selectedModel?.name ?? (model || 'Default')}
+        disabled={disabled}
+        groups={modelGroups}
+        onSelect={(next) => void handleModelChange(next)}
+      />
       {variants.length > 0 && (
-        <label className="flex items-center gap-1" style={{ color: 'var(--ink-muted)' }}>
-          Variant
-          <select
-            aria-label="OpenCode variant"
-            className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
-            style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-            value={variant}
-            disabled={disabled}
-            onChange={(event) => void handleVariantChange(event.target.value)}
-          >
-            <option value="">Default</option>
-            {variants.map((id) => (
-              <option key={id} value={id}>
-                {id}
-              </option>
-            ))}
-          </select>
-        </label>
+        <PillMenu
+          label="OpenCode variant"
+          text={variant || 'Default'}
+          disabled={disabled}
+          groups={variantGroups}
+          onSelect={(next) => void handleVariantChange(next)}
+        />
       )}
-      <select
-        aria-label="Run OpenCode command"
-        className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
-        style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-        value=""
-        disabled={disabled || commands.length === 0}
-        onChange={(event) => {
-          if (event.target.value) onCommandSelected(event.target.value)
-        }}
-      >
-        <option value="">Command…</option>
-        {commands.map((command) => (
-          <option key={command.name} value={command.name}>
-            /{command.name}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label="Use OpenCode skill"
-        className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
-        style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-        value=""
-        disabled={disabled || skills.length === 0}
-        onChange={(event) => {
-          if (event.target.value) onRunSkill(event.target.value)
-        }}
-      >
-        <option value="">Skill…</option>
-        {skills.map((skill) => (
-          <option key={skill.id} value={skill.id}>
-            {skill.name}
-          </option>
-        ))}
-      </select>
       {error && (
         <span role="alert" style={{ color: 'var(--accent)' }}>
           {error}

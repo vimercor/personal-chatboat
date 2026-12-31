@@ -748,6 +748,9 @@ export default function App() {
     },
     [activeThreadId],
   )
+  // Active model context window, reported by OpenCodeControls; Task 7 wires
+  // it into the composer's ContextRing.
+  const [, setOpenCodeContextWindow] = useState<number | null>(null)
   const agentName =
     engine === 'opencode'
       ? openCodeAgent?.threadId === activeThreadId
@@ -1036,13 +1039,8 @@ export default function App() {
                   <OpenCodeControls
                     threadId={activeThreadId}
                     disabled={chat.isStreaming}
-                    onCommandSelected={(name) =>
-                      handleDraftChange(
-                        draft.trim() ? `/${name} ${draft.trim()}` : `/${name} `,
-                      )
-                    }
-                    onRunSkill={(skillId) => void chat.runSkill(skillId)}
                     onAgentChange={handleOpenCodeAgentChange}
+                    onModelWindowChange={setOpenCodeContextWindow}
                   />
                 ) : undefined
               }

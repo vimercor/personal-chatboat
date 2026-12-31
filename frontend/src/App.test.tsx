@@ -548,8 +548,12 @@ describe('App', () => {
     })
 
     // Switch the session's agent and the badge follows.
-    const agentSelect = await screen.findByLabelText('OpenCode agent')
-    await userEvent.selectOptions(agentSelect, 'build-chat')
+    const agentTrigger = await screen.findByRole('button', {
+      name: 'OpenCode agent',
+    })
+    await waitFor(() => expect(agentTrigger.textContent).toContain('plan'))
+    await userEvent.click(agentTrigger)
+    await userEvent.click(await screen.findByRole('option', { name: 'build-chat' }))
     await waitFor(() => {
       expect(screen.queryAllByText('B', { exact: true }).length).toBeGreaterThan(0)
       expect(screen.queryAllByText('P', { exact: true }).length).toBe(0)
@@ -581,11 +585,11 @@ describe('App', () => {
     render(<App />)
     await userEvent.click(await screen.findByText('Code session'))
 
-    // Wait until the commands load into App's state before sending.
-    const commandSelect = (await screen.findByLabelText(
-      'Run OpenCode command',
-    )) as HTMLSelectElement
-    await waitFor(() => expect(commandSelect.options.length).toBe(2))
+    // Wait until the commands load into App's state before sending. The
+    // command select is gone until the Task 5 slash menu exposes them.
+    await screen.findByRole('button', { name: 'OpenCode agent' })
+    await waitFor(() => expect(vi.mocked(getOpenCodeCommands)).toHaveBeenCalled())
+    await act(async () => {})
 
     const textarea = await screen.findByPlaceholderText('Ask anything…')
     fireEvent.change(textarea, { target: { value: '/init build the thing' } })
