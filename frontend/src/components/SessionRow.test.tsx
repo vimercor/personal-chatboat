@@ -42,8 +42,8 @@ function setup(overrides: Partial<Parameters<typeof SessionRow>[0]> = {}) {
     onDelete: vi.fn(),
     ...overrides,
   }
-  render(<SessionRow {...props} />)
-  return props
+  const { container } = render(<SessionRow {...props} />)
+  return { ...props, container }
 }
 
 beforeEach(cleanup)
@@ -130,6 +130,17 @@ describe('SessionRow', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'Move to folder' }))
     await userEvent.click(screen.getByRole('menuitem', { name: 'Unfiled' }))
     expect(onMove).toHaveBeenCalledWith(thread.id, null)
+  })
+
+  it('renders sessions as flat hairline rows with an active accent row', () => {
+    const props = setup({ active: true })
+    const row = props.container.querySelector('li')
+
+    expect(row?.className).toContain('list-row')
+    expect(row?.style.backgroundColor).toBe('var(--accent-soft)')
+    expect(
+      screen.getByText('Lunch plans').closest('button')?.style.color,
+    ).toBe('var(--accent)')
   })
 
   it('test_no_move_action_without_a_project', () => {

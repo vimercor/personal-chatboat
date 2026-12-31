@@ -221,14 +221,14 @@ export function SessionRow({
   }
 
   return (
-    <li className="flex items-center gap-[var(--space-1)] rounded-[var(--radius-sm)]">
+    <li
+      className="list-row flex items-center gap-[var(--space-1)]"
+      style={active ? { backgroundColor: 'var(--accent-soft)' } : undefined}
+    >
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
-        style={{
-          backgroundColor: active ? 'var(--surface)' : 'transparent',
-          color: active ? 'var(--accent)' : 'var(--ink)',
-        }}
+        className="flex min-w-0 flex-1 items-center gap-[var(--space-2)] px-[var(--space-2)] py-[var(--space-2)] text-left text-sm"
+        style={{ color: active ? 'var(--accent)' : 'var(--ink)' }}
         onClick={() => onSelect(thread.id)}
       >
         <span className="min-w-0 flex-1 truncate">{thread.title}</span>
