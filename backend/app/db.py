@@ -74,7 +74,11 @@ CREATE TABLE IF NOT EXISTS messages (
     status TEXT NOT NULL CHECK (
         status IN ('streaming', 'complete', 'interrupted', 'failed')
     ),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    first_token_ms INTEGER,
+    duration_ms INTEGER
 );
 
 -- One lazy compaction note per thread. ``facts`` is JSON text (a list of
@@ -307,6 +311,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE agents ADD COLUMN memory_key TEXT NOT NULL DEFAULT ''")
     if "guardrails" not in columns:
         conn.execute("ALTER TABLE agents ADD COLUMN guardrails TEXT NOT NULL DEFAULT ''")
+    message_columns = {row[1] for row in conn.execute("PRAGMA table_info(messages)")}
+    for column, column_type in (
+        ("started_at", "TEXT"),
+        ("finished_at", "TEXT"),
+        ("first_token_ms", "INTEGER"),
+        ("duration_ms", "INTEGER"),
+    ):
+        if message_columns and column not in message_columns:
+            conn.execute(f"ALTER TABLE messages ADD COLUMN {column} {column_type}")
     project_columns = {row[1] for row in conn.execute("PRAGMA table_info(projects)")}
     if "memory_key" not in project_columns:
         conn.execute("ALTER TABLE projects ADD COLUMN memory_key TEXT NOT NULL DEFAULT ''")

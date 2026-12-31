@@ -3805,3 +3805,138 @@ def test_state_times_out_slow_remote_lookups(
     assert body["compaction"] is None
     assert body["contextTokens"] is None
     assert body["contextCompacted"] is False
+
+
+# --- Message timing ----------------------------------------------------------
+
+
+class _PausingEventStream:
+    """Like FakeEventStream, but a ``float`` item pauses for that many seconds."""
+
+    def __init__(self, events: list) -> None:
+        self.events = events
+
+    async def __aenter__(self):
+        async def gen():
+            for event in self.events:
+                if isinstance(event, float):
+                    await asyncio.sleep(event)
+                else:
+                    yield event
+
+        return gen()
+
+    async def __aexit__(self, *args) -> bool:
+        return False
+
+
+def _collect_run(conn: sqlite3.Connection, thread_id: int) -> list[dict]:
+    async def run() -> list[dict]:
+        return [e async for e in opencode_chat.stream_run(conn, thread_id, "hello")]
+
+    return asyncio.run(run())
+
+
+def _assistant_timing(conn: sqlite3.Connection, thread_id: int) -> list[dict]:
+    rows = conn.execute(
+        "SELECT id, status, started_at, finished_at, first_token_ms, duration_ms"
+        " FROM messages WHERE thread_id = ? AND role = 'assistant' ORDER BY id",
+        (thread_id,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+@pytest.mark.parametrize("terminal", ["session.execution.succeeded", "session.idle"])
+def test_stream_run_timing_per_assistant_row(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+    terminal: str,
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        _text_event("session.text.delta", "msg_1", 0, delta="one"),
+        0.05,
+        _text_event("session.text.delta", "msg_2", 0, delta="two"),
+        {"type": terminal, "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: _PausingEventStream(events))
+
+    emitted = _collect_run(conn, thread["id"])
+
+    starts = [e for e in emitted if e["type"] == "TEXT_MESSAGE_START"]
+    ends = [e for e in emitted if e["type"] == "TEXT_MESSAGE_END"]
+    rows = _assistant_timing(conn, thread["id"])
+    assert len(starts) == len(ends) == len(rows) == 2
+    for start, end, row in zip(starts, ends, rows, strict=True):
+        assert start["messageId"] == end["messageId"] == row["id"]
+        assert start["startedAt"] == row["started_at"]
+        assert end["finishedAt"] == row["finished_at"]
+        assert end["firstTokenMs"] == row["first_token_ms"]
+        assert end["durationMs"] == row["duration_ms"]
+        assert 0 <= end["firstTokenMs"] <= end["durationMs"]
+    assert ends[0]["durationMs"] >= 40
+    assert ends[1]["durationMs"] < ends[0]["durationMs"]
+
+
+@pytest.mark.parametrize(
+    ("terminal", "status"),
+    [
+        ("session.execution.succeeded", "complete"),
+        ("session.idle", "complete"),
+        ("session.execution.interrupted", "interrupted"),
+        ("session.execution.failed", "failed"),
+    ],
+)
+def test_stream_run_timing_for_empty_terminal_row(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+    terminal: str,
+    status: str,
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {"type": terminal, "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    emitted = _collect_run(conn, thread["id"])
+
+    [row] = _assistant_timing(conn, thread["id"])
+    assert row["status"] == status
+    assert row["finished_at"] is not None
+    assert row["duration_ms"] == 0
+    assert row["first_token_ms"] is None
+    for event in emitted:
+        if event["type"] == "TEXT_MESSAGE_START":
+            assert event["startedAt"] == row["started_at"]
+        if event["type"] == "TEXT_MESSAGE_END":
+            assert event["finishedAt"] == row["finished_at"]
+            assert event["durationMs"] == 0
+            assert event["firstTokenMs"] is None
+
+
+def test_abort_persists_message_timing(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    monkeypatch.setattr(opencode, "event_stream", lambda: _SilentEventStream())
+
+    async def exercise() -> None:
+        stream = opencode_chat.stream_run(conn, thread["id"], "hello")
+        await stream.__anext__()
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(stream.__anext__(), timeout=0.05)
+        await stream.aclose()
+
+    asyncio.run(exercise())
+
+    [row] = _assistant_timing(conn, thread["id"])
+    assert row["finished_at"] is not None
+    assert row["duration_ms"] == 0
+    assert row["first_token_ms"] is None

@@ -132,6 +132,10 @@ class Message(BaseModel):
     content: str
     status: Literal["streaming", "complete", "interrupted", "failed"]
     created_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+    first_token_ms: int | None = None
+    duration_ms: int | None = None
 
 
 class EnhanceRequest(BaseModel):

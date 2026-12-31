@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import sqlite3
+import time
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -325,12 +326,20 @@ def _provider_messages(
 
 
 def _insert_message(
-    conn: sqlite3.Connection, thread_id: int, role: str, content: str, status: str
+    conn: sqlite3.Connection,
+    thread_id: int,
+    role: str,
+    content: str,
+    status: str,
+    *,
+    started_at: str | None = None,
 ) -> int:
+    now = _utc_now()
     cursor = conn.execute(
-        "INSERT INTO messages (thread_id, role, content, status, created_at)"
-        " VALUES (?, ?, ?, ?, ?)",
-        (thread_id, role, content, status, _utc_now()),
+        "INSERT INTO messages"
+        " (thread_id, role, content, status, created_at, started_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (thread_id, role, content, status, now, started_at or now),
     )
     conn.commit()
     return cursor.lastrowid
@@ -342,6 +351,38 @@ def _update_message(conn: sqlite3.Connection, message_id: int, content: str, sta
         (content, status, message_id),
     )
     conn.commit()
+
+
+def _elapsed_ms(start: float | None, end: float | None) -> int | None:
+    if start is None or end is None:
+        return None
+    return int((end - start) * 1000)
+
+
+def _finish_message(
+    conn: sqlite3.Connection,
+    message_id: int,
+    content: str,
+    status: str,
+    *,
+    started_mono: float | None,
+    first_token_mono: float | None,
+) -> dict[str, object]:
+    """Persist a row's terminal state and return its timing SSE fields."""
+    finished_at = _utc_now()
+    first_token_ms = _elapsed_ms(started_mono, first_token_mono)
+    duration_ms = _elapsed_ms(started_mono, time.monotonic())
+    conn.execute(
+        "UPDATE messages SET content = ?, status = ?, finished_at = ?,"
+        " first_token_ms = ?, duration_ms = ? WHERE id = ?",
+        (content, status, finished_at, first_token_ms, duration_ms, message_id),
+    )
+    conn.commit()
+    return {
+        "finishedAt": finished_at,
+        "firstTokenMs": first_token_ms,
+        "durationMs": duration_ms,
+    }
 
 
 def mark_stale_streaming_interrupted(conn: sqlite3.Connection) -> None:
@@ -588,10 +629,31 @@ async def stream_run(
     maybe_autotitle(conn, thread_id, user_text)
     yield {**base, "type": "RUN_STARTED"}
 
-    message_id = _insert_message(conn, thread_id, "assistant", "", "streaming")
-    yield {**base, "type": "TEXT_MESSAGE_START", "messageId": message_id}
+    started_at = _utc_now()
+    started_mono = time.monotonic()
+    first_token_mono: float | None = None
+    message_id = _insert_message(
+        conn, thread_id, "assistant", "", "streaming", started_at=started_at
+    )
+    yield {
+        **base,
+        "type": "TEXT_MESSAGE_START",
+        "messageId": message_id,
+        "startedAt": started_at,
+    }
 
     content = ""
+
+    def finish(status: str) -> dict[str, object]:
+        return _finish_message(
+            conn,
+            message_id,
+            content,
+            status,
+            started_mono=started_mono,
+            first_token_mono=first_token_mono,
+        )
+
     executed = 0
     tools_offered = offers_memory
     retried_without_tools = False
@@ -624,6 +686,8 @@ async def stream_run(
                     provider_messages, agent["model"], **request
                 ):
                     if isinstance(event, TextDelta):
+                        if first_token_mono is None:
+                            first_token_mono = time.monotonic()
                         content += event.text
                         round_text += event.text
                         _update_message(conn, message_id, content, "streaming")
@@ -677,25 +741,25 @@ async def stream_run(
                 for call, call_id, result in zip(calls, call_ids, results, strict=True)
             )
             executed += 1
-        _update_message(conn, message_id, content, "complete")
+        timing = finish("complete")
         try:
             # Only a normally finished run is worth annotating; the note itself
             # is produced by a later sweep, never after this final delta.
             mark_pending(conn, thread_id)
         except Exception:
             log.exception("could not mark thread %s pending for a note", thread_id)
-        yield {**base, "type": "TEXT_MESSAGE_END", "messageId": message_id}
+        yield {**base, "type": "TEXT_MESSAGE_END", "messageId": message_id, **timing}
         yield {**base, "type": "RUN_FINISHED"}
     except openrouter.ProviderError as exc:
-        _update_message(conn, message_id, content, "failed")
+        finish("failed")
         yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
     except (GeneratorExit, asyncio.CancelledError):
         # Client abort unwind: keep the partial content, never complete. Do
         # not yield during GeneratorExit cleanup.
-        _update_message(conn, message_id, content, "interrupted")
+        finish("interrupted")
         raise
     except Exception as exc:
         # Unexpected bug mid-stream: mark failed and surface RUN_ERROR.
-        _update_message(conn, message_id, content, "failed")
+        finish("failed")
         yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
         raise

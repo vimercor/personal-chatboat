@@ -216,3 +216,60 @@ def test_rewind_removes_target_and_later_and_returns_user_text(
     assert assistant_id not in remaining_ids
     assert later_user_id not in remaining_ids
     assert later_assistant_id not in remaining_ids
+
+
+_TIMING = {
+    "started_at": "2026-01-01T00:00:00+00:00",
+    "finished_at": "2026-01-01T00:00:02+00:00",
+    "first_token_ms": 150,
+    "duration_ms": 2000,
+}
+
+
+def test_get_messages_round_trips_timing(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    thread = create_thread(conn, _seed_agent(conn))
+    _add_message(conn, thread.id, "user", "question")
+    answer_id = _add_message(conn, thread.id, "assistant", "answer")
+    conn.execute(
+        "UPDATE messages SET started_at = ?, finished_at = ?, first_token_ms = ?,"
+        " duration_ms = ? WHERE id = ?",
+        (*_TIMING.values(), answer_id),
+    )
+    conn.commit()
+
+    question, answer = client.get(f"/api/threads/{thread.id}/messages").json()
+
+    assert {key: question[key] for key in _TIMING} == dict.fromkeys(_TIMING)
+    assert {key: answer[key] for key in _TIMING} == _TIMING
+
+
+def test_init_db_adds_timing_columns_to_existing_messages(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.sqlite3"
+    legacy = sqlite3.connect(path)
+    legacy.execute(
+        "CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " thread_id INTEGER NOT NULL, role TEXT NOT NULL,"
+        " content TEXT NOT NULL DEFAULT '', status TEXT NOT NULL,"
+        " created_at TEXT NOT NULL)"
+    )
+    legacy.execute(
+        "INSERT INTO messages (thread_id, role, content, status, created_at)"
+        " VALUES (1, 'user', 'old', 'complete', ?)",
+        (_CREATED_AT,),
+    )
+    legacy.commit()
+    legacy.close()
+
+    init_db(path)
+    init_db(path)
+
+    migrated = sqlite3.connect(path)
+    migrated.row_factory = sqlite3.Row
+    try:
+        [message] = get_messages(migrated, 1)
+    finally:
+        migrated.close()
+    assert message.content == "old"
+    assert {key: getattr(message, key) for key in _TIMING} == dict.fromkeys(_TIMING)

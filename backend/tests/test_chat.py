@@ -4,6 +4,7 @@ import asyncio
 import json
 import sqlite3
 from collections.abc import AsyncIterator
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -1022,3 +1023,111 @@ def test_the_run_sees_a_note_the_sweep_just_wrote(
         if message["role"] == "system"
     )
     assert "Debugging ft_split." in system
+
+
+# --- Message timing ----------------------------------------------------------
+
+_TIMING_COLUMNS = ("started_at", "finished_at", "first_token_ms", "duration_ms")
+
+
+def _timing_of(conn: sqlite3.Connection, message_id: int) -> dict:
+    row = conn.execute(
+        f"SELECT {', '.join(_TIMING_COLUMNS)} FROM messages WHERE id = ?",
+        (message_id,),
+    ).fetchone()
+    return dict(row)
+
+
+def test_stream_run_persists_message_timing(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    thread_id: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_stream(monkeypatch, _ok_fake)
+    events = _collect(stream_run(conn, thread_id, "hi there"))
+
+    assert [event["type"] for event in events] == [
+        "RUN_STARTED",
+        "TEXT_MESSAGE_START",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_CONTENT",
+        "TEXT_MESSAGE_END",
+        "RUN_FINISHED",
+    ]
+    start, end = events[1], events[4]
+    assert datetime.fromisoformat(start["startedAt"])
+    assert datetime.fromisoformat(end["finishedAt"])
+    assert isinstance(end["firstTokenMs"], int)
+    assert isinstance(end["durationMs"], int)
+    assert 0 <= end["firstTokenMs"] <= end["durationMs"]
+
+    stored = {
+        "started_at": start["startedAt"],
+        "finished_at": end["finishedAt"],
+        "first_token_ms": end["firstTokenMs"],
+        "duration_ms": end["durationMs"],
+    }
+    assert _timing_of(conn, end["messageId"]) == stored
+
+    response = client.get(f"/api/threads/{thread_id}/messages")
+    assistant = response.json()[-1]
+    assert {key: assistant[key] for key in _TIMING_COLUMNS} == stored
+
+
+def test_timing_row_is_null_for_legacy_user_rows(
+    conn: sqlite3.Connection, thread_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_stream(monkeypatch, _ok_fake)
+    _collect(stream_run(conn, thread_id, "hi there"))
+
+    user = get_messages(conn, thread_id)[0]
+    assert user.role == "user"
+    assert user.started_at is not None
+    assert user.finished_at is None
+    assert user.first_token_ms is None
+    assert user.duration_ms is None
+
+
+@pytest.mark.parametrize("fake", [_error_fake, _buggy_fake])
+def test_failed_run_persists_message_timing(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    monkeypatch: pytest.MonkeyPatch,
+    fake,
+) -> None:
+    _patch_stream(monkeypatch, fake)
+
+    async def run() -> None:
+        try:
+            async for _ in stream_run(conn, thread_id, "hi there"):
+                pass
+        except AttributeError:
+            pass
+
+    asyncio.run(run())
+
+    assistant = _assistant_row(conn, thread_id)
+    assert assistant.status == "failed"
+    assert assistant.finished_at is not None
+    assert 0 <= assistant.first_token_ms <= assistant.duration_ms
+
+
+def test_aborted_run_persists_message_timing(
+    conn: sqlite3.Connection, thread_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_stream(monkeypatch, _ok_fake)
+
+    async def run() -> None:
+        gen = stream_run(conn, thread_id, "hi there")
+        async for event in gen:
+            if event["type"] == "TEXT_MESSAGE_CONTENT":
+                break
+        await gen.aclose()
+
+    asyncio.run(run())
+
+    assistant = _assistant_row(conn, thread_id)
+    assert assistant.status == "interrupted"
+    assert assistant.finished_at is not None
+    assert 0 <= assistant.first_token_ms <= assistant.duration_ms

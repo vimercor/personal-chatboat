@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import time
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -11,7 +12,7 @@ from typing import Any
 from app.models import Thread
 from app.providers import opencode
 from app.services import opencode_bus, opencode_state
-from app.services.chat import _insert_message, _update_message
+from app.services.chat import _finish_message, _insert_message, _update_message
 from app.services.opencode_threads import (
     OpenCodeThreadNotFoundError,
     _model_ref,
@@ -302,12 +303,22 @@ async def stream_run(
     # Tool names arrive in ``session.tool.input.started``; ``session.tool.called``
     # carries only the id. Keep the mapping so the card can be labelled.
     tool_names: dict[str, str] = {}
+    # Monotonic clock readings per local assistant row id.
+    started_mono: dict[int, float] = {}
+    first_token_mono: dict[int, float] = {}
+    started_ats: dict[int, str] = {}
 
     def ensure_row(message_key: str) -> tuple[int, bool]:
         row_id = rows.get(message_key)
         if row_id is not None:
             return row_id, False
-        row_id = _insert_message(conn, thread_id, "assistant", "", "streaming")
+        started_at = _utc_now()
+        start = time.monotonic()
+        row_id = _insert_message(
+            conn, thread_id, "assistant", "", "streaming", started_at=started_at
+        )
+        started_ats[row_id] = started_at
+        started_mono[row_id] = start
         rows[message_key] = row_id
         row_order.append(message_key)
         message_blocks[message_key] = []
@@ -318,9 +329,45 @@ async def stream_run(
         keys = message_blocks.get(message_key, [])
         return "\n\n".join(blocks[key] for key in keys if blocks.get(key))
 
-    def finalize(status: str) -> None:
+    def start_event(row_id: int) -> dict[str, Any]:
+        return {
+            **base,
+            "type": "TEXT_MESSAGE_START",
+            "messageId": row_id,
+            "startedAt": started_ats[row_id],
+        }
+
+    def finalize(status: str) -> list[dict[str, Any]]:
+        """Terminalize every streamed row; return their TEXT_MESSAGE_END events."""
+        ends = []
         for key in row_order:
-            _update_message(conn, rows[key], row_content(key), status)
+            row_id = rows[key]
+            timing = _finish_message(
+                conn,
+                row_id,
+                row_content(key),
+                status,
+                started_mono=started_mono[row_id],
+                first_token_mono=first_token_mono.get(row_id),
+            )
+            ends.append(
+                {**base, "type": "TEXT_MESSAGE_END", "messageId": row_id, **timing}
+            )
+        return ends
+
+    def insert_empty_row(status: str) -> tuple[int, list[dict[str, Any]]]:
+        """Insert an already-terminal reply; return its id and START/END events."""
+        started_at = _utc_now()
+        row_id = _insert_message(
+            conn, thread_id, "assistant", "", status, started_at=started_at
+        )
+        started_ats[row_id] = started_at
+        now = time.monotonic()
+        timing = _finish_message(
+            conn, row_id, "", status, started_mono=now, first_token_mono=None
+        )
+        end = {**base, "type": "TEXT_MESSAGE_END", "messageId": row_id, **timing}
+        return row_id, [start_event(row_id), end]
 
     yield {**base, "type": "RUN_STARTED"}
 
@@ -549,13 +596,10 @@ async def stream_run(
                     block_key = _block_key(data)
                     row_id, created = ensure_row(message_key)
                     if created:
-                        yield {
-                            **base,
-                            "type": "TEXT_MESSAGE_START",
-                            "messageId": row_id,
-                        }
+                        yield start_event(row_id)
                     if block_key not in message_blocks[message_key]:
                         message_blocks[message_key].append(block_key)
+                    first_token_mono.setdefault(row_id, time.monotonic())
                     blocks[block_key] = blocks.get(block_key, "") + delta
                     _update_message(conn, row_id, row_content(message_key), "streaming")
                     yield {
@@ -574,13 +618,11 @@ async def stream_run(
                     block_key = _block_key(data)
                     row_id, created = ensure_row(message_key)
                     if created:
-                        yield {
-                            **base,
-                            "type": "TEXT_MESSAGE_START",
-                            "messageId": row_id,
-                        }
+                        yield start_event(row_id)
                     if block_key not in message_blocks[message_key]:
                         message_blocks[message_key].append(block_key)
+                    if text:
+                        first_token_mono.setdefault(row_id, time.monotonic())
                     previous = blocks.get(block_key, "")
                     blocks[block_key] = text
                     _update_message(conn, row_id, row_content(message_key), "streaming")
@@ -595,40 +637,30 @@ async def stream_run(
 
                 if event_type == "session.execution.succeeded":
                     if not row_order:
-                        row_id = _insert_message(conn, thread_id, "assistant", "", "complete")
+                        row_id, terminal_events = insert_empty_row("complete")
                         local_rows.append((row_id, "assistant"))
-                        yield {**base, "type": "TEXT_MESSAGE_START", "messageId": row_id}
-                        yield {**base, "type": "TEXT_MESSAGE_END", "messageId": row_id}
                     else:
-                        finalize("complete")
-                        for key in row_order:
-                            yield {
-                                **base,
-                                "type": "TEXT_MESSAGE_END",
-                                "messageId": rows[key],
-                            }
+                        terminal_events = finalize("complete")
+                    for terminal_event in terminal_events:
+                        yield terminal_event
                     await _reconcile(conn, thread_id, session_id, local_rows)
                     yield {**base, "type": "RUN_FINISHED"}
                     return
 
                 if event_type == "session.execution.interrupted":
                     if not row_order:
-                        row_id = _insert_message(conn, thread_id, "assistant", "", "interrupted")
+                        # Nothing was streamed, so no START/END is sent for this row.
+                        row_id, _ = insert_empty_row("interrupted")
                         local_rows.append((row_id, "assistant"))
                     else:
-                        finalize("interrupted")
-                        for key in row_order:
-                            yield {
-                                **base,
-                                "type": "TEXT_MESSAGE_END",
-                                "messageId": rows[key],
-                            }
+                        for terminal_event in finalize("interrupted"):
+                            yield terminal_event
                     await _reconcile(conn, thread_id, session_id, local_rows)
                     return
 
                 if event_type == "session.execution.failed":
                     if not row_order:
-                        _insert_message(conn, thread_id, "assistant", "", "failed")
+                        insert_empty_row("failed")
                     else:
                         finalize("failed")
                     yield {
@@ -653,18 +685,12 @@ async def stream_run(
 
                 if event_type == "session.idle":
                     if not row_order:
-                        row_id = _insert_message(conn, thread_id, "assistant", "", "complete")
+                        row_id, terminal_events = insert_empty_row("complete")
                         local_rows.append((row_id, "assistant"))
-                        yield {**base, "type": "TEXT_MESSAGE_START", "messageId": row_id}
-                        yield {**base, "type": "TEXT_MESSAGE_END", "messageId": row_id}
                     else:
-                        finalize("complete")
-                        for key in row_order:
-                            yield {
-                                **base,
-                                "type": "TEXT_MESSAGE_END",
-                                "messageId": rows[key],
-                            }
+                        terminal_events = finalize("complete")
+                    for terminal_event in terminal_events:
+                        yield terminal_event
                     await _reconcile(conn, thread_id, session_id, local_rows)
                     yield {**base, "type": "RUN_FINISHED"}
                     return
@@ -689,7 +715,7 @@ async def stream_run(
         # arrived yet, persist an empty interrupted row so the user message is
         # not orphaned.
         if not row_order:
-            _insert_message(conn, thread_id, "assistant", "", "interrupted")
+            insert_empty_row("interrupted")
         finalize("interrupted")
         _spawn_interrupt(session_id)
         raise

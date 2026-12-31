@@ -16,7 +16,10 @@ _THREAD_SELECT = (
     "LEFT JOIN projects p ON p.id = t.project_id "
     "LEFT JOIN folders f ON f.id = t.folder_id"
 )
-_MESSAGE_COLUMNS = "id, thread_id, role, content, status, created_at"
+_MESSAGE_COLUMNS = (
+    "id, thread_id, role, content, status, created_at,"
+    " started_at, finished_at, first_token_ms, duration_ms"
+)
 
 
 class AgentNotFoundError(Exception):
