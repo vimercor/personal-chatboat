@@ -48,6 +48,8 @@ export interface AppRailProps {
   onDeleteFolder: (folder: Folder) => void | Promise<void>
   /** Pane reorder menu; omitted on Home, Settings, and Help. */
   paneMenu?: ReactNode
+  /** Background runs, shown above Home. */
+  runInbox?: ReactNode
 }
 
 const itemClass =
@@ -83,6 +85,7 @@ export function AppRail({
   onRenameFolder,
   onDeleteFolder,
   paneMenu,
+  runInbox,
 }: AppRailProps) {
   const [expandedProjectId, setExpandedProjectId] = useState<number | null>(null)
   const [newFolderFor, setNewFolderFor] = useState<number | null>(null)
@@ -152,6 +155,8 @@ export function AppRail({
           <span className="truncate">New session</span>
         </button>
       </div>
+
+      {runInbox}
 
       <div className="mb-[var(--space-2)] flex items-center justify-between px-[var(--space-1)]">
         <button

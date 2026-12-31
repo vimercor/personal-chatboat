@@ -82,6 +82,17 @@ function setup(overrides: Partial<Parameters<typeof AppRail>[0]> = {}) {
 beforeEach(cleanup)
 
 describe('AppRail', () => {
+  it('renders the runInbox node between the new-session actions and Home', () => {
+    setup({ runInbox: <div data-testid="run-inbox-slot">inbox</div> })
+
+    const slot = screen.getByTestId('run-inbox-slot')
+    expect(screen.getByRole('complementary', { name: 'Projects' }).contains(slot)).toBe(true)
+    const follows = (a: Node, b: Node) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(follows(screen.getByRole('button', { name: 'New session' }), slot)).toBe(true)
+    expect(follows(slot, screen.getByRole('button', { name: 'Home' }))).toBe(true)
+  })
+
   it('hides the rail through the collapse control', async () => {
     const onCollapse = vi.fn()
     setup({ onCollapse })

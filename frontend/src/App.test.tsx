@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, waitFor, fireEvent, act, cleanup, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach } from 'vitest'
+import { afterEach, beforeEach } from 'vitest'
 import { StrictMode } from 'react'
 import App, { applyQuoteDraft, composerStopProps } from './App'
 import { Composer } from './components/Composer'
@@ -125,6 +125,16 @@ vi.mock('./api/chat', () => ({
   enhancePrompt: vi.fn(),
   deleteMessage: vi.fn(),
 }))
+vi.mock('./api/runs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./api/runs')>()
+  return {
+    ...actual,
+    listActiveRuns: vi.fn().mockResolvedValue([]),
+    // No server here to end an aborted run's stream: failing makes useChat
+    // abort it locally, which the composer Stop tests rely on.
+    abortRun: vi.fn().mockRejectedValue(new Error('no server')),
+  }
+})
 vi.mock('./api/settings', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api/settings')>()
   return {
@@ -2518,5 +2528,90 @@ describe('theme', () => {
     })
 
     expect(document.documentElement.dataset.theme).toBe('dark-neutral')
+  })
+})
+
+describe('App background run inbox', () => {
+  const other: Thread = { ...thread, id: 11, title: 'Second thread' }
+  const activeRun = {
+    runId: 'run-11',
+    threadId: 11,
+    threadTitle: 'Second thread',
+    engine: 'openrouter' as const,
+    status: 'running' as const,
+    startedAt: '2026-01-01T00:00:00Z',
+  }
+
+  beforeEach(async () => {
+    cleanup()
+    localStorage.clear()
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const { listActiveRuns, abortRun } = await import('./api/runs')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread, other])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockReset().mockResolvedValue([])
+    vi.mocked(listActiveRuns).mockReset().mockResolvedValue([activeRun])
+    vi.mocked(abortRun).mockReset().mockResolvedValue(undefined)
+  })
+
+  afterEach(async () => {
+    const { listActiveRuns } = await import('./api/runs')
+    vi.mocked(listActiveRuns).mockReset().mockResolvedValue([])
+  })
+
+  it('shows a Background run and opens its thread', async () => {
+    const { getMessages } = await import('./api/threads')
+    render(<App />)
+
+    const inbox = await screen.findByTestId('run-inbox')
+    expect(getMessages).not.toHaveBeenCalledWith(11)
+    await userEvent.click(within(inbox).getByRole('button', { name: 'Open Second thread' }))
+
+    await waitFor(() => expect(getMessages).toHaveBeenCalledWith(11))
+    expect(
+      within(screen.getByTestId('run-inbox'))
+        .getByRole('button', { name: 'Open Second thread' })
+        .getAttribute('aria-current'),
+    ).toBe('true')
+  })
+
+  it('stops a Background run and refreshes the inbox', async () => {
+    const { listActiveRuns, abortRun } = await import('./api/runs')
+    render(<App />)
+    const stop = await screen.findByRole('button', { name: 'Stop Second thread' })
+
+    vi.mocked(listActiveRuns).mockResolvedValue([])
+    await userEvent.click(stop)
+
+    expect(abortRun).toHaveBeenCalledWith('run-11')
+    await waitFor(() => expect(screen.queryByTestId('run-inbox')).toBeNull())
+  })
+
+  it('refreshes the Background inbox on thread switch and when a send finishes', async () => {
+    const { listActiveRuns } = await import('./api/runs')
+    const { streamChat } = await import('./api/chat')
+    let finish!: () => void
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(streamChat).mockImplementation(async function* () {
+      await gate
+      yield { type: 'RUN_FINISHED' }
+    })
+    render(<App />)
+    await screen.findByTestId('run-inbox')
+    expect(listActiveRuns).toHaveBeenCalledTimes(1)
+
+    await userEvent.click(await screen.findByText('First thread'))
+    await waitFor(() => expect(listActiveRuns).toHaveBeenCalledTimes(2))
+
+    await userEvent.type(screen.getByPlaceholderText('Ask anything…'), 'hi{Enter}')
+    await waitFor(() => expect(streamChat).toHaveBeenCalled())
+    expect(listActiveRuns).toHaveBeenCalledTimes(2)
+    await act(async () => finish())
+    await waitFor(() => expect(listActiveRuns).toHaveBeenCalledTimes(3))
   })
 })

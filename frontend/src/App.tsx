@@ -24,6 +24,7 @@ import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeCon
 import type { OpenCodeCommand, OpenCodeConfig, OpenCodeSkill, OpenCodeThreadInput } from './api/opencode'
 import { addProject, deleteProject, listProjects, renameProject, touchProject } from './api/projects'
 import { getTheme, updateTheme } from './api/settings'
+import { abortRun } from './api/runs'
 import {
   applyTheme,
   isThemeId,
@@ -43,6 +44,7 @@ import {
   writeSidebarCollapsed,
 } from './lib/layoutPrefs'
 import { pushRecent, readRecent, writeRecent } from './lib/recentThreads'
+import { useActiveRuns } from './hooks/useActiveRuns'
 import { useChat } from './hooks/useChat'
 import { useEscapeStop } from './hooks/useEscapeStop'
 import { useShortcuts } from './hooks/useShortcuts'
@@ -51,6 +53,7 @@ import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { ActivityDrawer } from './components/ActivityDrawer'
 import { AgentModal } from './components/AgentModal'
 import { AppRail } from './components/AppRail'
+import { RunInbox } from './components/RunInbox'
 import { Breadcrumb } from './components/Breadcrumb'
 import { CodePane, type OpenFileRequest } from './components/CodePane'
 import { CommandPalette, type PaletteAction, type PaletteActionId } from './components/CommandPalette'
@@ -313,6 +316,20 @@ export default function App() {
     }
   }, [activeThreadId, engine])
   const chat = useChat(activeThreadId ?? 0, engine)
+  const { runs, connection, refresh: refreshRuns } = useActiveRuns()
+  // Switching threads or finishing a send changes what is running: refetch
+  // then rather than waiting for the next poll.
+  const runsSeenRef = useRef({ activeThreadId, isStreaming: chat.isStreaming })
+  useEffect(() => {
+    const seen = runsSeenRef.current
+    runsSeenRef.current = { activeThreadId, isStreaming: chat.isStreaming }
+    if (
+      seen.activeThreadId !== activeThreadId ||
+      (seen.isStreaming && !chat.isStreaming)
+    ) {
+      refreshRuns()
+    }
+  }, [activeThreadId, chat.isStreaming, refreshRuns])
   useEscapeStop(
     chat.isStreaming,
     chat.abort,
@@ -933,8 +950,22 @@ export default function App() {
     (sidebarOpen
       ? 'fixed inset-y-0 left-0 z-40 shadow-lg md:static md:shadow-none'
       : 'hidden md:block')
+  const runInbox = (
+    <RunInbox
+      runs={runs}
+      connection={connection}
+      activeThreadId={activeThreadId}
+      onOpen={handleSelectThread}
+      onStop={(runId) => {
+        void abortRun(runId)
+          .then(refreshRuns)
+          .catch(() => {})
+      }}
+    />
+  )
   const railElement = (
     <AppRail
+      runInbox={runInbox}
       projects={projects}
       selectedProjectId={selectedProjectId}
       folders={folders}
