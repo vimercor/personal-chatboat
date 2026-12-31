@@ -189,6 +189,14 @@ describe('Composer', () => {
     setup({ onCompact: vi.fn(), compacting: true })
     expect(screen.getByRole('button', { name: 'Compact conversation' }).textContent).toBe('Compacting…')
   })
+
+  it('keeps Enhance, Compact, and Send visible with text-style action buttons', () => {
+    setup({ draft: 'hello', onCompact: vi.fn() })
+    expect(screen.getByRole('button', { name: /Enhance/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Compact/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Send/ })).toBeTruthy()
+    expect(document.querySelector('[data-composer-shell]')).toBeTruthy()
+  })
 })
 
 function PickerHarness({

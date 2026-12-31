@@ -203,11 +203,10 @@ export function Composer({
 
   return (
     <div
-      className="border-t p-[var(--space-3)]"
+      data-composer-shell
+      className="rounded-[var(--radius-lg)] border p-[var(--space-3)] focus-within:border-[var(--accent)]"
       style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
     >
-      {/* Full-width band, centered content column matching the chat column. */}
-      <div className="mx-auto w-full">
       {toolbar && <div className="mb-[var(--space-2)]">{toolbar}</div>}
       {agent && (
         <button
@@ -257,8 +256,7 @@ export function Composer({
         )}
         <textarea
           ref={textareaRef}
-          className="w-full resize-none rounded-[var(--radius-md)] border p-[var(--space-2)] text-base outline-none focus:border-[var(--accent)]"
-          style={{ borderColor: 'var(--edge)' }}
+          className="w-full resize-none border-0 bg-transparent p-0 text-base outline-none"
           rows={3}
           placeholder="Ask anything…"
           aria-label="Message draft"
@@ -295,16 +293,16 @@ export function Composer({
             title="Summarise older messages to free context"
             disabled={compactDisabled}
             onClick={onCompact}
-            className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm disabled:cursor-not-allowed disabled:opacity-40"
-            style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+            className="shell-button disabled:cursor-not-allowed disabled:opacity-40"
+            style={{ color: 'var(--ink-muted)' }}
           >
             {compacting ? 'Compacting…' : 'Compact'}
           </button>
         )}
         <button
           type="button"
-          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm disabled:cursor-not-allowed disabled:opacity-40"
-          style={{ borderColor: 'var(--edge)', color: 'var(--accent)' }}
+          className="shell-button disabled:cursor-not-allowed disabled:opacity-40"
+          style={{ color: 'var(--accent)' }}
           onClick={() => void handleEnhance()}
           disabled={enhanceDisabled}
           title="Enhance prompt — rewrite the draft before sending"
@@ -313,14 +311,13 @@ export function Composer({
         </button>
         <button
           type="button"
-          className="rounded-[var(--radius-sm)] px-[var(--space-3)] py-[var(--space-1)] text-sm font-medium disabled:opacity-50"
+          className="rounded-[var(--radius-md)] px-[var(--space-3)] py-[var(--space-1)] text-sm font-medium disabled:opacity-50"
           style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
           onClick={send}
           disabled={disabled || draft.trim() === ''}
         >
           Send
         </button>
-      </div>
       </div>
     </div>
   )

@@ -63,6 +63,7 @@ import { PermissionBar } from './components/PermissionBar'
 import { FormBar } from './components/FormBar'
 import { FolderPicker } from './components/FolderPicker'
 import { HomeView } from './components/HomeView'
+import { PanelLeftIcon } from './components/icons'
 import { OpenCodeThreadModal } from './components/OpenCodeThreadModal'
 import { SettingsView } from './components/SettingsView'
 import { Toaster } from './components/Toaster'
@@ -871,11 +872,10 @@ export default function App() {
       <button
         type="button"
         aria-label="Show sidebar"
-        className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-        style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+        className="shell-button"
         onClick={() => handleSidebarCollapse(false)}
       >
-        ☰
+        <PanelLeftIcon />
       </button>
     </div>
   ) : null
@@ -991,48 +991,50 @@ export default function App() {
               />
             </>
           )}
-          <Composer
-            draft={draft}
-            onDraftChange={handleDraftChange}
-            onSend={handleSend}
-            agent={activeAgent}
-            onAgentClick={(agent) => void handleNewChat(agent)}
-            disabled={!chatReady || chat.isStreaming || hasPendingQuestion}
-            onSearchFiles={
-              engine === 'opencode' && activeThreadId !== null
-                ? (q) =>
-                    searchWorkspaceFiles(activeThreadId, q).then(
-                      (response) => response.files,
-                    )
-                : undefined
-            }
-            onCompact={
-              engine === 'opencode'
-                ? () => void chat.compact()
-                : undefined
-            }
-            compactDisabled={
-              chat.isStreaming ||
-              chat.messages.length === 0 ||
-              chat.compactionDraft.running
-            }
-            compacting={chat.compactionDraft.running}
-            toolbar={
-              engine === 'opencode' ? (
-                <OpenCodeControls
-                  threadId={activeThreadId}
-                  disabled={chat.isStreaming}
-                  onCommandSelected={(name) =>
-                    handleDraftChange(
-                      draft.trim() ? `/${name} ${draft.trim()}` : `/${name} `,
-                    )
-                  }
-                  onRunSkill={(skillId) => void chat.runSkill(skillId)}
-                  onAgentChange={handleOpenCodeAgentChange}
-                />
-              ) : undefined
-            }
-          />
+          <div className="px-[var(--space-6)] pb-[var(--space-3)] max-md:px-[var(--space-3)]">
+            <Composer
+              draft={draft}
+              onDraftChange={handleDraftChange}
+              onSend={handleSend}
+              agent={activeAgent}
+              onAgentClick={(agent) => void handleNewChat(agent)}
+              disabled={!chatReady || chat.isStreaming || hasPendingQuestion}
+              onSearchFiles={
+                engine === 'opencode' && activeThreadId !== null
+                  ? (q) =>
+                      searchWorkspaceFiles(activeThreadId, q).then(
+                        (response) => response.files,
+                      )
+                  : undefined
+              }
+              onCompact={
+                engine === 'opencode'
+                  ? () => void chat.compact()
+                  : undefined
+              }
+              compactDisabled={
+                chat.isStreaming ||
+                chat.messages.length === 0 ||
+                chat.compactionDraft.running
+              }
+              compacting={chat.compactionDraft.running}
+              toolbar={
+                engine === 'opencode' ? (
+                  <OpenCodeControls
+                    threadId={activeThreadId}
+                    disabled={chat.isStreaming}
+                    onCommandSelected={(name) =>
+                      handleDraftChange(
+                        draft.trim() ? `/${name} ${draft.trim()}` : `/${name} `,
+                      )
+                    }
+                    onRunSkill={(skillId) => void chat.runSkill(skillId)}
+                    onAgentChange={handleOpenCodeAgentChange}
+                  />
+                ) : undefined
+              }
+            />
+          </div>
         </div>
       </>
     ) : null
@@ -1042,15 +1044,16 @@ export default function App() {
       {/* Mobile rail toggle — hidden from md up, and while the full-screen
           code overlay covers the app. */}
       {(!paneLayout.codeOpen || !isNarrow) && (
-        <button
-          type="button"
-          aria-label="Toggle sidebar"
-          className="fixed top-[var(--space-2)] left-[var(--space-2)] z-50 rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-sm md:hidden"
-          style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-          onClick={() => setSidebarOpen((open) => !open)}
-        >
-          ☰
-        </button>
+        <div className="fixed top-[var(--space-2)] left-[var(--space-2)] z-50 md:hidden">
+          <button
+            type="button"
+            aria-label="Toggle sidebar"
+            className="shell-button"
+            onClick={() => setSidebarOpen((open) => !open)}
+          >
+            <PanelLeftIcon />
+          </button>
+        </div>
       )}
       {sidebarOpen && (
         <div

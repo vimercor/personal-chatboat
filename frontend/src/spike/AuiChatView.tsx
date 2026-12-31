@@ -344,7 +344,7 @@ export function AuiChatView({
           className="shrink-0 bg-[var(--bg)]"
           data-testid="chat-persistent-header"
         >
-          <div className="mx-auto w-full max-w-[945px] px-[var(--space-6)] pt-[var(--space-4)] pb-[var(--space-3)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-12)]">
+          <div className="mx-auto min-h-14 w-full max-w-[945px] px-[var(--space-6)] pt-[var(--space-4)] pb-[var(--space-3)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-12)]">
             <ChatHeader
               title={threadTitle ?? ''}
               projectName={projectName}

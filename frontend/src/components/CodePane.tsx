@@ -759,7 +759,7 @@ export function CodePane({
       style={{ backgroundColor: 'var(--bg)', color: 'var(--ink)' }}
     >
       <header
-        className="flex flex-none items-center gap-[var(--space-2)] border-b px-[var(--space-3)] py-[var(--space-2)]"
+        className="flex min-h-14 flex-none items-center gap-[var(--space-2)] border-b px-[var(--space-3)] py-[var(--space-2)]"
         style={{ borderColor: 'var(--edge)' }}
       >
         <span className="flex-none text-sm font-medium">Editor</span>
