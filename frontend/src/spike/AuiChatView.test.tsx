@@ -1095,3 +1095,111 @@ describe('AuiChatView conversation search', () => {
     expect(screen.getByTestId('conversation-search')).toBeTruthy()
   })
 })
+
+describe('AuiChatView agent status pill', () => {
+  const question: Message = {
+    id: 1,
+    thread_id: 1,
+    role: 'user',
+    content: 'q1',
+    status: 'complete',
+    created_at: '2026-01-01T00:00:00Z',
+  }
+  const answer: Message = {
+    id: 2,
+    thread_id: 1,
+    role: 'assistant',
+    content: 'r1',
+    status: 'complete',
+    created_at: '2026-01-01T00:00:01Z',
+  }
+
+  it('shows Thinking… in the header while streaming with reasoning', () => {
+    render(
+      <AuiChatView
+        threadId={1}
+        threadTitle="T"
+        chat={mockChat({
+          messages: [question],
+          isStreaming: true,
+          reasoning: 'step by step',
+        })}
+      />,
+    )
+    const pill = within(screen.getByTestId('chat-header')).getByTestId('agent-status')
+    expect(pill.textContent).toBe('Thinking…')
+    expect(pill.getAttribute('data-tone')).toBe('active')
+  })
+
+  it('shows Waiting for you with a pending permission', () => {
+    render(
+      <AuiChatView
+        threadId={1}
+        threadTitle="T"
+        chat={mockChat({
+          messages: [question],
+          isStreaming: true,
+          permissions: [
+            { id: 'p1', action: 'Run command', resources: ['ls'], status: 'pending' },
+          ],
+        })}
+      />,
+    )
+    const pill = within(screen.getByTestId('chat-header')).getByTestId('agent-status')
+    expect(pill.textContent).toBe('Waiting for you')
+    expect(pill.getAttribute('data-tone')).toBe('waiting')
+  })
+
+  it('shows Responding… while streaming without reasoning', () => {
+    render(
+      <AuiChatView
+        threadId={1}
+        threadTitle="T"
+        chat={mockChat({ messages: [question], isStreaming: true })}
+      />,
+    )
+    const pill = within(screen.getByTestId('chat-header')).getByTestId('agent-status')
+    expect(pill.textContent).toBe('Responding…')
+    expect(pill.getAttribute('data-tone')).toBe('active')
+  })
+
+  it('is hidden on an idle complete thread', () => {
+    render(
+      <AuiChatView
+        threadId={1}
+        threadTitle="T"
+        chat={mockChat({ messages: [question, answer] })}
+      />,
+    )
+    expect(screen.queryByTestId('agent-status')).toBeNull()
+  })
+
+  it('shows Run failed alongside the error banner', () => {
+    render(
+      <AuiChatView
+        threadId={1}
+        threadTitle="T"
+        chat={mockChat({ messages: [question], error: 'boom' })}
+      />,
+    )
+    expect(screen.getByTestId('error-banner').textContent).toContain('boom')
+    const pill = within(screen.getByTestId('chat-header')).getByTestId('agent-status')
+    expect(pill.textContent).toBe('Run failed')
+    expect(pill.getAttribute('data-tone')).toBe('error')
+  })
+
+  it('shows Stopped after an interrupted last message', () => {
+    render(
+      <AuiChatView
+        threadId={1}
+        threadTitle="T"
+        chat={mockChat({
+          messages: [question, { ...answer, status: 'interrupted' }],
+        })}
+      />,
+    )
+    const pill = within(screen.getByTestId('chat-header')).getByTestId('agent-status')
+    expect(pill.textContent).toBe('Stopped')
+    expect(pill.getAttribute('data-tone')).toBe('muted')
+  })
+})

@@ -29,6 +29,7 @@ import { useConversationSearch } from '../hooks/useConversationSearch'
 import { useCopy } from '../hooks/useCopy'
 import { useStickyScroll } from '../hooks/useStickyScroll'
 import { dayKey } from '../lib/dates'
+import { deriveAgentStatus } from '../lib/agentStatus'
 import { countLaterMessages, editNoticeText } from '../lib/editNotice'
 import { messageTiming } from '../lib/timing'
 import {
@@ -703,6 +704,17 @@ export function AuiChatView({
   const lastUser = [...visibleMessages].reverse().find((m) => m.role === 'user')
   const standaloneReasoning =
     chat.reasoning !== '' && currentTurnAssistantIndex(visibleMessages) < 0
+  const agentStatus = deriveAgentStatus({
+    isStreaming: chat.isStreaming,
+    error: chat.error,
+    reasoning: chat.reasoning,
+    toolCalls: chat.toolCalls,
+    subagents: chat.subagents,
+    permissions: chat.permissions,
+    forms: chat.forms,
+    messages: chat.messages,
+    runConnection: chat.runConnection,
+  })
 
   function handleMouseUp() {
     if (!onQuote) return
@@ -744,6 +756,7 @@ export function AuiChatView({
               onToggleEditor={onToggleEditor}
               paneMenu={paneMenu}
               onSearchConversation={openSearch}
+              agentStatus={agentStatus}
             />
           </div>
         </header>

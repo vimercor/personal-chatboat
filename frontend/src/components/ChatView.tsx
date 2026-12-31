@@ -3,6 +3,9 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
+import { AgentStatusPill } from './AgentStatusPill'
+import { deriveAgentStatus } from '../lib/agentStatus'
+import type { AgentStatus } from '../lib/agentStatus'
 import { ConversationMap } from './ConversationMap'
 import { ConversationSearchBar } from './ConversationSearchBar'
 import { CostMeter } from './CostMeter'
@@ -116,6 +119,11 @@ export function ChatView({
     clearError,
     compaction,
     compactionDraft,
+    toolCalls,
+    subagents,
+    permissions,
+    forms,
+    runConnection,
   } = chat ?? owned
   // OpenCode sessions are managed server-side; message edits/reverts go through
   // the OpenCode revert API rather than local row manipulation.
@@ -205,6 +213,18 @@ export function ChatView({
   const showEmptyThread =
     !isStreaming && messages.every((m) => m.role === 'context')
 
+  const agentStatus = deriveAgentStatus({
+    isStreaming,
+    error,
+    reasoning,
+    toolCalls,
+    subagents,
+    permissions,
+    forms,
+    messages,
+    runConnection,
+  })
+
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="sr-only" role="status" aria-live="polite">
@@ -231,6 +251,7 @@ export function ChatView({
               onToggleEditor={onToggleEditor}
               paneMenu={paneMenu}
               onSearchConversation={openSearch}
+              agentStatus={agentStatus}
             />
           </div>
         </header>
@@ -932,6 +953,7 @@ export function ChatHeader({
   onToggleEditor,
   paneMenu,
   onSearchConversation,
+  agentStatus,
 }: {
   title: string
   projectName?: string
@@ -945,6 +967,7 @@ export function ChatHeader({
   onToggleEditor?: () => void
   paneMenu?: ReactNode
   onSearchConversation?: () => void
+  agentStatus?: AgentStatus | null
 }) {
   const { copy, copied } = useCopy()
 
@@ -975,6 +998,7 @@ export function ChatHeader({
         )}
       </div>
       <div className="flex flex-none items-center gap-[var(--space-2)]">
+        <AgentStatusPill status={agentStatus ?? null} />
         {onSearchConversation && (
           <button
             type="button"

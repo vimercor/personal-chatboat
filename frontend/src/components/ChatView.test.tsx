@@ -1270,3 +1270,87 @@ describe('ChatView conversation search', () => {
     expect(screen.getByTestId('conversation-search')).toBeTruthy()
   })
 })
+
+describe('ChatView agent status pill', () => {
+  it('shows Thinking… in the header while streaming with reasoning', () => {
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="T"
+        chat={makeChat([u('q1')], { isStreaming: true, reasoning: 'step by step' })}
+      />,
+    )
+    const sparkle = within(screen.getByTestId('chat-header')).getByTestId('agent-status')
+    expect(sparkle.textContent).toBe('Thinking…')
+    expect(sparkle.getAttribute('data-tone')).toBe('active')
+  })
+
+  it('shows Waiting for you with a pending permission', () => {
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="T"
+        chat={makeChat([u('q1')], {
+          isStreaming: true,
+          permissions: [
+            { id: 'p1', action: 'Run command', resources: ['ls'], status: 'pending' },
+          ],
+        })}
+      />,
+    )
+    const pill = within(screen.getByTestId('chat-header')).getByTestId('agent-status')
+    expect(pill.textContent).toBe('Waiting for you')
+    expect(pill.getAttribute('data-tone')).toBe('waiting')
+  })
+
+  it('shows Responding… while streaming without reasoning', () => {
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="T"
+        chat={makeChat([u('q1')], { isStreaming: true })}
+      />,
+    )
+    const pill = within(screen.getByTestId('chat-header')).getByTestId('agent-status')
+    expect(pill.textContent).toBe('Responding…')
+    expect(pill.getAttribute('data-tone')).toBe('active')
+  })
+
+  it('is hidden on an idle complete thread', () => {
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="T"
+        chat={makeChat([u('q1'), a('r1')])}
+      />,
+    )
+    expect(screen.queryByTestId('agent-status')).toBeNull()
+  })
+
+  it('shows Run failed alongside the error banner', () => {
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="T"
+        chat={makeChat([u('q1')], { error: 'boom' })}
+      />,
+    )
+    expect(screen.getByTestId('error-banner').textContent).toContain('boom')
+    const pill = within(screen.getByTestId('chat-header')).getByTestId('agent-status')
+    expect(pill.textContent).toBe('Run failed')
+    expect(pill.getAttribute('data-tone')).toBe('error')
+  })
+
+  it('shows Stopped after an interrupted last message', () => {
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="T"
+        chat={makeChat([u('q1'), { ...a('partial'), status: 'interrupted' }])}
+      />,
+    )
+    const pill = within(screen.getByTestId('chat-header')).getByTestId('agent-status')
+    expect(pill.textContent).toBe('Stopped')
+    expect(pill.getAttribute('data-tone')).toBe('muted')
+  })
+})
