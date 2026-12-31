@@ -1,9 +1,16 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, it, expect, vi } from 'vitest'
-import type { ToolCallMessagePartProps } from '@assistant-ui/react'
+import type {
+  ReasoningMessagePartProps,
+  TextMessagePartProps,
+  ToolCallMessagePartProps,
+} from '@assistant-ui/react'
 import {
   FormRenderer,
+  MarkdownTextRenderer,
   PermissionRenderer,
+  PlainTextRenderer,
+  ReasoningRenderer,
   ToolCallRenderer,
 } from './toolRenderers'
 
@@ -66,6 +73,34 @@ describe('ToolCallRenderer', () => {
     )
     fireEvent.click(screen.getByRole('button'))
     expect(screen.getByText('plain output')).toBeTruthy()
+  })
+})
+
+function textProps(text: string, status = 'complete'): TextMessagePartProps {
+  return { text, status: { type: status } } as unknown as TextMessagePartProps
+}
+
+describe('Text renderers', () => {
+  it('renders assistant markdown as formatting', () => {
+    render(<MarkdownTextRenderer {...textProps('Bold **text** and `code`')} />)
+    expect(screen.getByText('text').tagName).toBe('STRONG')
+    expect(screen.getByText('code').tagName).toBe('CODE')
+  })
+
+  it('renders user text literally', () => {
+    render(<PlainTextRenderer {...textProps('raw **text**')} />)
+    expect(screen.getByText('raw **text**')).toBeTruthy()
+    expect(screen.queryByText('text')).toBeNull()
+  })
+
+  it('renders reasoning through the collapsible ThinkingBlock', () => {
+    const props = {
+      text: 'hmm',
+      status: { type: 'running' },
+    } as unknown as ReasoningMessagePartProps
+    render(<ReasoningRenderer {...props} />)
+    expect(screen.getByTestId('thinking-block')).toBeTruthy()
+    expect(screen.getByText('hmm')).toBeTruthy()
   })
 })
 

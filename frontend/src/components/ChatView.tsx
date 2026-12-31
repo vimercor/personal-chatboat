@@ -390,7 +390,7 @@ function BriefingRow({ content }: { content: string }) {
 }
 
 /** Compact cost/token line for the latest OpenCode run. */
-function UsageLine({ usage }: { usage: Usage }) {
+export function UsageLine({ usage }: { usage: Usage }) {
   const tokens = usage.tokens
   let tokenText = ''
   if (tokens && typeof tokens === 'object') {
@@ -784,7 +784,7 @@ function ProjectContext({
 }
 
 /** Summary and the verbatim recent conversation OpenCode kept beside it. */
-function CompactionBlock({ compaction }: { compaction: Compaction }) {
+export function CompactionBlock({ compaction }: { compaction: Compaction }) {
   const when = formatRelativeTime(compaction.created_at)
   const before =
     typeof compaction.before_tokens === 'number'

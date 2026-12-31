@@ -8,7 +8,7 @@
 
 **Tech Stack:** React 19, TypeScript, `@assistant-ui/react@0.16.1`, Vite 7, Vitest
 
-**Spec:** `docs/superpowers/specs/2026-12-31-assistant-ui-chat-design.md` (short design approved in conversation)
+**Spec:** No separate spec file was committed; the design was agreed in conversation. The plan below and `.superpowers/sdd/2026-12-31-assistant-ui-chat-integration/progress.md` (rulings) are the binding requirements.
 
 ## Global Constraints
 

@@ -1,13 +1,21 @@
 import { useState } from 'react'
-import type { ToolCallMessagePartProps } from '@assistant-ui/react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import type {
+  ReasoningMessagePartProps,
+  TextMessagePartProps,
+  ToolCallMessagePartProps,
+} from '@assistant-ui/react'
 import type {
   FormAnswer,
   FormRequest,
   PermissionDecision,
   PermissionRequest,
 } from '../types'
+import { CodeBlock } from '../components/CodeBlock'
 import { FormBar } from '../components/FormBar'
 import { PermissionBar } from '../components/PermissionBar'
+import { ThinkingBlock } from '../components/ThinkingBlock'
 
 /** Render an arbitrary tool payload: strings verbatim, everything else JSON. */
 function stringify(value: unknown): string {
@@ -30,7 +38,9 @@ export function ToolCallRenderer(props: ToolCallMessagePartProps) {
   const isRunning =
     props.status?.type === 'running' || (!hasResult && !props.isError)
   const hasArgs =
-    props.args !== undefined && Object.keys(props.args as object).length > 0
+    props.args != null &&
+    typeof props.args === 'object' &&
+    Object.keys(props.args as object).length > 0
 
   return (
     <div
@@ -83,6 +93,58 @@ export function ToolCallRenderer(props: ToolCallMessagePartProps) {
       )}
     </div>
   )
+}
+
+/** User text: literal whitespace, matching ChatView's user bubbles. */
+export function PlainTextRenderer({ text }: TextMessagePartProps) {
+  return <p className="whitespace-pre-wrap">{text}</p>
+}
+
+/**
+ * Assistant text: markdown with fenced code blocks, matching ChatView's
+ * MessageRow so replies keep their formatting under the new view.
+ */
+export function MarkdownTextRenderer({ text }: TextMessagePartProps) {
+  return (
+    <div className="markdown">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          pre: (props) => <CodeBlock>{props.children}</CodeBlock>,
+          table: ({ node, ...rest }) => {
+            void node
+            return (
+              <div className="markdown-table-scroll">
+                <table {...rest} />
+              </div>
+            )
+          },
+          a: ({ node, href, children, ...rest }) => {
+            void node
+            if (href?.startsWith('#')) {
+              return (
+                <a href={href} {...rest}>
+                  {children}
+                </a>
+              )
+            }
+            return (
+              <a href={href} {...rest} target="_blank" rel="noopener noreferrer">
+                {children}
+              </a>
+            )
+          },
+        }}
+      >
+        {text}
+      </ReactMarkdown>
+    </div>
+  )
+}
+
+/** Streamed reasoning, rendered with the existing collapsible ThinkingBlock. */
+export function ReasoningRenderer({ text, status }: ReasoningMessagePartProps) {
+  return <ThinkingBlock text={text} streaming={status?.type === 'running'} />
 }
 
 /**

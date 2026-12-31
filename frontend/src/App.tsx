@@ -884,6 +884,7 @@ export default function App() {
       <>
         {USE_AUI_CHAT ? (
           <AuiChatView
+            key={activeThreadId}
             threadId={activeThreadId}
             chat={chat}
             onForkThread={handleForkThread}

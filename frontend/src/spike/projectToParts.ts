@@ -21,22 +21,46 @@ function toAuiStatus(status: Message['status']): MessageStatus | undefined {
   }
 }
 
-/** Check if a tool call belongs to a given assistant message (between its created_at and the next user message). */
-function toolCallsForMessage(message: Message, allMessages: Message[], toolCalls: ToolCall[]): ToolCall[] {
-  if (message.role !== 'assistant') return []
-  const msgIndex = allMessages.indexOf(message)
-  const msgTime = new Date(message.created_at).getTime()
-  const nextUserIndex = allMessages.findIndex(
-    (m, i) => i > msgIndex && m.role === 'user',
-  )
-  const endTime = nextUserIndex >= 0
-    ? new Date(allMessages[nextUserIndex].created_at).getTime()
-    : Infinity
+function timeOf(message: Message): number {
+  return new Date(message.created_at).getTime()
+}
 
-  return toolCalls.filter((tc) => {
-    const tcTime = tc.created_at ? new Date(tc.created_at).getTime() : msgTime
-    return tcTime >= msgTime && tcTime < endTime
-  })
+/**
+ * Pick the assistant message a tool call belongs to.
+ *
+ * Live TOOL_CALL_START events carry no `created_at`; those attach to the last
+ * assistant message (the current turn). A timestamped call attaches to the
+ * last assistant message of its turn whose row started at or before the call;
+ * when the tool started before the assistant's text row (the normal streaming
+ * order for tool-first turns) it attaches to the first assistant row of the
+ * turn. Calls in a turn with no assistant row yet return -1 and stay hidden
+ * until the row appears (the ActivityDrawer shows live activity meanwhile).
+ */
+function assignToolCall(
+  call: ToolCall,
+  visible: Message[],
+  assistantIndices: number[],
+  lastAssistantIndex: number,
+): number {
+  if (assistantIndices.length === 0) return -1
+  const callTime = call.created_at ? new Date(call.created_at).getTime() : NaN
+  if (!Number.isFinite(callTime)) return lastAssistantIndex
+
+  let turnStart = -1
+  for (let i = visible.length - 1; i >= 0; i--) {
+    if (visible[i].role === 'user' && timeOf(visible[i]) <= callTime) {
+      turnStart = i
+      break
+    }
+  }
+  const inTurn = assistantIndices.filter((index) => index > turnStart)
+  if (inTurn.length === 0) return -1
+
+  let chosen = inTurn[0]
+  for (const index of inTurn) {
+    if (timeOf(visible[index]) <= callTime) chosen = index
+  }
+  return chosen
 }
 
 export function projectToParts(chat: UseChatResult): {
@@ -45,6 +69,21 @@ export function projectToParts(chat: UseChatResult): {
 } {
   const visible = chat.messages.filter((m) => m.role !== 'context')
   const isRunning = chat.isStreaming
+
+  const assistantIndices = visible
+    .map((message, index) => (message.role === 'assistant' ? index : -1))
+    .filter((index) => index >= 0)
+  const lastAssistantIndex =
+    assistantIndices.length > 0 ? assistantIndices[assistantIndices.length - 1] : -1
+
+  const callsByMessage = new Map<number, ToolCall[]>()
+  for (const call of chat.toolCalls) {
+    const target = assignToolCall(call, visible, assistantIndices, lastAssistantIndex)
+    if (target < 0) continue
+    const list = callsByMessage.get(target) ?? []
+    list.push(call)
+    callsByMessage.set(target, list)
+  }
 
   const messages: ThreadMessageLike[] = visible.map((message, idx) => {
     const parts: Array<
@@ -61,9 +100,9 @@ export function projectToParts(chat: UseChatResult): {
     > = []
     const role = message.role === 'system' ? 'system' : message.role === 'assistant' ? 'assistant' : 'user'
 
-    // For the last assistant message while streaming, inject reasoning before text
-    const isLastAssistant = role === 'assistant' && idx === visible.length - 1
-    if (isLastAssistant && chat.reasoning) {
+    // Reasoning belongs to the last assistant message, even if an optimistic
+    // user row was appended after it while streaming.
+    if (idx === lastAssistantIndex && chat.reasoning) {
       parts.push({ type: 'reasoning', text: chat.reasoning })
     }
 
@@ -72,14 +111,13 @@ export function projectToParts(chat: UseChatResult): {
 
     // Tool calls belonging to this assistant message
     if (role === 'assistant') {
-      const calls = toolCallsForMessage(message, visible, chat.toolCalls)
-      for (const call of calls) {
+      for (const call of callsByMessage.get(idx) ?? []) {
         parts.push({
           type: 'tool-call' as const,
           toolCallId: call.id,
           toolName: call.name,
           args: call.input as JsonObject | undefined,
-          result: call.output,
+          result: call.status === 'failed' ? (call.error ?? call.output) : call.output,
           isError: call.status === 'failed',
         })
       }
