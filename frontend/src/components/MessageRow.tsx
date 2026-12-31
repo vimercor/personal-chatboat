@@ -31,6 +31,8 @@ export interface MessageRowProps {
   canFork?: boolean
   canContinue?: boolean
   onContinue?: () => void
+  /** Marks this row as the active in-thread search match. */
+  searchMatch?: boolean
 }
 
 const statusNote: Partial<Record<Message['status'], string>> = {
@@ -184,6 +186,7 @@ export function MessageRow({
   canFork,
   canContinue,
   onContinue,
+  searchMatch,
 }: MessageRowProps) {  const isUser = message.role === 'user'
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(message.content)
@@ -298,6 +301,7 @@ export function MessageRow({
     <div
       className={'msg-row flex flex-col gap-1 group ' + (isUser ? 'items-end' : 'items-start')}
       data-message-id={message.id}
+      data-search-match={searchMatch ? 'true' : undefined}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={cancelLongPress}

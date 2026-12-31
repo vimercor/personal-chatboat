@@ -477,6 +477,11 @@ body {
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
+.msg-row[data-search-match='true'] .msg-bubble {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /*
  * Message three-dot menu. Touch devices (no hover) always show the trigger;
  * hover-capable pointers reveal it on row hover or keyboard focus.

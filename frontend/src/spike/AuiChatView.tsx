@@ -15,6 +15,7 @@ import type {
 import { enhancePrompt } from '../api/chat'
 import type { UseChatResult } from '../hooks/useChat'
 import { ConversationMap } from '../components/ConversationMap'
+import { ConversationSearchBar } from '../components/ConversationSearchBar'
 import { DaySeparator } from '../components/DaySeparator'
 import { EmptyThreadState } from '../components/EmptyThreadState'
 import { ErrorBanner } from '../components/ErrorBanner'
@@ -24,6 +25,7 @@ import {
   UsageLine,
 } from '../components/ChatView'
 import { useConversationMap } from '../hooks/useConversationMap'
+import { useConversationSearch } from '../hooks/useConversationSearch'
 import { useCopy } from '../hooks/useCopy'
 import { useStickyScroll } from '../hooks/useStickyScroll'
 import { dayKey } from '../lib/dates'
@@ -199,6 +201,7 @@ function AuiMessage({
   onForkThread,
   onReply,
   onDeleteMessage,
+  highlighted,
 }: {
   message: MessageState
   original: Message | undefined
@@ -211,6 +214,7 @@ function AuiMessage({
   onForkThread?: (messageId: number) => void | Promise<void>
   onReply?: (content: string) => void
   onDeleteMessage?: (messageId: number) => void | Promise<void>
+  highlighted?: boolean
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(original?.content ?? '')
@@ -361,6 +365,7 @@ function AuiMessage({
       key={message.id}
       data-role={message.role}
       data-message-id={original?.id}
+      data-search-match={highlighted ? 'true' : undefined}
       className={
         'msg-row group my-3 flex min-w-0 flex-col gap-1 ' +
         (isUser ? 'items-end' : 'items-start')
@@ -566,6 +571,18 @@ export function AuiChatView({
     activeMessageId: mapActiveMessageId,
     jumpToMessage: jumpToMapMessage,
   } = useConversationMap(mapScrollRef, chat ? chat.messages : EMPTY_MESSAGES)
+  const {
+    open: searchOpen,
+    openSearch,
+    closeSearch,
+    query: searchQuery,
+    setQuery: setSearchQuery,
+    hits: searchHits,
+    currentIndex: searchIndex,
+    activeMessageId: searchActiveMessageId,
+    next: nextSearchHit,
+    prev: prevSearchHit,
+  } = useConversationSearch(mapScrollRef, chat ? chat.messages : EMPTY_MESSAGES)
   const [quote, setQuote] = useState<{
     text: string
     top: number
@@ -726,9 +743,23 @@ export function AuiChatView({
               editorOpen={editorOpen}
               onToggleEditor={onToggleEditor}
               paneMenu={paneMenu}
+              onSearchConversation={openSearch}
             />
           </div>
         </header>
+      )}
+      {searchOpen && (
+        <div className="shrink-0 px-[var(--space-6)] pt-[var(--space-2)] max-md:px-[var(--space-3)]">
+          <ConversationSearchBar
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            matchCount={searchHits.length}
+            currentIndex={searchIndex ?? 0}
+            onPrev={prevSearchHit}
+            onNext={nextSearchHit}
+            onClose={closeSearch}
+          />
+        </div>
       )}
       <AssistantRuntimeProvider runtime={runtime}>
         <ThreadPrimitive.Root
@@ -791,6 +822,7 @@ export function AuiChatView({
                         onForkThread={onForkThread}
                         onReply={onReply}
                         onDeleteMessage={onDeleteMessage}
+                        highlighted={searchActiveMessageId === original?.id}
                       />
                     </>
                   )

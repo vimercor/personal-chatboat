@@ -1,0 +1,97 @@
+/** In-thread conversation search state, shortcut, and active-row scrolling. */
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { RefObject } from 'react'
+import { findMatches, stepHit, type SearchHit } from '../lib/conversationSearch'
+import { prefersReducedMotion } from '../lib/reducedMotion'
+import type { Message } from '../types'
+
+export interface UseConversationSearchResult {
+  open: boolean
+  openSearch: () => void
+  closeSearch: () => void
+  query: string
+  setQuery: (value: string) => void
+  hits: SearchHit[]
+  currentIndex: number | null
+  activeMessageId: number | null
+  next: () => void
+  prev: () => void
+}
+
+export function useConversationSearch(
+  scrollRef: RefObject<HTMLElement | null>,
+  messages: Message[],
+): UseConversationSearchResult {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [currentIndex, setCurrentIndex] = useState<number | null>(null)
+  const hits = useMemo(() => findMatches(messages, query), [messages, query])
+  const hitKey = useMemo(
+    () => hits.map((hit) => hit.messageId).join(','),
+    [hits],
+  )
+
+  useEffect(() => {
+    setCurrentIndex(hitKey === '' ? null : 0)
+  }, [hitKey, query])
+
+  const activeMessageId =
+    currentIndex !== null ? (hits[currentIndex]?.messageId ?? null) : null
+
+  const openSearch = useCallback(() => setOpen(true), [])
+  const closeSearch = useCallback(() => {
+    setOpen(false)
+    setQuery('')
+    setCurrentIndex(null)
+  }, [])
+
+  const next = useCallback(() => {
+    setCurrentIndex((index) => stepHit(hits, index, 1))
+  }, [hits])
+
+  const prev = useCallback(() => {
+    setCurrentIndex((index) => stepHit(hits, index, -1))
+  }, [hits])
+
+  useEffect(() => {
+    if (activeMessageId === null) return
+    const container = scrollRef.current
+    const target =
+      container?.querySelector<HTMLElement>(
+        `[data-message-id="${activeMessageId}"]`,
+      ) ??
+      (typeof document !== 'undefined'
+        ? document.querySelector<HTMLElement>(
+            `[data-message-id="${activeMessageId}"]`,
+          )
+        : null)
+    target?.scrollIntoView?.({
+      block: 'center',
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    })
+  }, [activeMessageId, scrollRef])
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey)) return
+      if (event.key.toLowerCase() !== 'f') return
+      event.preventDefault()
+      openSearch()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [openSearch])
+
+  return {
+    open,
+    openSearch,
+    closeSearch,
+    query,
+    setQuery,
+    hits,
+    currentIndex,
+    activeMessageId,
+    next,
+    prev,
+  }
+}

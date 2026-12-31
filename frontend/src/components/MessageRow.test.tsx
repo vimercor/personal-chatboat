@@ -493,3 +493,23 @@ describe('MessageRow message timing', () => {
     expect(screen.queryByTestId('message-timing')).toBeNull()
   })
 })
+
+describe('MessageRow search match', () => {
+  it('adds data-search-match only when searchMatch is true', () => {
+    const { container, rerender } = render(
+      <MessageRow message={msg()} canRedo={false} searchMatch />,
+    )
+    const row = container.querySelector('.msg-row') as HTMLElement
+    expect(row.getAttribute('data-search-match')).toBe('true')
+
+    rerender(<MessageRow message={msg()} canRedo={false} />)
+    expect(container.querySelector('.msg-row')?.hasAttribute('data-search-match')).toBe(false)
+  })
+
+  it('outlines the matched bubble using the accent variable', () => {
+    const css = readFileSync('src/index.css', 'utf8')
+    expect(css).toMatch(
+      /\.msg-row\[data-search-match='true'\] \.msg-bubble \{\s*outline: 2px solid var\(--accent\);\s*outline-offset: 2px;\s*\}/,
+    )
+  })
+})

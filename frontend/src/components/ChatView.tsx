@@ -4,6 +4,7 @@ import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
 import { ConversationMap } from './ConversationMap'
+import { ConversationSearchBar } from './ConversationSearchBar'
 import { CostMeter } from './CostMeter'
 import { DaySeparator } from './DaySeparator'
 import { EmptyThreadState } from './EmptyThreadState'
@@ -22,6 +23,7 @@ import { MessageRow } from './MessageRow'
 import { ThinkingBlock } from './ThinkingBlock'
 import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb'
 import { useConversationMap } from '../hooks/useConversationMap'
+import { useConversationSearch } from '../hooks/useConversationSearch'
 import { useInlineEdit } from '../hooks/useInlineEdit'
 import { useStickyScroll } from '../hooks/useStickyScroll'
 import { dayKey, formatRelativeTime } from '../lib/dates'
@@ -130,6 +132,18 @@ export function ChatView({
     activeMessageId: mapActiveMessageId,
     jumpToMessage: jumpToMapMessage,
   } = useConversationMap(scrollRef, messages)
+  const {
+    open: searchOpen,
+    openSearch,
+    closeSearch,
+    query: searchQuery,
+    setQuery: setSearchQuery,
+    hits: searchHits,
+    currentIndex: searchIndex,
+    activeMessageId: searchActiveMessageId,
+    next: nextSearchHit,
+    prev: prevSearchHit,
+  } = useConversationSearch(scrollRef, messages)
   const [announcement, setAnnouncement] = useState('')
   const wasStreaming = useRef(false)
 
@@ -216,9 +230,23 @@ export function ChatView({
               editorOpen={editorOpen}
               onToggleEditor={onToggleEditor}
               paneMenu={paneMenu}
+              onSearchConversation={openSearch}
             />
           </div>
         </header>
+      )}
+      {searchOpen && (
+        <div className="shrink-0 px-[var(--space-6)] pt-[var(--space-2)] max-md:px-[var(--space-3)]">
+          <ConversationSearchBar
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
+            matchCount={searchHits.length}
+            currentIndex={searchIndex ?? 0}
+            onPrev={prevSearchHit}
+            onNext={nextSearchHit}
+            onClose={closeSearch}
+          />
+        </div>
       )}
       <div
         ref={scrollRef}
@@ -278,6 +306,7 @@ export function ChatView({
               <MessageRow
                 message={message}
                 agentName={agentName}
+                searchMatch={searchActiveMessageId === message.id}
                 canRedo={canRedo}
                 onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
                 canContinue={isLast && !isStreaming}
@@ -902,6 +931,7 @@ export function ChatHeader({
   editorOpen,
   onToggleEditor,
   paneMenu,
+  onSearchConversation,
 }: {
   title: string
   projectName?: string
@@ -914,6 +944,7 @@ export function ChatHeader({
   editorOpen?: boolean
   onToggleEditor?: () => void
   paneMenu?: ReactNode
+  onSearchConversation?: () => void
 }) {
   const { copy, copied } = useCopy()
 
@@ -944,6 +975,17 @@ export function ChatHeader({
         )}
       </div>
       <div className="flex flex-none items-center gap-[var(--space-2)]">
+        {onSearchConversation && (
+          <button
+            type="button"
+            aria-label="Search conversation"
+            className="shrink-0 rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+            style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+            onClick={onSearchConversation}
+          >
+            🔍 Search
+          </button>
+        )}
         {onToggleEditor && (
           <button
             type="button"

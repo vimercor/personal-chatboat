@@ -941,3 +941,157 @@ describe('AuiChatView conversation map', () => {
     expect(screen.queryByTestId('conversation-map')).toBeNull()
   })
 })
+
+describe('AuiChatView conversation search', () => {
+  const originalScrollIntoView = HTMLElement.prototype.scrollIntoView
+  let scrollIntoView: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    scrollIntoView = vi.fn()
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement['scrollIntoView']
+  })
+
+  afterEach(() => {
+    HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+  })
+
+  function searchMessages(): Message[] {
+    return [
+      {
+        id: 1,
+        thread_id: 1,
+        role: 'user',
+        content: 'find the needle here',
+        status: 'complete',
+        created_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 2,
+        thread_id: 1,
+        role: 'assistant',
+        content: 'nothing to see',
+        status: 'complete',
+        created_at: '2026-01-01T00:00:01Z',
+      },
+      {
+        id: 3,
+        thread_id: 1,
+        role: 'assistant',
+        content: 'another needle and needle',
+        status: 'complete',
+        created_at: '2026-01-01T00:00:02Z',
+      },
+    ]
+  }
+
+  function openSearch() {
+    fireEvent.click(
+      within(screen.getByTestId('chat-header')).getByRole('button', {
+        name: 'Search conversation',
+      }),
+    )
+  }
+
+  it('opens from the header, highlights matches, steps and closes cleanly', async () => {
+    render(
+      <AuiChatView
+        threadId={1}
+        threadTitle="Search test"
+        chat={mockChat({ messages: searchMessages() })}
+      />,
+    )
+
+    expect(screen.queryByTestId('conversation-search')).toBeNull()
+    openSearch()
+    const bar = screen.getByTestId('conversation-search')
+    expect(bar.parentElement?.className).toContain('shrink-0')
+    expect(bar.parentElement?.className).toContain('px-[var(--space-6)]')
+    const input = within(bar).getByRole('textbox', { name: 'Search conversation' }) as HTMLInputElement
+    expect(input).toBe(document.activeElement)
+
+    fireEvent.change(input, { target: { value: 'needle' } })
+    await waitFor(() => {
+      expect(within(bar).getByRole('status').textContent).toBe('1 of 2')
+    })
+    const firstRow = document.querySelector('[data-message-id="1"]')
+    const middleRow = document.querySelector('[data-message-id="2"]')
+    const secondRow = document.querySelector('[data-message-id="3"]')
+    expect(firstRow?.getAttribute('data-search-match')).toBe('true')
+    expect(middleRow?.hasAttribute('data-search-match')).toBe(false)
+    expect(secondRow?.hasAttribute('data-search-match')).toBe(false)
+    expect(scrollIntoView).toHaveBeenLastCalledWith({
+      block: 'center',
+      behavior: 'smooth',
+    })
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
+    await waitFor(() => {
+      expect(within(bar).getByRole('status').textContent).toBe('2 of 2')
+    })
+    expect(firstRow?.hasAttribute('data-search-match')).toBe(false)
+    expect(secondRow?.getAttribute('data-search-match')).toBe('true')
+    expect(scrollIntoView).toHaveBeenLastCalledWith({
+      block: 'center',
+      behavior: 'smooth',
+    })
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Close search' }))
+    await waitFor(() => {
+      expect(screen.queryByTestId('conversation-search')).toBeNull()
+    })
+    expect(document.querySelector('[data-search-match="true"]')).toBeNull()
+
+    openSearch()
+    const reopened = screen.getByRole('textbox', { name: 'Search conversation' }) as HTMLInputElement
+    expect(reopened.value).toBe('')
+    expect(within(screen.getByTestId('conversation-search')).getByRole('status').textContent).toBe('')
+  })
+
+  it('shows No matches and disables stepping when nothing matches', () => {
+    render(
+      <AuiChatView
+        threadId={1}
+        threadTitle="Search test"
+        chat={mockChat({ messages: searchMessages() })}
+      />,
+    )
+
+    openSearch()
+    const bar = screen.getByTestId('conversation-search')
+    fireEvent.change(within(bar).getByRole('textbox', { name: 'Search conversation' }), {
+      target: { value: 'zzz' },
+    })
+
+    expect(within(bar).getByRole('status').textContent).toBe('No matches')
+    expect(
+      (within(bar).getByRole('button', { name: 'Previous match' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+    expect(
+      (within(bar).getByRole('button', { name: 'Next match' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+    expect(document.querySelector('[data-search-match="true"]')).toBeNull()
+  })
+
+  it('opens search with Ctrl+F in the mounted view', () => {
+    render(
+      <AuiChatView
+        threadId={1}
+        threadTitle="Search test"
+        chat={mockChat({ messages: searchMessages() })}
+      />,
+    )
+
+    const event = new KeyboardEvent('keydown', {
+      key: 'f',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    fireEvent(window, event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(screen.getByTestId('conversation-search')).toBeTruthy()
+  })
+})

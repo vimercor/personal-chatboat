@@ -1148,3 +1148,125 @@ describe('ChatView conversation map', () => {
     expect(screen.queryByTestId('conversation-map')).toBeNull()
   })
 })
+
+describe('ChatView conversation search', () => {
+  const originalScrollIntoView = HTMLElement.prototype.scrollIntoView
+  let scrollIntoView: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    scrollIntoView = vi.fn()
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement['scrollIntoView']
+  })
+
+  afterEach(() => {
+    HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+  })
+
+  function openSearch() {
+    fireEvent.click(
+      within(screen.getByTestId('chat-header')).getByRole('button', {
+        name: 'Search conversation',
+      }),
+    )
+  }
+
+  it('opens from the header, highlights matches, steps and closes cleanly', () => {
+    const first = u('find the needle here')
+    const middle = a('nothing to see')
+    const second = a('another needle and needle')
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Search test"
+        chat={makeChat([first, middle, second])}
+      />,
+    )
+
+    expect(screen.queryByTestId('conversation-search')).toBeNull()
+    openSearch()
+    const bar = screen.getByTestId('conversation-search')
+    const input = within(bar).getByRole('textbox', { name: 'Search conversation' }) as HTMLInputElement
+    expect(bar.parentElement?.className).toContain('shrink-0')
+    expect(bar.parentElement?.className).toContain('px-[var(--space-6)]')
+    expect(input).toBe(document.activeElement)
+
+    fireEvent.change(input, { target: { value: 'needle' } })
+    expect(within(bar).getByRole('status').textContent).toBe('1 of 2')
+    const firstRow = document.querySelector(`[data-message-id="${first.id}"]`)
+    const middleRow = document.querySelector(`[data-message-id="${middle.id}"]`)
+    const secondRow = document.querySelector(`[data-message-id="${second.id}"]`)
+    expect(firstRow?.getAttribute('data-search-match')).toBe('true')
+    expect(middleRow?.hasAttribute('data-search-match')).toBe(false)
+    expect(secondRow?.hasAttribute('data-search-match')).toBe(false)
+    expect(scrollIntoView).toHaveBeenLastCalledWith({
+      block: 'center',
+      behavior: 'smooth',
+    })
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
+    expect(within(bar).getByRole('status').textContent).toBe('2 of 2')
+    expect(firstRow?.hasAttribute('data-search-match')).toBe(false)
+    expect(secondRow?.getAttribute('data-search-match')).toBe('true')
+    expect(scrollIntoView).toHaveBeenLastCalledWith({
+      block: 'center',
+      behavior: 'smooth',
+    })
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Close search' }))
+    expect(screen.queryByTestId('conversation-search')).toBeNull()
+    expect(document.querySelector('[data-search-match="true"]')).toBeNull()
+
+    openSearch()
+    const reopened = screen.getByRole('textbox', { name: 'Search conversation' }) as HTMLInputElement
+    expect(reopened.value).toBe('')
+    expect(within(screen.getByTestId('conversation-search')).getByRole('status').textContent).toBe('')
+  })
+
+  it('shows No matches and disables stepping when nothing matches', () => {
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Search test"
+        chat={makeChat([u('hello world')])}
+      />,
+    )
+
+    openSearch()
+    const bar = screen.getByTestId('conversation-search')
+    fireEvent.change(within(bar).getByRole('textbox', { name: 'Search conversation' }), {
+      target: { value: 'zzz' },
+    })
+
+    expect(within(bar).getByRole('status').textContent).toBe('No matches')
+    expect(
+      (within(bar).getByRole('button', { name: 'Previous match' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+    expect(
+      (within(bar).getByRole('button', { name: 'Next match' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true)
+    expect(document.querySelector('[data-search-match="true"]')).toBeNull()
+  })
+
+  it('opens search with Ctrl+F in the mounted view', () => {
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Search test"
+        chat={makeChat([u('hello world')])}
+      />,
+    )
+
+    const event = new KeyboardEvent('keydown', {
+      key: 'f',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    fireEvent(window, event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(screen.getByTestId('conversation-search')).toBeTruthy()
+  })
+})
