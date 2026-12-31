@@ -12,7 +12,11 @@ from app.models import Thread
 from app.providers import opencode
 from app.services import opencode_bus, opencode_state
 from app.services.chat import _insert_message, _update_message
-from app.services.opencode_threads import _model_ref, validate_chat
+from app.services.opencode_threads import (
+    OpenCodeThreadNotFoundError,
+    _model_ref,
+    validate_chat,
+)
 from app.services.threads import maybe_autotitle
 
 # Interrupts are scheduled on the event loop so a client disconnect cannot
@@ -700,12 +704,45 @@ async def compact_run(
         yield {**base, "type": "RUN_FINISHED"}
 
 
+# OpenCode answers 409 SessionBusy while a run is active or a prompt is still
+# settling. Edit/redo/delete abandon that turn anyway, so interrupt once and
+# poll briefly until the session accepts the staged revert.
+_BUSY_REVERT_RETRIES = 20
+_BUSY_REVERT_DELAY_SECONDS = 0.25
+
+
 async def _revert_remote(conn: sqlite3.Connection, thread_id: int, remote_id: str) -> None:
-    """Stage and commit a remote revert to *remote_id* (drops it and later)."""
+    """Stage and commit a remote revert to *remote_id* (drops it and later).
+
+    A busy session is interrupted once and the stage call retried with a short
+    delay; a remote message that is already gone (404 MessageNotFoundError) is
+    treated as nothing to revert.
+    """
     mapping = validate_chat(conn, thread_id)
     session_id = str(mapping["session_id"])
-    await opencode.revert_stage(session_id, remote_id)
-    await opencode.revert_commit(session_id)
+    interrupted = False
+    for attempt in range(_BUSY_REVERT_RETRIES + 1):
+        try:
+            await opencode.revert_stage(session_id, remote_id)
+            break
+        except opencode.OpenCodeError as exc:
+            if exc.status_code == 404 and "MessageNotFoundError" in str(exc):
+                return
+            if exc.status_code != 409 or attempt == _BUSY_REVERT_RETRIES:
+                raise
+            if not interrupted:
+                interrupted = True
+                await opencode.interrupt(session_id)
+            await asyncio.sleep(_BUSY_REVERT_DELAY_SECONDS)
+    try:
+        await opencode.revert_commit(session_id)
+    except BaseException:
+        # A staged revert must not linger if the commit fails.
+        try:
+            await opencode.revert_cancel(session_id)
+        except opencode.OpenCodeError:
+            pass
+        raise
 
 
 def _preceding_user(
@@ -717,6 +754,17 @@ def _preceding_user(
         " ORDER BY id DESC LIMIT 1",
         (thread_id, message_id),
     ).fetchone()
+
+
+def _run_error(thread_id: int, message: str) -> dict:
+    """Synthetic RUN_ERROR payload for failures before stream_run takes over."""
+    return {
+        "runId": uuid.uuid4().hex,
+        "threadId": thread_id,
+        "type": "RUN_ERROR",
+        "delta": "",
+        "message": message,
+    }
 
 
 def validate_edit_target(
@@ -773,20 +821,29 @@ async def regenerate(
     conn: sqlite3.Connection, thread_id: int, assistant_message_id: int
 ) -> AsyncIterator[dict]:
     """Redo an OpenCode reply: revert remotely when mapped, then replay the text."""
-    validate_chat(conn, thread_id)
-    validate_redo_target(conn, thread_id, assistant_message_id)
-    preceding = _preceding_user(conn, thread_id, assistant_message_id)
-    if preceding is None:
-        raise RevertTargetError("No preceding user message to replay.")
-    remote_id = opencode_state.get_remote_message_id(conn, int(preceding["id"]))
-    if remote_id is not None:
-        await _revert_remote(conn, thread_id, remote_id)
-        opencode_state.delete_mappings_from(conn, thread_id, int(preceding["id"]))
-    conn.execute(
-        "DELETE FROM messages WHERE thread_id = ? AND id >= ?",
-        (thread_id, preceding["id"]),
-    )
-    conn.commit()
+    try:
+        validate_chat(conn, thread_id)
+        validate_redo_target(conn, thread_id, assistant_message_id)
+        preceding = _preceding_user(conn, thread_id, assistant_message_id)
+        if preceding is None:
+            raise RevertTargetError("No preceding user message to replay.")
+        remote_id = opencode_state.get_remote_message_id(conn, int(preceding["id"]))
+        if remote_id is not None:
+            await _revert_remote(conn, thread_id, remote_id)
+            opencode_state.delete_mappings_from(conn, thread_id, int(preceding["id"]))
+        conn.execute(
+            "DELETE FROM messages WHERE thread_id = ? AND id >= ?",
+            (thread_id, preceding["id"]),
+        )
+        conn.commit()
+    except (
+        EmptyMessageError,
+        RevertTargetError,
+        OpenCodeThreadNotFoundError,
+        opencode.OpenCodeError,
+    ) as exc:
+        yield _run_error(thread_id, str(exc))
+        return
     async for event in stream_run(conn, thread_id, str(preceding["content"])):
         yield event
 
@@ -795,21 +852,30 @@ async def edit_and_regenerate(
     conn: sqlite3.Connection, thread_id: int, message_id: int, new_text: str
 ) -> AsyncIterator[dict]:
     """Edit an OpenCode user message: revert remotely when mapped, then replay."""
-    validate_chat(conn, thread_id)
-    if not new_text.strip():
-        raise EmptyMessageError("text is required")
-    validate_edit_target(conn, thread_id, message_id)
-    remote_id = opencode_state.get_remote_message_id(conn, message_id)
-    if remote_id is not None:
-        await _revert_remote(conn, thread_id, remote_id)
-        opencode_state.delete_mappings_from(conn, thread_id, message_id)
-    # No remote mapping: nothing to revert. The remote session may still contain
-    # the aborted prompt, so the model can see it as context on later turns; we
-    # accept that rather than failing the edit.
-    conn.execute(
-        "DELETE FROM messages WHERE thread_id = ? AND id >= ?", (thread_id, message_id)
-    )
-    conn.commit()
+    try:
+        validate_chat(conn, thread_id)
+        if not new_text.strip():
+            raise EmptyMessageError("text is required")
+        validate_edit_target(conn, thread_id, message_id)
+        remote_id = opencode_state.get_remote_message_id(conn, message_id)
+        if remote_id is not None:
+            await _revert_remote(conn, thread_id, remote_id)
+            opencode_state.delete_mappings_from(conn, thread_id, message_id)
+        # No remote mapping: nothing to revert. The remote session may still contain
+        # the aborted prompt, so the model can see it as context on later turns; we
+        # accept that rather than failing the edit.
+        conn.execute(
+            "DELETE FROM messages WHERE thread_id = ? AND id >= ?", (thread_id, message_id)
+        )
+        conn.commit()
+    except (
+        EmptyMessageError,
+        RevertTargetError,
+        OpenCodeThreadNotFoundError,
+        opencode.OpenCodeError,
+    ) as exc:
+        yield _run_error(thread_id, str(exc))
+        return
     async for event in stream_run(conn, thread_id, new_text):
         yield event
 

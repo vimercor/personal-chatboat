@@ -1191,10 +1191,12 @@ async def edit_message(
 ) -> StreamingResponse:
     """Edit an OpenCode user message: revert remotely, then regenerate."""
     try:
-        opencode_chat.validate_chat(conn, thread_id)
+        opencode_chat.validate_run(conn, thread_id, body.text)
         opencode_chat.validate_edit_target(conn, thread_id, body.message_id)
     except OpenCodeThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except EmptyMessageError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RevertTargetError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

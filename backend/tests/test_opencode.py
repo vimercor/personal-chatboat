@@ -1175,6 +1175,96 @@ def test_edit_reverts_remotely_and_uses_new_text(
     assert calls["prompts"][-1] == ("ses_test", "changed")
 
 
+def test_edit_interrupts_busy_session_and_retries_revert(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    calls["transcripts"]["ses_test"] = [
+        {"type": "assistant", "id": "msg_a1"},
+        {"type": "user", "id": "msg_u1"},
+    ]
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Hi!"))
+    )
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        "".join(response.iter_text())
+
+    user_id = conn.execute(
+        "SELECT id FROM messages WHERE thread_id = ? AND role = 'user'",
+        (thread["id"],),
+    ).fetchone()[0]
+
+    attempts = {"stage": 0}
+
+    async def busy_stage(session_id: str, message_id: str) -> None:
+        attempts["stage"] += 1
+        if attempts["stage"] == 1:
+            raise opencode.OpenCodeError("Session is busy", status_code=409)
+        calls["reverts"].append(("stage", session_id, message_id))
+
+    monkeypatch.setattr(opencode_chat, "_BUSY_REVERT_DELAY_SECONDS", 0)
+    monkeypatch.setattr(opencode, "revert_stage", busy_stage)
+
+    with client.stream(
+        "POST",
+        f"/api/opencode/chat/{thread['id']}/edit",
+        json={"message_id": user_id, "text": "changed"},
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    assert "event: RUN_FINISHED" in body
+    assert calls["interrupts"] == ["ses_test"]
+    assert ("stage", "ses_test", "msg_u1") in calls["reverts"]
+    assert ("commit", "ses_test") in calls["reverts"]
+    assert calls["prompts"][-1] == ("ses_test", "changed")
+
+
+def test_edit_revert_failure_reports_run_error_without_deleting(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    calls["transcripts"]["ses_test"] = [
+        {"type": "assistant", "id": "msg_a1"},
+        {"type": "user", "id": "msg_u1"},
+    ]
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Hi!"))
+    )
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        "".join(response.iter_text())
+
+    user_id = conn.execute(
+        "SELECT id FROM messages WHERE thread_id = ? AND role = 'user'",
+        (thread["id"],),
+    ).fetchone()[0]
+
+    async def failing_stage(session_id: str, message_id: str) -> None:
+        raise opencode.OpenCodeError("boom", status_code=500)
+
+    monkeypatch.setattr(opencode, "revert_stage", failing_stage)
+    prompts_before = len(calls["prompts"])
+
+    with client.stream(
+        "POST",
+        f"/api/opencode/chat/{thread['id']}/edit",
+        json={"message_id": user_id, "text": "changed"},
+    ) as response:
+        assert response.status_code == 200
+        body = "".join(response.iter_text())
+
+    assert "event: RUN_ERROR" in body
+    assert len(calls["prompts"]) == prompts_before
+    row = conn.execute(
+        "SELECT content FROM messages WHERE id = ?", (user_id,)
+    ).fetchone()
+    assert row["content"] == "hello"
+
+
 def test_edit_unmapped_message_runs_without_revert(
     client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
