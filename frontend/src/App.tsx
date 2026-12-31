@@ -977,15 +977,19 @@ export default function App() {
                 : undefined
             }
           />
-          <FormBar
-            forms={chat.forms}
-            onSubmit={(id, answer) => void chat.replyForm(id, answer)}
-            onCancel={(id) => void chat.cancelForm(id)}
-          />
-          <PermissionBar
-            permissions={chat.permissions}
-            onReply={(id, decision) => void chat.replyPermission(id, decision)}
-          />
+          {!USE_AUI_CHAT && (
+            <>
+              <FormBar
+                forms={chat.forms}
+                onSubmit={(id, answer) => void chat.replyForm(id, answer)}
+                onCancel={(id) => void chat.cancelForm(id)}
+              />
+              <PermissionBar
+                permissions={chat.permissions}
+                onReply={(id, decision) => void chat.replyPermission(id, decision)}
+              />
+            </>
+          )}
           <Composer
             draft={draft}
             onDraftChange={handleDraftChange}

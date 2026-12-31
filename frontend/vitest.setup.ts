@@ -1,3 +1,13 @@
+import { cleanup } from '@testing-library/react'
+import { afterEach } from 'vitest'
+
+/**
+ * Vitest globals are off in this project, so @testing-library/react's
+ * auto-cleanup never registers; unmounted DOM leaks between tests in a file.
+ * Unmount explicitly after every test.
+ */
+afterEach(cleanup)
+
 /**
  * jsdom has no layout: Range#getClientRects and Range#getBoundingClientRect are
  * missing, and CodeMirror calls them from its measure loop in a

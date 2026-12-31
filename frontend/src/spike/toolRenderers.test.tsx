@@ -1,0 +1,120 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, it, expect, vi } from 'vitest'
+import type { ToolCallMessagePartProps } from '@assistant-ui/react'
+import {
+  FormRenderer,
+  PermissionRenderer,
+  ToolCallRenderer,
+} from './toolRenderers'
+
+function toolProps(
+  overrides: Partial<ToolCallMessagePartProps> = {},
+): ToolCallMessagePartProps {
+  return {
+    type: 'tool-call',
+    toolCallId: 'tc-1',
+    toolName: 'read_file',
+    args: { path: 'README.md' },
+    argsText: '{"path":"README.md"}',
+    result: undefined,
+    isError: false,
+    status: { type: 'running' },
+    ...overrides,
+  } as unknown as ToolCallMessagePartProps
+}
+
+describe('ToolCallRenderer', () => {
+  it('shows the tool name and reveals args and result on click', () => {
+    render(
+      <ToolCallRenderer
+        {...toolProps({
+          result: { content: 'hello' },
+          status: { type: 'complete' },
+        })}
+      />,
+    )
+    expect(screen.getByText('read_file')).toBeTruthy()
+    // Collapsed by default: payloads are hidden.
+    expect(screen.queryByText(/"README.md"/)).toBeNull()
+    expect(screen.queryByText(/"hello"/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button'))
+    expect(screen.getByText(/"README.md"/)).toBeTruthy()
+    expect(screen.getByText(/"hello"/)).toBeTruthy()
+  })
+
+  it('marks an in-flight call as running', () => {
+    render(<ToolCallRenderer {...toolProps()} />)
+    expect(screen.getByText('running…')).toBeTruthy()
+  })
+
+  it('marks a failed call as Failed instead of running', () => {
+    render(
+      <ToolCallRenderer
+        {...toolProps({ isError: true, status: { type: 'incomplete', reason: 'error' } })}
+      />,
+    )
+    expect(screen.getByText('Failed')).toBeTruthy()
+    expect(screen.queryByText('running…')).toBeNull()
+  })
+
+  it('renders a string result verbatim', () => {
+    render(
+      <ToolCallRenderer
+        {...toolProps({ result: 'plain output', status: { type: 'complete' } })}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button'))
+    expect(screen.getByText('plain output')).toBeTruthy()
+  })
+})
+
+describe('PermissionRenderer', () => {
+  it('renders pending requests and reports a decision', () => {
+    const onReply = vi.fn()
+    render(
+      <PermissionRenderer
+        permissions={[
+          {
+            id: 'p1',
+            action: 'Run command',
+            resources: ['ls'],
+            status: 'pending',
+          },
+        ]}
+        onReply={onReply}
+      />,
+    )
+    expect(screen.getByText('Run command')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
+    expect(onReply).toHaveBeenCalledWith('p1', 'once')
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    expect(onReply).toHaveBeenCalledWith('p1', 'reject')
+  })
+})
+
+describe('FormRenderer', () => {
+  it('renders form fields and submits the answer', () => {
+    const onSubmit = vi.fn()
+    render(
+      <FormRenderer
+        forms={[
+          {
+            id: 'f1',
+            title: 'Pick a branch',
+            fields: [{ key: 'branch', type: 'string', title: 'Branch' }],
+            status: 'pending',
+          },
+        ]}
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+      />,
+    )
+    expect(screen.getByText('Pick a branch')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Branch'), {
+      target: { value: 'main' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+    expect(onSubmit).toHaveBeenCalledWith('f1', { branch: 'main' })
+  })
+})

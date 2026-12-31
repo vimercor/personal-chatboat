@@ -11,6 +11,11 @@ import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
 import type { UseChatResult } from '../hooks/useChat'
 import { ChatHeader } from '../components/ChatView'
 import { projectToParts } from './projectToParts'
+import {
+  FormRenderer,
+  PermissionRenderer,
+  ToolCallRenderer,
+} from './toolRenderers'
 
 export interface AuiChatViewProps {
   threadId: number
@@ -160,6 +165,7 @@ export function AuiChatView({
                       <MessagePrimitive.Parts
                         components={{
                           Text: MessagePartPrimitive.Text,
+                          tools: { Override: ToolCallRenderer },
                         }}
                       />
                     </MessagePrimitive.Root>
@@ -180,6 +186,17 @@ export function AuiChatView({
             </ThreadPrimitive.Root>
           </AssistantRuntimeProvider>
         </div>
+      </div>
+      <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
+        <FormRenderer
+          forms={chat.forms}
+          onSubmit={(id, answer) => void chat.replyForm(id, answer)}
+          onCancel={(id) => void chat.cancelForm(id)}
+        />
+        <PermissionRenderer
+          permissions={chat.permissions}
+          onReply={(id, decision) => void chat.replyPermission(id, decision)}
+        />
       </div>
     </div>
   )
