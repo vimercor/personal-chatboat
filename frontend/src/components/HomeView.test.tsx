@@ -116,8 +116,8 @@ function setup(overrides: Partial<Parameters<typeof HomeView>[0]> = {}) {
     recentThreadIds: [] as number[],
     ...overrides,
   }
-  render(<HomeView {...props} />)
-  return props
+  const { container } = render(<HomeView {...props} />)
+  return { ...props, container }
 }
 
 beforeEach(cleanup)
@@ -557,6 +557,14 @@ describe('HomeView', () => {
 
     expect(props.onNewChat).toHaveBeenCalledTimes(1)
     expect(props.onAddProject).toHaveBeenCalledTimes(1)
+  })
+
+  it('aligns Home content to the chat column and keeps thread rows clickable', async () => {
+    const props = setup({ projects: [project], threads: [threads[0]] })
+
+    expect(props.container.querySelector('main .max-w-\\[945px\\]')).toBeTruthy()
+    await userEvent.click(screen.getByText('Folder picker work'))
+    expect(props.onSelectThread).toHaveBeenCalled()
   })
 
   it('test_each_starter_passes_its_own_prompt', async () => {

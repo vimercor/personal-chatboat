@@ -46,8 +46,8 @@ function setup(overrides: Partial<Parameters<typeof SettingsView>[0]> = {}) {
     onThemeChange: vi.fn(),
     ...overrides,
   }
-  render(<SettingsView {...props} />)
-  return props
+  const { container } = render(<SettingsView {...props} />)
+  return { ...props, container }
 }
 
 beforeEach(cleanup)
@@ -88,6 +88,12 @@ describe('SettingsView', () => {
 
     expect(props.onNewAgent).toHaveBeenCalled()
     expect(props.onEditAgent).toHaveBeenCalledWith(agent)
+  })
+
+  it('aligns Settings content to the chat column', () => {
+    const props = setup()
+
+    expect(props.container.querySelector('main .max-w-\\[945px\\]')).toBeTruthy()
   })
 
   it('test_appearance_section_reports_a_theme_choice', async () => {

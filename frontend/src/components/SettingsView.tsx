@@ -10,6 +10,7 @@ import { OpenCodeAgentPanel } from './OpenCodeAgentPanel'
 import { ProviderSettings } from './ProviderSettings'
 import { WorkspaceRootsSettings } from './WorkspaceRootsSettings'
 import { Breadcrumb } from './Breadcrumb'
+import { PlusIcon } from './icons'
 
 export interface SettingsViewProps {
   agents: Agent[]
@@ -36,14 +37,9 @@ function Section({
   children: React.ReactNode
 }) {
   return (
-    <section
-      className="rounded-[var(--radius-md)] border p-[var(--space-3)]"
-      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-    >
-      <div className="mb-[var(--space-2)] flex items-center justify-between gap-[var(--space-2)]">
-        <h2 className="text-xs font-medium uppercase tracking-wide" style={{ color: 'var(--ink-faint)' }}>
-          {title}
-        </h2>
+    <section className="flex flex-col gap-[var(--space-2)] border-b border-[var(--edge)] pb-[var(--space-4)] last:border-b-0 last:pb-0">
+      <div className="flex items-center justify-between gap-[var(--space-2)]">
+        <h2 className="section-label">{title}</h2>
         {action}
       </div>
       {children}
@@ -66,7 +62,7 @@ export function SettingsView({
 }: SettingsViewProps) {
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-[var(--space-4)] px-[var(--space-4)] py-[var(--space-6)]">
+      <div className="mx-auto flex w-full max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-6)] max-md:px-[var(--space-3)]">
         <Breadcrumb
           items={[{ label: 'Home', onClick: onHome }, { label: 'Settings' }]}
         />
@@ -90,11 +86,11 @@ export function SettingsView({
           action={
             <button
               type="button"
-              className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-              style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+              className="shell-button"
               onClick={onNewAgent}
             >
-              + New agent
+              <PlusIcon />
+              <span>New agent</span>
             </button>
           }
         >
@@ -102,7 +98,7 @@ export function SettingsView({
             {agents.map((agent) => (
               <li
                 key={agent.id}
-                className="group flex items-center gap-[var(--space-2)] py-[var(--space-1)]"
+                className="list-row group flex items-center gap-[var(--space-2)] px-[var(--space-2)] py-[var(--space-2)]"
               >
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm" style={{ color: 'var(--ink)' }}>

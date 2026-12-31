@@ -6,6 +6,13 @@ import type { Agent, Folder, Project, Thread } from '../types'
 import { NewChatMenu } from './NewChatMenu'
 import { SessionRow } from './SessionRow'
 import { Breadcrumb } from './Breadcrumb'
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  FolderIcon,
+  PlusIcon,
+  TerminalIcon,
+} from './icons'
 
 export interface HomeViewProps {
   status?: 'loading' | 'ready' | 'error'
@@ -198,7 +205,7 @@ export function HomeView({
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
-      <div className="mx-auto flex w-full max-w-[880px] flex-col gap-[var(--space-4)] px-[var(--space-4)] py-[var(--space-6)]">
+      <div className="mx-auto flex w-full max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-6)] max-md:px-[var(--space-3)]">
         <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)]">
           <div className="min-w-0">
             {selectedProject ? (
@@ -231,18 +238,21 @@ export function HomeView({
             <NewChatMenu
               agents={agents}
               onNewChat={onNewChat}
-              triggerClassName="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm"
-              triggerStyle={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+              triggerClassName="shell-button"
             >
-              + New chat
+              <PlusIcon />
+              <span className="sr-only">+</span>{' '}
+              <span>New chat</span>
             </NewChatMenu>
             <button
               type="button"
-              className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-sm font-medium"
+              className="inline-flex items-center gap-[var(--space-1)] rounded-[var(--radius-md)] px-[var(--space-2)] py-[var(--space-1)] text-sm font-medium"
               style={{ backgroundColor: 'var(--accent)', color: 'var(--on-accent)' }}
               onClick={onNewSession}
             >
-              + New session
+              <TerminalIcon />
+              <span className="sr-only">+</span>{' '}
+              <span>New session</span>
             </button>
           </div>
         </div>
@@ -283,12 +293,12 @@ export function HomeView({
                 Add a project
               </button>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-[var(--space-3)]">
+            <div className="flex w-full max-w-md flex-col border-t border-[var(--edge)]">
               {STARTERS.map((starter) => (
                 <button
                   key={starter.id}
                   type="button"
-                  className="text-sm underline-offset-4 hover:underline"
+                  className="list-row w-full px-[var(--space-3)] py-[var(--space-2)] text-left text-sm"
                   style={{ color: 'var(--ink-muted)' }}
                   onClick={() => onStartStarter(starter.prompt)}
                 >
@@ -376,16 +386,7 @@ export function HomeView({
                     onClick={() => onSelectProject(project.id)}
                   >
                     <span className="card-tile" aria-hidden="true">
-                      <svg
-                        viewBox="0 0 24 24"
-                        width="18"
-                        height="18"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                      >
-                        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
-                      </svg>
+                      <FolderIcon />
                     </span>
                     <span className="flex min-w-0 flex-col gap-[var(--space-1)]">
                       <span
@@ -416,7 +417,7 @@ export function HomeView({
                 style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
                 onClick={onAddProject}
               >
-                <span aria-hidden="true">+</span>
+                <PlusIcon />
                 <span>Add project</span>
               </button>
             </div>
@@ -450,7 +451,11 @@ export function HomeView({
                       style={{ color: 'inherit' }}
                       onClick={() => toggle(key)}
                     >
-                      <span aria-hidden="true">{isCollapsed ? '▸' : '▾'}</span>
+                      {isCollapsed ? (
+                        <ChevronRightIcon />
+                      ) : (
+                        <ChevronDownIcon />
+                      )}
                       {folder.name}
                       <span>({rows.length})</span>
                     </button>
@@ -485,9 +490,11 @@ export function HomeView({
                     style={{ color: 'inherit' }}
                     onClick={() => toggle('unfiled')}
                   >
-                    <span aria-hidden="true">
-                      {collapsed.unfiled ? '▸' : '▾'}
-                    </span>
+                    {collapsed.unfiled ? (
+                      <ChevronRightIcon />
+                    ) : (
+                      <ChevronDownIcon />
+                    )}
                     Unfiled
                     <span>({unfiledVisible.length})</span>
                   </button>
@@ -546,14 +553,16 @@ export function HomeView({
             ) : (
               <button
                 type="button"
-                className="self-start rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
+                className="inline-flex items-center gap-[var(--space-1)] self-start rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
                 style={{ color: 'var(--ink-muted)' }}
                 onClick={() => {
                   setFolderError(null)
                   setCreatingFolder(true)
                 }}
               >
-                + New folder
+                <PlusIcon />
+                <span className="sr-only">+</span>{' '}
+                <span>New folder</span>
               </button>
             )}
           </div>

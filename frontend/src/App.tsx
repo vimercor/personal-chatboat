@@ -1269,15 +1269,14 @@ function HelpView({
 }) {
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-[var(--bg)]">
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-[var(--space-3)] px-[var(--space-4)] py-[var(--space-6)]">
+      <div className="mx-auto flex w-full max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-6)] max-md:px-[var(--space-3)]">
         <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)]">
           <Breadcrumb
             items={[{ label: 'Home', onClick: onHome }, { label: 'Help' }]}
           />
           <button
             type="button"
-            className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-            style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+            className="shell-button"
             onClick={onShortcuts}
           >
             Keyboard shortcuts
