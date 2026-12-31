@@ -620,7 +620,7 @@ export function OpenCodeControls({
 }
 
 /** Persistent header: breadcrumb trail left, pane actions and copy-chat right. */
-function ChatHeader({
+export function ChatHeader({
   title,
   projectName,
   projectPath,

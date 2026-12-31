@@ -9,6 +9,7 @@ import {
 } from '@assistant-ui/react'
 import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
 import type { UseChatResult } from '../hooks/useChat'
+import { ChatHeader } from '../components/ChatView'
 import { projectToParts } from './projectToParts'
 
 export interface AuiChatViewProps {
@@ -24,10 +25,17 @@ export interface AuiChatViewProps {
   onHome?: () => void
   onSelectProject?: () => void
   onRenameTitle?: (title: string) => void | Promise<void>
+  onRenameProject?: (name: string) => void | Promise<void>
   engine?: 'openrouter' | 'opencode'
   editorOpen?: boolean
   onToggleEditor?: () => void
   paneMenu?: React.ReactNode
+  /**
+   * Render the assistant-ui composer inside the thread. App hosts its own
+   * richer Composer (slash commands, agent picker, drafts) below the chat, so
+   * it turns this off to avoid two inputs.
+   */
+  showComposer?: boolean
 }
 
 /** Flatten the text parts of an assistant-ui append message into one string. */
@@ -39,7 +47,21 @@ function textFromContent(parts: AppendMessage['content']): string {
   return texts.join('\n')
 }
 
-export function AuiChatView({ chat, agentName }: AuiChatViewProps) {
+export function AuiChatView({
+  chat,
+  agentName,
+  threadTitle,
+  projectName,
+  projectPath,
+  onHome,
+  onSelectProject,
+  onRenameTitle,
+  onRenameProject,
+  editorOpen,
+  onToggleEditor,
+  paneMenu,
+  showComposer = true,
+}: AuiChatViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
 
   // Recompute every render from the current useChat snapshot: the adapter
@@ -90,6 +112,30 @@ export function AuiChatView({ chat, agentName }: AuiChatViewProps) {
 
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      {(threadTitle !== undefined ||
+        onToggleEditor !== undefined ||
+        paneMenu !== undefined) && (
+        <header
+          className="shrink-0 bg-[var(--bg)]"
+          data-testid="chat-persistent-header"
+        >
+          <div className="mx-auto w-full max-w-[945px] px-[var(--space-6)] pt-[var(--space-4)] pb-[var(--space-3)] max-md:px-[var(--space-3)] max-md:pt-[var(--space-12)]">
+            <ChatHeader
+              title={threadTitle ?? ''}
+              projectName={projectName}
+              projectPath={projectPath}
+              onHome={onHome}
+              onSelectProject={onSelectProject}
+              onRenameTitle={onRenameTitle}
+              onRenameProject={onRenameProject}
+              messages={chat.messages}
+              editorOpen={editorOpen}
+              onToggleEditor={onToggleEditor}
+              paneMenu={paneMenu}
+            />
+          </div>
+        </header>
+      )}
       <div
         ref={scrollRef}
         data-testid="chat-scroll"
@@ -120,15 +166,17 @@ export function AuiChatView({ chat, agentName }: AuiChatViewProps) {
                   )}
                 </ThreadPrimitive.Messages>
               </ThreadPrimitive.Viewport>
-              <ComposerPrimitive.Root
-                style={{ marginTop: 12, display: 'flex', gap: 8 }}
-              >
-                <ComposerPrimitive.Input
-                  placeholder="Type a message…"
-                  style={{ flex: 1, padding: 8 }}
-                />
-                <ComposerPrimitive.Send>Send</ComposerPrimitive.Send>
-              </ComposerPrimitive.Root>
+              {showComposer && (
+                <ComposerPrimitive.Root
+                  style={{ marginTop: 12, display: 'flex', gap: 8 }}
+                >
+                  <ComposerPrimitive.Input
+                    placeholder="Type a message…"
+                    style={{ flex: 1, padding: 8 }}
+                  />
+                  <ComposerPrimitive.Send>Send</ComposerPrimitive.Send>
+                </ComposerPrimitive.Root>
+              )}
             </ThreadPrimitive.Root>
           </AssistantRuntimeProvider>
         </div>

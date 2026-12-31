@@ -55,6 +55,7 @@ import { Breadcrumb } from './components/Breadcrumb'
 import { CodePane, type OpenFileRequest } from './components/CodePane'
 import { CommandPalette, type PaletteAction, type PaletteActionId } from './components/CommandPalette'
 import { ChatView, OpenCodeControls } from './components/ChatView'
+import { AuiChatView } from './spike/AuiChatView'
 import { Composer } from './components/Composer'
 import { PaneMenu } from './components/PaneMenu'
 import { PaneResizer } from './components/PaneResizer'
@@ -89,6 +90,13 @@ type View =
   | { kind: 'settings' }
   | { kind: 'help' }
   | { kind: 'session'; threadId: number }
+
+/**
+ * Feature flag for the assistant-ui chat. Off by default so the existing
+ * ChatView path stays the default and the rollback path; set
+ * `VITE_AUI_CHAT=true` to route the session view through assistant-ui.
+ */
+export const USE_AUI_CHAT = import.meta.env.VITE_AUI_CHAT === 'true'
 
 export default function App() {
   const [agents, setAgents] = useState<Agent[]>([])
@@ -874,40 +882,78 @@ export default function App() {
   const sessionContent =
     view.kind === 'session' && activeThreadId !== null ? (
       <>
-        <ChatView
-          threadId={activeThreadId}
-          chat={chat}
-          onForkThread={handleForkThread}
-          onReply={handleDraftChange}
-          onDeleteMessage={handleDeleteMessage}
-          agentName={agentName}
-          threadTitle={activeThread?.title}
-          projectName={activeThread?.project_name ?? undefined}
-          projectPath={
-            projects.find((project) => project.id === activeThread?.project_id)
-              ?.path
-          }
-          onHome={handleHome}
-          onSelectProject={
-            activeThread?.project_id != null
-              ? () => handleSelectProject(activeThread.project_id ?? null)
-              : undefined
-          }
-          onRenameTitle={
-            activeThread
-              ? (title) => handleRenameThread(activeThread.id, title)
-              : undefined
-          }
-          onRenameProject={
-            activeProjectId !== null
-              ? (name) => handleRenameProject(activeProjectId, name)
-              : undefined
-          }
-          engine={engine}
-          editorOpen={paneLayout.codeOpen}
-          onToggleEditor={engine === 'opencode' ? toggleEditor : undefined}
-          paneMenu={codeSession ? chatMenu : undefined}
-        />
+        {USE_AUI_CHAT ? (
+          <AuiChatView
+            threadId={activeThreadId}
+            chat={chat}
+            onForkThread={handleForkThread}
+            onReply={handleDraftChange}
+            onDeleteMessage={handleDeleteMessage}
+            agentName={agentName}
+            threadTitle={activeThread?.title}
+            projectName={activeThread?.project_name ?? undefined}
+            projectPath={
+              projects.find((project) => project.id === activeThread?.project_id)
+                ?.path
+            }
+            onHome={handleHome}
+            onSelectProject={
+              activeThread?.project_id != null
+                ? () => handleSelectProject(activeThread.project_id ?? null)
+                : undefined
+            }
+            onRenameTitle={
+              activeThread
+                ? (title) => handleRenameThread(activeThread.id, title)
+                : undefined
+            }
+            onRenameProject={
+              activeProjectId !== null
+                ? (name) => handleRenameProject(activeProjectId, name)
+                : undefined
+            }
+            engine={engine}
+            editorOpen={paneLayout.codeOpen}
+            onToggleEditor={engine === 'opencode' ? toggleEditor : undefined}
+            paneMenu={codeSession ? chatMenu : undefined}
+            showComposer={false}
+          />
+        ) : (
+          <ChatView
+            threadId={activeThreadId}
+            chat={chat}
+            onForkThread={handleForkThread}
+            onReply={handleDraftChange}
+            onDeleteMessage={handleDeleteMessage}
+            agentName={agentName}
+            threadTitle={activeThread?.title}
+            projectName={activeThread?.project_name ?? undefined}
+            projectPath={
+              projects.find((project) => project.id === activeThread?.project_id)
+                ?.path
+            }
+            onHome={handleHome}
+            onSelectProject={
+              activeThread?.project_id != null
+                ? () => handleSelectProject(activeThread.project_id ?? null)
+                : undefined
+            }
+            onRenameTitle={
+              activeThread
+                ? (title) => handleRenameThread(activeThread.id, title)
+                : undefined
+            }
+            onRenameProject={
+              activeProjectId !== null
+                ? (name) => handleRenameProject(activeProjectId, name)
+                : undefined
+            }
+            engine={engine}
+            editorOpen={paneLayout.codeOpen}
+            onToggleEditor={engine === 'opencode' ? toggleEditor : undefined}
+            paneMenu={codeSession ? chatMenu : undefined}
+          />
+        )}
         {chat.isStreaming && (
           <div className="mx-auto flex w-full max-w-[945px] shrink-0 justify-end px-[var(--space-3)] pt-[var(--space-2)]">
             <button
