@@ -6,9 +6,12 @@ import {
   AssistantRuntimeProvider,
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
+import type { ThreadMessage } from '@assistant-ui/react'
 
 function EmptyRuntime({ children }: { children: React.ReactNode }) {
-  const runtime = useExternalStoreRuntime({
+  // Generic is explicit: an empty `[]` literal otherwise infers T = never,
+  // which makes ExternalStoreAdapter distribute to `never`.
+  const runtime = useExternalStoreRuntime<ThreadMessage>({
     messages: [],
     onNew: async () => {},
   })
