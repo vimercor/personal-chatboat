@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
+import { EmptyThreadState } from './EmptyThreadState'
 import { ErrorBanner } from './ErrorBanner'
 import {
   getOpenCodeConfig,
@@ -44,6 +45,8 @@ export interface ChatViewProps {
   onForkThread?: (messageId: number) => void | Promise<void>
   /** Prefills the composer draft (message menu → Reply). */
   onReply?: (content: string) => void
+  /** Prefills the composer from an empty-thread starter; never sends. */
+  onStarter?: (prompt: string) => void
   /** Deletes a message and everything after it; parent refreshes the list. */
   onDeleteMessage?: (messageId: number) => void | Promise<void>
   /** Active agent's name — powers the assistant role badge's initial. */
@@ -77,6 +80,7 @@ export function ChatView({
   chat,
   onForkThread,
   onReply,
+  onStarter,
   agentName,
   threadTitle,
   projectName,
@@ -221,6 +225,10 @@ export function ChatView({
       : -1
   const compactionAtEnd = compaction != null && compactionIndex === -1
 
+  // A briefing alone is not a conversation yet.
+  const showEmptyThread =
+    !isStreaming && messages.every((m) => m.role === 'context')
+
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="sr-only" role="status" aria-live="polite">
@@ -256,7 +264,13 @@ export function ChatView({
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto bg-[var(--bg)]"
       >
         <div className="mx-auto flex w-full min-w-0 max-w-[945px] flex-col gap-[var(--space-4)] px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)]">
-        {messages.map((message, index) => {
+        {showEmptyThread && (
+          <EmptyThreadState
+            agentName={agentName}
+            onPick={(prompt) => onStarter?.(prompt)}
+          />
+        )}
+        {(showEmptyThread ? [] : messages).map((message, index) => {
           // A briefing is a context artifact, not a turn: it renders muted and
           // outside the divider/redo/edit logic entirely.
           if (message.role === 'context') {
@@ -324,7 +338,7 @@ export function ChatView({
             </div>
           )
         })}
-        {compactionAtEnd && compaction && <CompactionBlock compaction={compaction} />}
+        {!showEmptyThread && compactionAtEnd && compaction && <CompactionBlock compaction={compaction} />}
         {compactionDraft.running && (
           <div
             data-testid="compaction-live"

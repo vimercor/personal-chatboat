@@ -3,6 +3,7 @@ import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import { ChatView } from './ChatView'
 import type { UseChatResult } from '../hooks/useChat'
+import { STARTERS } from '../lib/starters'
 import type { Message } from '../types'
 
 vi.mock('../api/threads', () => ({
@@ -893,5 +894,47 @@ describe('ChatView error banner', () => {
     expect(retry).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }))
     expect(clearError).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('ChatView empty thread', () => {
+  it('shows the first screen with starters inside the transcript', () => {
+    render(<ChatView threadId={9} chat={makeChat([])} agentName="Scout" />)
+    const empty = screen.getByTestId('empty-thread')
+    expect(screen.getByTestId('chat-scroll').contains(empty)).toBe(true)
+    expect(screen.getByText('Ask Scout anything, or start with one of these.')).toBeTruthy()
+    for (const starter of STARTERS) {
+      expect(screen.getByRole('button', { name: `Start with: ${starter.label}` })).toBeTruthy()
+    }
+    expect(document.querySelector('.msg-row')).toBeNull()
+  })
+
+  it('replaces a context-only transcript and its compaction blocks', () => {
+    const chat = makeChat([c('brief')], {
+      compaction: { status: 'completed', summary: 's', created_at: '2026-01-01T00:00:00Z' },
+    })
+    render(<ChatView threadId={9} chat={chat} />)
+    expect(screen.getByTestId('empty-thread')).toBeTruthy()
+    expect(screen.queryByTestId('briefing-block')).toBeNull()
+    expect(screen.queryByTestId('compaction-block')).toBeNull()
+  })
+
+  it('is absent once there are messages', () => {
+    render(<ChatView threadId={9} chat={makeChat([u('q1')])} />)
+    expect(screen.queryByTestId('empty-thread')).toBeNull()
+  })
+
+  it('is hidden while a run is streaming with no rows yet', () => {
+    render(<ChatView threadId={9} chat={makeChat([], { isStreaming: true })} />)
+    expect(screen.queryByTestId('empty-thread')).toBeNull()
+  })
+
+  it('reports the picked starter prompt without sending', () => {
+    const onStarter = vi.fn()
+    const chat = makeChat([])
+    render(<ChatView threadId={9} chat={chat} onStarter={onStarter} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start with: Explain a snippet' }))
+    expect(onStarter).toHaveBeenCalledWith(STARTERS[0].prompt)
+    expect(chat.send).not.toHaveBeenCalled()
   })
 })

@@ -283,6 +283,13 @@ export default function App() {
     },
     [activeThreadId, draft, handleDraftChange],
   )
+  const handleStarter = useCallback(
+    (prompt: string) => {
+      handleDraftChange(prompt)
+      setComposerFocusRequest((request) => request + 1)
+    },
+    [handleDraftChange],
+  )
   const handleSidebarCollapse = useCallback((collapsed: boolean) => {
     setSidebarCollapsed(collapsed)
     writeSidebarCollapsed(collapsed)
@@ -1029,6 +1036,7 @@ export default function App() {
             onForkThread={handleForkThread}
             onReply={handleDraftChange}
             onQuote={handleQuote}
+            onStarter={handleStarter}
             onDeleteMessage={handleDeleteMessage}
             agentName={agentName}
             threadTitle={activeThread?.title}
@@ -1064,6 +1072,7 @@ export default function App() {
             chat={chat}
             onForkThread={handleForkThread}
             onReply={handleDraftChange}
+            onStarter={handleStarter}
             onDeleteMessage={handleDeleteMessage}
             agentName={agentName}
             threadTitle={activeThread?.title}

@@ -3,6 +3,7 @@ import { afterEach, describe, it, expect, vi } from 'vitest'
 import { AuiChatView, resolveReloadTarget } from './AuiChatView'
 import { enhancePrompt } from '../api/chat'
 import type { UseChatResult } from '../hooks/useChat'
+import { STARTERS } from '../lib/starters'
 import type { Message } from '../types'
 
 vi.mock('../api/chat', () => ({
@@ -79,7 +80,7 @@ describe('AuiChatView', () => {
     const { container } = render(<AuiChatView threadId={1} chat={chat} />)
     // Should render without crashing; the thread viewport should be present
     expect(container.querySelector('[data-testid="chat-scroll"]')).toBeTruthy()
-    expect(screen.getByTestId('chat-empty')).toBeTruthy()
+    expect(screen.getByTestId('empty-thread')).toBeTruthy()
     expect(screen.queryByTestId('tool-call')).toBeNull()
   })
 
@@ -169,7 +170,7 @@ describe('AuiChatView', () => {
       ],
     })
     render(<AuiChatView threadId={1} chat={chat} />)
-    expect(screen.getByTestId('chat-empty')).toBeTruthy()
+    expect(screen.getByTestId('empty-thread')).toBeTruthy()
     expect(screen.queryByText('briefing')).toBeNull()
   })
 
@@ -558,5 +559,43 @@ describe('AuiChatView error banner', () => {
     expect(retry).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }))
     expect(clearError).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('AuiChatView empty thread', () => {
+  it('shows the first screen with starters and no message rows', () => {
+    const { container } = render(
+      <AuiChatView threadId={1} chat={mockChat()} agentName="Scout" />,
+    )
+    expect(screen.getByTestId('empty-thread')).toBeTruthy()
+    expect(screen.getByText('Ask Scout anything, or start with one of these.')).toBeTruthy()
+    for (const starter of STARTERS) {
+      expect(screen.getByRole('button', { name: `Start with: ${starter.label}` })).toBeTruthy()
+    }
+    expect(container.querySelector('.msg-row')).toBeNull()
+  })
+
+  it('is absent once there are messages', () => {
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'hello', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+      ],
+    })
+    render(<AuiChatView threadId={1} chat={chat} />)
+    expect(screen.queryByTestId('empty-thread')).toBeNull()
+  })
+
+  it('is hidden while a run is streaming with no rows yet', () => {
+    render(<AuiChatView threadId={1} chat={mockChat({ isStreaming: true })} />)
+    expect(screen.queryByTestId('empty-thread')).toBeNull()
+  })
+
+  it('reports the picked starter prompt without sending', () => {
+    const onStarter = vi.fn()
+    const send = vi.fn(async () => {})
+    render(<AuiChatView threadId={1} chat={mockChat({ send })} onStarter={onStarter} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start with: Explain a snippet' }))
+    expect(onStarter).toHaveBeenCalledWith(STARTERS[0].prompt)
+    expect(send).not.toHaveBeenCalled()
   })
 })

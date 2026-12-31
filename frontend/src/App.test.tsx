@@ -278,6 +278,29 @@ describe('App', () => {
     })
   })
 
+  it('prefills and focuses the composer from an empty-thread starter without sending', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const { streamChat } = await import('./api/chat')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(streamChat).mockClear()
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Start with: Explain a snippet' }),
+    )
+
+    const composer = screen.getByPlaceholderText('Ask anything…') as HTMLTextAreaElement
+    expect(composer.value).toBe(STARTERS[0].prompt)
+    expect(document.activeElement).toBe(composer)
+    expect(streamChat).not.toHaveBeenCalled()
+  })
+
   it('breadcrumb navigates from a project conversation back to Home and the project', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads, getMessages } = await import('./api/threads')

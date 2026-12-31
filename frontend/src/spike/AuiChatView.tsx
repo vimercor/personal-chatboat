@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   AssistantRuntimeProvider,
-  AuiIf,
   MessagePrimitive,
   ThreadPrimitive,
   groupPartByType,
@@ -14,6 +13,7 @@ import type {
 } from '@assistant-ui/react'
 import { enhancePrompt } from '../api/chat'
 import type { UseChatResult } from '../hooks/useChat'
+import { EmptyThreadState } from '../components/EmptyThreadState'
 import { ErrorBanner } from '../components/ErrorBanner'
 import {
   ChatHeader,
@@ -44,6 +44,8 @@ export interface AuiChatViewProps {
   onForkThread?: (messageId: number) => void | Promise<void>
   onReply?: (content: string) => void
   onQuote?: (text: string) => void
+  /** Prefills the composer from an empty-thread starter; never sends. */
+  onStarter?: (prompt: string) => void
   onDeleteMessage?: (messageId: number) => void | Promise<void>
   threadTitle?: string
   projectName?: string
@@ -450,6 +452,7 @@ export function AuiChatView({
   onForkThread,
   onReply,
   onQuote,
+  onStarter,
   onDeleteMessage,
   editorOpen,
   onToggleEditor,
@@ -637,15 +640,12 @@ export function AuiChatView({
             className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
           >
             <div className="mx-auto flex w-full min-w-0 max-w-[945px] flex-col px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)]">
-              <AuiIf condition={(s) => s.thread.isEmpty}>
-                <p
-                  data-testid="chat-empty"
-                  className="py-[var(--space-6)] text-center text-sm"
-                  style={{ color: 'var(--ink-muted)' }}
-                >
-                  No messages yet — say hello to get started.
-                </p>
-              </AuiIf>
+              {visibleMessages.length === 0 && !chat.isStreaming && (
+                <EmptyThreadState
+                  agentName={agentName}
+                  onPick={(prompt) => onStarter?.(prompt)}
+                />
+              )}
               <ThreadPrimitive.Messages>
                 {({ message }) => {
                   const original = chat.messages.find(
