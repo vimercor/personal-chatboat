@@ -13,6 +13,7 @@ import type {
 } from '@assistant-ui/react'
 import { enhancePrompt } from '../api/chat'
 import type { UseChatResult } from '../hooks/useChat'
+import { DaySeparator } from '../components/DaySeparator'
 import { EmptyThreadState } from '../components/EmptyThreadState'
 import { ErrorBanner } from '../components/ErrorBanner'
 import {
@@ -21,6 +22,7 @@ import {
   UsageLine,
 } from '../components/ChatView'
 import { useCopy } from '../hooks/useCopy'
+import { dayKey } from '../lib/dates'
 import { countLaterMessages, editNoticeText } from '../lib/editNotice'
 import { prefersReducedMotion } from '../lib/reducedMotion'
 import { messageTiming } from '../lib/timing'
@@ -684,20 +686,33 @@ export function AuiChatView({
                     original !== undefined &&
                     original.id === lastAssistant?.id &&
                     !chat.isStreaming
+                  const previous =
+                    visibleMessages[
+                      visibleMessages.findIndex((m) => String(m.id) === message.id) - 1
+                    ]
+                  const showDaySeparator =
+                    original !== undefined &&
+                    (previous === undefined ||
+                      dayKey(previous.created_at) !== dayKey(original.created_at))
+                  // Always a fragment, so a separator coming or going never
+                  // remounts the row (which would drop an edit in progress).
                   return (
-                    <AuiMessage
-                      message={message}
-                      original={original}
-                      isLastMessage={original !== undefined && original.id === visibleMessages.at(-1)?.id}
-                      chat={chat}
-                      agentName={agentName}
-                      canRedo={canRedo}
-                      isLastUser={original?.id === lastUser?.id}
-                      streaming={streaming}
-                      onForkThread={onForkThread}
-                      onReply={onReply}
-                      onDeleteMessage={onDeleteMessage}
-                    />
+                    <>
+                      {showDaySeparator && <DaySeparator iso={original.created_at} />}
+                      <AuiMessage
+                        message={message}
+                        original={original}
+                        isLastMessage={original !== undefined && original.id === visibleMessages.at(-1)?.id}
+                        chat={chat}
+                        agentName={agentName}
+                        canRedo={canRedo}
+                        isLastUser={original?.id === lastUser?.id}
+                        streaming={streaming}
+                        onForkThread={onForkThread}
+                        onReply={onReply}
+                        onDeleteMessage={onDeleteMessage}
+                      />
+                    </>
                   )
                 }}
               </ThreadPrimitive.Messages>

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ChatView } from './ChatView'
@@ -937,5 +937,67 @@ describe('ChatView empty thread', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start with: Explain a snippet' }))
     expect(onStarter).toHaveBeenCalledWith(STARTERS[0].prompt)
     expect(chat.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('ChatView day separators', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 31, 12, 0))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const on = (message: Message, day: number): Message => ({
+    ...message,
+    created_at: new Date(2026, 11, day, 9, 0).toISOString(),
+  })
+  const labels = () =>
+    screen.queryAllByRole('separator').map((el) => el.getAttribute('aria-label'))
+
+  it('shows one separator for messages on the same day', () => {
+    render(<ChatView threadId={9} chat={makeChat([on(u('q1'), 31), on(a('r1'), 31)])} />)
+
+    expect(labels()).toEqual(['Today'])
+  })
+
+  it('opens each new day before its turn divider', () => {
+    render(
+      <ChatView
+        threadId={9}
+        chat={makeChat([on(u('q1'), 29), on(a('r1'), 29), on(u('q2'), 30), on(u('q3'), 31)])}
+      />,
+    )
+
+    const older = new Intl.DateTimeFormat(undefined, {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+    }).format(new Date(2026, 11, 29))
+    expect(labels()).toEqual([older, 'Yesterday', 'Today'])
+    const yesterday = screen.getByRole('separator', { name: 'Yesterday' })
+    expect(yesterday.nextElementSibling?.hasAttribute('data-divider')).toBe(true)
+  })
+
+  it('ignores briefings when detecting day changes', () => {
+    render(
+      <ChatView
+        threadId={9}
+        chat={makeChat([
+          on(c('briefing'), 29),
+          on(u('q1'), 31),
+          on(c('later briefing'), 30),
+          on(a('r1'), 31),
+        ])}
+      />,
+    )
+
+    expect(labels()).toEqual(['Today'])
+    const briefing = screen.getAllByTestId('briefing-block')[0]
+    expect(
+      briefing.compareDocumentPosition(screen.getByTestId('day-separator')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 })

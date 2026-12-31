@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import { AuiChatView, resolveReloadTarget } from './AuiChatView'
 import { enhancePrompt } from '../api/chat'
 import type { UseChatResult } from '../hooks/useChat'
@@ -720,5 +720,83 @@ describe('AuiChatView message timing', () => {
     render(<AuiChatView threadId={1} chat={chat} />)
     expect(screen.getByText('hi there')).toBeTruthy()
     expect(screen.queryByTestId('message-timing')).toBeNull()
+  })
+})
+
+describe('AuiChatView day separators', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 31, 12, 0))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const row = (id: number, role: Message['role'], day: number): Message => ({
+    id,
+    thread_id: 1,
+    role,
+    content: `message ${id}`,
+    status: 'complete',
+    created_at: new Date(2026, 11, day, 9, 0).toISOString(),
+  })
+  const labels = () =>
+    screen.queryAllByRole('separator').map((el) => el.getAttribute('aria-label'))
+  const older = () =>
+    new Intl.DateTimeFormat(undefined, {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+    }).format(new Date(2026, 11, 29))
+
+  it('shows one separator for messages on the same day', () => {
+    const chat = mockChat({ messages: [row(1, 'user', 31), row(2, 'assistant', 31)] })
+    render(<AuiChatView threadId={1} chat={chat} />)
+
+    expect(labels()).toEqual(['Today'])
+  })
+
+  it('opens each new day above its first message', () => {
+    const chat = mockChat({
+      messages: [
+        row(1, 'user', 29),
+        row(2, 'assistant', 29),
+        row(3, 'user', 30),
+        row(4, 'user', 31),
+      ],
+    })
+    render(<AuiChatView threadId={1} chat={chat} />)
+
+    expect(labels()).toEqual([older(), 'Yesterday', 'Today'])
+    const yesterday = screen.getByRole('separator', { name: 'Yesterday' })
+    expect(yesterday.nextElementSibling?.textContent).toContain('message 3')
+  })
+
+  it('ignores briefings when detecting day changes', () => {
+    const chat = mockChat({
+      messages: [
+        row(1, 'context', 29),
+        row(2, 'user', 31),
+        row(3, 'context', 30),
+        row(4, 'assistant', 31),
+      ],
+    })
+    render(<AuiChatView threadId={1} chat={chat} />)
+
+    expect(labels()).toEqual(['Today'])
+  })
+
+  it('moves the separator when the first message of a day goes away', () => {
+    const rows = [row(1, 'user', 30), row(2, 'user', 31), row(3, 'assistant', 31)]
+    const { rerender } = render(
+      <AuiChatView threadId={1} chat={mockChat({ messages: rows })} />,
+    )
+    expect(labels()).toEqual(['Yesterday', 'Today'])
+
+    rerender(<AuiChatView threadId={1} chat={mockChat({ messages: [rows[0], rows[2]] })} />)
+
+    expect(labels()).toEqual(['Yesterday', 'Today'])
+    const today = screen.getByRole('separator', { name: 'Today' })
+    expect(today.nextElementSibling?.textContent).toContain('message 3')
   })
 })

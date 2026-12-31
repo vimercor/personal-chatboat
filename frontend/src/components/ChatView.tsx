@@ -4,6 +4,7 @@ import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
 import { CostMeter } from './CostMeter'
+import { DaySeparator } from './DaySeparator'
 import { EmptyThreadState } from './EmptyThreadState'
 import { ErrorBanner } from './ErrorBanner'
 import {
@@ -21,7 +22,7 @@ import { ThinkingBlock } from './ThinkingBlock'
 import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb'
 import { useInlineEdit } from '../hooks/useInlineEdit'
 import { prefersReducedMotion } from '../lib/reducedMotion'
-import { formatRelativeTime } from '../lib/dates'
+import { dayKey, formatRelativeTime } from '../lib/dates'
 import { countLaterMessages, editNoticeText } from '../lib/editNotice'
 import {
   readFavoriteModels,
@@ -282,10 +283,14 @@ export function ChatView({
           // Turn divider before each new question (except the first), like
           // desktop chat apps. A briefing before the first question is not an
           // earlier turn, so it must not open a phantom one.
-          const hasEarlierMessage = messages
+          const previousMessage = messages
             .slice(0, index)
-            .some((earlier) => earlier.role !== 'context')
-          const showTurnDivider = message.role === 'user' && hasEarlierMessage
+            .reverse()
+            .find((earlier) => earlier.role !== 'context')
+          const showTurnDivider = message.role === 'user' && previousMessage !== undefined
+          const showDaySeparator =
+            previousMessage === undefined ||
+            dayKey(previousMessage.created_at) !== dayKey(message.created_at)
           const canRedo = message.role === 'assistant' && isLast && !isStreaming
           const canEdit = message.role === 'user' && !isStreaming
           const editWarning =
@@ -295,6 +300,7 @@ export function ChatView({
           const canFork = !isStreaming && message.status !== 'streaming'
           return (
             <div key={message.id} className="contents">
+              {showDaySeparator && <DaySeparator iso={message.created_at} />}
               {showTurnDivider && (
                 <hr
                   aria-hidden="true"

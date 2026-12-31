@@ -38,6 +38,34 @@ function parse(iso: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
+/** Local calendar day as YYYY-MM-DD; null when the timestamp is invalid. */
+export function dayKey(iso: string): string | null {
+  const date = parse(iso)
+  return date ? localDayKey(date) : null
+}
+
+function localDayKey(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+/** Heading for a transcript day; null when the timestamp is invalid. */
+export function formatDayLabel(iso: string, now: Date = new Date()): string | null {
+  const date = parse(iso)
+  if (!date) return null
+  const key = localDayKey(date)
+  if (key === localDayKey(now)) return 'Today'
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (key === localDayKey(yesterday)) return 'Yesterday'
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    ...(date.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {}),
+  }).format(date)
+}
+
 /** Short clock time for a message row; null when the timestamp is invalid. */
 export function formatTime(iso: string): string | null {
   const date = parse(iso)
