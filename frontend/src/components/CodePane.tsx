@@ -37,6 +37,8 @@ import {
   type CodeTabsState,
 } from '../lib/codeTabs'
 import { filterFiles } from '../lib/codeTree'
+import { toolTimelineFiles } from '../lib/toolTimeline'
+import type { ToolCall } from '../types'
 import { ChangesList } from './ChangesList'
 import { CodeTabs } from './CodeTabs'
 import { ConflictBanner } from './ConflictBanner'
@@ -60,6 +62,7 @@ interface CodePaneProps {
   paneMenu: ReactNode
   openRequest: OpenFileRequest | null
   onOpenRequestHandled: (seq: number) => void
+  toolCalls?: ToolCall[]
 }
 
 interface ThreadTabs extends CodeTabsState {
@@ -155,6 +158,7 @@ export function CodePane({
   paneMenu,
   openRequest,
   onOpenRequestHandled,
+  toolCalls,
 }: CodePaneProps) {
   const [loadedListing, setLoadedListing] = useState<LoadedListing | null>(null)
   const [listingStatus, setListingStatus] = useState<
@@ -562,6 +566,21 @@ export function CodePane({
     setModes((current) => ({ ...current, [path]: 'file' }))
   }, [])
 
+  const toolFiles = useMemo(
+    () => toolTimelineFiles(toolCalls ?? [], git?.workspace),
+    [toolCalls, git?.workspace],
+  )
+
+  // Git files open their diff; tool-only files open in the viewer so the
+  // click always has a visible result.
+  const openChange = useCallback(
+    (path: string) => {
+      if (git?.files.some((file) => file.path === path)) openDiff(path)
+      else openPath(path)
+    },
+    [git?.files, openDiff, openPath],
+  )
+
   function selectTab(path: string) {
     setTabs((current) => ({ ...current, active: path }))
     setAnchor(null)
@@ -852,10 +871,11 @@ export function CodePane({
             <div className="min-h-0 flex-1 overflow-auto">
               <ChangesList
                 files={git?.files ?? []}
+                toolFiles={toolFiles}
                 activePath={active !== null && mode === 'diff' ? active : null}
                 error={gitError}
                 loading={git === null && gitError === null}
-                onOpen={openDiff}
+                onOpen={openChange}
               />
             </div>
           ) : (

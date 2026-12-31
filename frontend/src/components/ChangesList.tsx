@@ -1,8 +1,10 @@
 /** Working-tree changes of the workspace; a row opens the file's diff. */
 import type { GitChangedFile, GitLetter } from '../api/opencode'
+import { mergeChangeLists, type ToolFileChange } from '../lib/toolTimeline'
 
 interface ChangesListProps {
   files: GitChangedFile[]
+  toolFiles?: ToolFileChange[]
   activePath: string | null
   error: string | null
   loading: boolean
@@ -38,6 +40,7 @@ function Note({ children }: { children: string }) {
 
 export function ChangesList({
   files,
+  toolFiles = [],
   activePath,
   error,
   loading,
@@ -55,31 +58,51 @@ export function ChangesList({
     )
   }
   if (loading) return <Note>Loading…</Note>
-  if (files.length === 0) return <Note>Working tree clean</Note>
+  if (files.length === 0 && toolFiles.length === 0) {
+    return <Note>Working tree clean</Note>
+  }
+  const entries = mergeChangeLists(files, toolFiles)
   return (
     <ul className="flex flex-col p-[var(--space-1)] text-sm">
-      {files.map((file) => {
-        const isActive = file.path === activePath
+      {entries.map((entry) => {
+        const isActive = entry.path === activePath
         return (
-          <li key={file.path}>
+          <li key={entry.path} data-origin={entry.origin}>
             <button
               type="button"
               aria-current={isActive ? 'true' : undefined}
-              title={file.path}
+              title={entry.path}
               className="flex w-full min-w-0 items-center gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-left"
               style={{
                 backgroundColor: isActive ? 'var(--surface)' : 'transparent',
                 color: isActive ? 'var(--ink)' : 'var(--ink-muted)',
               }}
-              onClick={() => onOpen(file.path)}
+              onClick={() => onOpen(entry.path)}
             >
               <span
                 className="flex-none font-mono text-xs"
-                style={{ color: statusColor(file.status) }}
+                style={{
+                  color:
+                    entry.origin === 'tool'
+                      ? 'var(--accent)'
+                      : statusColor(entry.status),
+                }}
               >
-                {file.status}
+                {entry.status}
               </span>
-              <span className="truncate">{file.path}</span>
+              <span className="truncate">{entry.path}</span>
+              {entry.origin !== 'git' && (
+                <span
+                  className="flex-none rounded-[var(--radius-sm)] px-[var(--space-1)] text-[0.65rem]"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                  }}
+                  title={`Touched by ${entry.tool ?? 'tool'} in this run`}
+                >
+                  run
+                </span>
+              )}
             </button>
           </li>
         )

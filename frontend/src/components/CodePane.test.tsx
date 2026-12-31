@@ -649,6 +649,126 @@ describe('CodePane', () => {
     expect(errorLine.textContent).toContain('git is not installed')
   })
 
+  it('lists current-run tool files alongside git files in Changes', async () => {
+    vi.mocked(readWorkspaceFile).mockImplementation(async (_threadId, path) => ({
+      ...fileA,
+      path,
+      content: path === 'new.ts' ? 'new content\n' : 'tool content\n',
+    }))
+    const user = userEvent.setup()
+    const toolCalls = [
+      {
+        id: '1',
+        name: 'edit',
+        input: { path: '/ws/tool.ts' },
+        status: 'success' as const,
+      },
+      {
+        id: '2',
+        name: 'write',
+        input: { path: 'new.ts' },
+        status: 'success' as const,
+      },
+    ]
+    renderPane({ toolCalls })
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    expect(await screen.findByRole('button', { name: /a\.py/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /tool\.ts/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /new\.ts/ })).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: /new\.ts/ }))
+    await waitFor(() =>
+      expect(readWorkspaceFile).toHaveBeenCalledWith(1, 'new.ts'),
+    )
+    await waitFor(() =>
+      expect(document.querySelector('.cm-content')?.textContent).toContain(
+        'new content',
+      ),
+    )
+    expect(gitDiff).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: /a\.py/ }))
+    await waitFor(() => expect(gitDiff).toHaveBeenCalledWith(1, 'a.py'))
+  })
+
+  it('updates tool files when the toolCalls prop changes', async () => {
+    const user = userEvent.setup()
+    const props = {
+      threadId: 1,
+      treeCollapsed: false,
+      onToggleTree: noop,
+      onExpandTree: noop,
+      paneMenu: null,
+      openRequest: null,
+      onOpenRequestHandled: noop,
+    }
+    const { rerender } = render(
+      <CodePane
+        {...props}
+        toolCalls={[
+          {
+            id: '1',
+            name: 'edit',
+            input: { path: '/ws/one.ts' },
+            status: 'success',
+          },
+        ]}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    expect(await screen.findByRole('button', { name: /one\.ts/ })).toBeTruthy()
+
+    rerender(
+      <CodePane
+        {...props}
+        toolCalls={[
+          {
+            id: '2',
+            name: 'write',
+            input: { path: '/ws/two.ts' },
+            status: 'success',
+          },
+        ]}
+      />,
+    )
+    expect(await screen.findByRole('button', { name: /two\.ts/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /one\.ts/ })).toBeNull()
+  })
+
+  it('drops stale tool files when the thread workspace changes', async () => {
+    vi.mocked(gitStatus).mockImplementation(async (threadId) =>
+      threadId === 1
+        ? git
+        : { ...git, workspace: '/ws2', files: [] },
+    )
+    const user = userEvent.setup()
+    const props = {
+      treeCollapsed: false,
+      onToggleTree: noop,
+      onExpandTree: noop,
+      paneMenu: null,
+      openRequest: null,
+      onOpenRequestHandled: noop,
+      toolCalls: [
+        {
+          id: '1',
+          name: 'edit',
+          input: { path: '/ws/one.ts' },
+          status: 'success' as const,
+        },
+      ],
+    }
+    const { rerender } = render(<CodePane threadId={1} {...props} />)
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    expect(await screen.findByRole('button', { name: /one\.ts/ })).toBeTruthy()
+
+    rerender(<CodePane threadId={2} {...props} />)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /one\.ts/ })).toBeNull(),
+    )
+    expect(screen.getByText('Working tree clean')).toBeTruthy()
+  })
+
   it('keeps typed text when switching tabs and back', async () => {
     // b.py is read-only: the editor must toggle back to editable for a.py and
     // still show the typed text, not the refetched server text.

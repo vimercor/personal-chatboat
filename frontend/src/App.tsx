@@ -964,6 +964,7 @@ export default function App() {
       paneMenu={isNarrow ? overlayCloseButton : codeMenu}
       openRequest={openRequest}
       onOpenRequestHandled={handleOpenRequestHandled}
+      toolCalls={currentRunCalls(chat.toolCalls, chat.messages)}
     />
   )
   const railWrapperClass =
