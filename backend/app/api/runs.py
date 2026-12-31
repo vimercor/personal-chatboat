@@ -31,6 +31,7 @@ async def start_run(
     thread_title: str,
     engine: str,
     factory: Callable[[str], AsyncIterator[dict]],
+    terminal_events: dict[str, str] = run_manager.TERMINAL_EVENTS,
 ) -> run_manager.Run:
     """Start a background run, or answer 409 while the thread has one."""
     try:
@@ -39,6 +40,7 @@ async def start_run(
             thread_title=thread_title,
             engine=engine,
             factory=factory,
+            terminal_events=terminal_events,
         )
     except run_manager.RunConflictError as exc:
         raise HTTPException(

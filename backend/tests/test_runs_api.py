@@ -288,6 +288,7 @@ def test_events_after_a_terminal_event_reach_subscribers() -> None:
                 thread_title="t",
                 engine="opencode",
                 factory=factory,
+                terminal_events=run_manager.COMPACTION_TERMINAL_EVENTS,
             )
             events = [
                 event async for event in run_manager.manager.subscribe(run.run_id)
@@ -390,3 +391,92 @@ def test_opencode_routes_stream_through_the_manager(
     assert response.text.startswith("id: 1\nevent: RUN_STARTED\n")
     assert f'"runId": "{run["runId"]}"' in response.text
     assert run["threadTitle"] == "Probe"
+
+
+@pytest.mark.parametrize("outcome", ["ended", "failed"])
+def test_automatic_compaction_does_not_end_a_chat_run(
+    client: TestClient,
+    calls: dict,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+) -> None:
+    class CompactingEventStream:
+        async def __aenter__(self):
+            async def gen():
+                data = {"sessionID": "ses_test", "assistantMessageID": "msg_1"}
+                yield {"type": "server.connected", "data": {}}
+                yield {"type": f"session.compaction.{outcome}", "data": data}
+                yield {
+                    "type": "session.text.delta",
+                    "data": {**data, "ordinal": 0, "delta": "partial"},
+                }
+                # Bounded so a broken abort fails the test instead of hanging it.
+                await asyncio.sleep(10)
+
+            return gen()
+
+        async def __aexit__(self, *args) -> bool:
+            return False
+
+    monkeypatch.setattr(opencode, "event_stream", lambda: CompactingEventStream())
+    thread_id = client.post(
+        "/api/opencode/threads", json={"title": "Probe", "agent": "ask-chat"}
+    ).json()["id"]
+    body = _post_and_disconnect(
+        client,
+        "/api/opencode/chat",
+        {"thread_id": thread_id, "text": "hello"},
+        "TEXT_MESSAGE_CONTENT",
+    )
+    assert f"event: COMPACTION_{outcome.upper()}" in body
+
+    run = _run_of(client, thread_id)
+    assert run["status"] == "running"
+    assert client.get("/api/runs").json()["runs"] == [run]
+    second = client.post(
+        "/api/opencode/chat", json={"thread_id": thread_id, "text": "again"}
+    )
+    assert second.status_code == 409
+
+    assert client.portal.call(run_manager.manager.abort, run["runId"]) is True
+    assert _run_of(client, thread_id)["status"] == "interrupted"
+    assert _assistant(client, thread_id)["status"] == "interrupted"
+    _wait_for(lambda: calls["interrupts"] == ["ses_test"])
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"), [("failed", "error"), ("ended", "finished")]
+)
+def test_compact_route_status_follows_the_compaction_outcome(
+    client: TestClient,
+    calls: dict,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: str,
+    expected: str,
+) -> None:
+    class CompactionEventStream:
+        async def __aenter__(self):
+            async def gen():
+                yield {"type": "server.connected", "data": {}}
+                yield {
+                    "type": f"session.compaction.{outcome}",
+                    "data": {"sessionID": "ses_test"},
+                }
+
+            return gen()
+
+        async def __aexit__(self, *args) -> bool:
+            return False
+
+    monkeypatch.setattr(opencode, "event_stream", lambda: CompactionEventStream())
+    thread_id = client.post(
+        "/api/opencode/threads", json={"title": "Probe", "agent": "ask-chat"}
+    ).json()["id"]
+
+    response = client.post(f"/api/opencode/chat/{thread_id}/compact")
+
+    events = [
+        line[7:] for line in response.text.splitlines() if line.startswith("event: ")
+    ]
+    assert events == ["RUN_STARTED", f"COMPACTION_{outcome.upper()}", "RUN_FINISHED"]
+    assert _run_of(client, thread_id)["status"] == expected

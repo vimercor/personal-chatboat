@@ -21,9 +21,10 @@ logger = logging.getLogger(__name__)
 TERMINAL_STATUSES = frozenset({"finished", "error", "interrupted"})
 RECENT_TTL_SECONDS = 300
 
-_TERMINAL_EVENTS = {
-    "RUN_FINISHED": "finished",
-    "RUN_ERROR": "error",
+TERMINAL_EVENTS = {"RUN_FINISHED": "finished", "RUN_ERROR": "error"}
+# Only for compaction runs: a chat turn can compact midway and carry on.
+COMPACTION_TERMINAL_EVENTS = {
+    **TERMINAL_EVENTS,
     "COMPACTION_ENDED": "finished",
     "COMPACTION_FAILED": "error",
 }
@@ -47,6 +48,7 @@ class Run:
     thread_id: int
     thread_title: str
     engine: str
+    terminal_events: dict[str, str]
     status: str = "running"
     started_at: str = field(default_factory=_utc_now)
     finished_at: str | None = None
@@ -69,6 +71,7 @@ class RunManager:
         thread_title: str,
         engine: str,
         factory: Callable[[str], AsyncIterator[dict]],
+        terminal_events: dict[str, str] = TERMINAL_EVENTS,
     ) -> Run:
         self._reap()
         if any(
@@ -81,6 +84,7 @@ class RunManager:
             thread_id=thread_id,
             thread_title=thread_title,
             engine=engine,
+            terminal_events=terminal_events,
         )
         self._runs[run.run_id] = run
         run.task = asyncio.create_task(self._consume(run, factory))
@@ -93,7 +97,7 @@ class RunManager:
             async with aclosing(factory(run.run_id)) as stream:
                 async for event in stream:
                     run.events.append({**event, "seq": len(run.events) + 1})
-                    status = _TERMINAL_EVENTS.get(event.get("type"))
+                    status = run.terminal_events.get(event.get("type"))
                     # The first terminal event wins.
                     if status and run.status == "running":
                         run.status = status

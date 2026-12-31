@@ -1136,6 +1136,7 @@ async def _start(
     conn: sqlite3.Connection,
     thread_id: int,
     make: Callable[[sqlite3.Connection, str], AsyncIterator[dict]],
+    terminal_events: dict[str, str] = run_manager.TERMINAL_EVENTS,
 ) -> StreamingResponse:
     """Run ``make(conn, run_id)`` in the background and stream it."""
     path = request.app.state.settings.database_path
@@ -1146,6 +1147,7 @@ async def _start(
         factory=lambda run_id: run_manager.with_connection(
             path, lambda own: make(own, run_id)
         ),
+        terminal_events=terminal_events,
     )
     return run_response(run)
 
@@ -1203,6 +1205,7 @@ async def compact_session(
         conn,
         thread_id,
         lambda own, run_id: opencode_chat.compact_run(own, thread_id, run_id=run_id),
+        terminal_events=run_manager.COMPACTION_TERMINAL_EVENTS,
     )
 
 
