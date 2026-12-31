@@ -46,6 +46,22 @@ describe('AuiChatView', () => {
     expect(screen.getByText('hi there')).toBeTruthy()
   })
 
+  it('visually distinguishes user and assistant bubbles', () => {
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'hello', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+        { id: 2, thread_id: 1, role: 'assistant', content: 'hi there', status: 'complete', created_at: '2026-01-01T00:00:01Z' },
+      ],
+    })
+    const { container } = render(<AuiChatView threadId={1} chat={chat} />)
+    const userRow = container.querySelector('[data-role="user"].msg-row')
+    const assistantRow = container.querySelector('[data-role="assistant"].msg-row')
+    expect(userRow?.className).toContain('items-end')
+    expect(assistantRow?.className).toContain('items-start')
+    expect(userRow?.querySelector('.msg-bubble-user')).toBeTruthy()
+    expect(assistantRow?.querySelector('.msg-bubble-assistant')).toBeTruthy()
+  })
+
   it('renders an empty state when there are no messages', () => {
     const chat = mockChat({ messages: [] })
     const { container } = render(<AuiChatView threadId={1} chat={chat} />)

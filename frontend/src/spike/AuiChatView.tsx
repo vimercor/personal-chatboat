@@ -236,15 +236,42 @@ function AuiMessage({
     )
   }
 
+  const badgeText = isUser
+    ? 'You'
+    : (agentName?.trim()?.charAt(0).toUpperCase() || '✦')
+
   return (
     <MessagePrimitive.Root
       key={message.id}
-      className="group my-3 flex flex-col gap-1"
+      data-role={message.role}
+      className={
+        'msg-row group my-3 flex min-w-0 flex-col gap-1 ' +
+        (isUser ? 'items-end' : 'items-start')
+      }
     >
-      <div style={{ opacity: 0.6, fontSize: 12 }}>
-        {message.role === 'assistant' ? (agentName ?? 'Assistant') : 'You'}
+      <div
+        className={
+          'flex min-w-0 max-w-[85%] items-start gap-[var(--space-2)] ' +
+          (isUser ? 'flex-row-reverse' : '')
+        }
+      >
+        <span
+          className="msg-role-badge"
+          data-role={message.role}
+          aria-hidden="true"
+        >
+          {badgeText}
+        </span>
+        <div
+          className={
+            'msg-bubble min-w-0 max-w-full rounded-[var(--radius-lg)] px-[var(--space-4)] py-[var(--space-2)] ' +
+            (isUser ? 'msg-bubble-user' : 'msg-bubble-assistant')
+          }
+          data-role={message.role}
+        >
+          {isUser ? <UserParts /> : <AssistantParts />}
+        </div>
       </div>
-      {isUser ? <UserParts /> : <AssistantParts />}
       {original && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <CopyAction content={original.content} />
