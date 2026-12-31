@@ -186,6 +186,15 @@ export function redo(
   return streamSSE(`/api/chat/${messageId}/redo`, { thread_id: threadId }, signal)
 }
 
+/** Resume an interrupted assistant message into the same row. */
+export function continueMessage(
+  messageId: number,
+  threadId: number,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return streamSSE(`/api/chat/${messageId}/continue`, { thread_id: threadId }, signal)
+}
+
 /**
  * Edit a user message: replaces its text, drops it and everything after, and
  * re-runs the reply. Refetch messages afterwards (new row ids).

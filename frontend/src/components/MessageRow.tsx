@@ -28,6 +28,8 @@ export interface MessageRowProps {
   canRedo: boolean
   canEdit?: boolean
   canFork?: boolean
+  canContinue?: boolean
+  onContinue?: () => void
 }
 
 const statusNote: Partial<Record<Message['status'], string>> = {
@@ -183,12 +185,16 @@ export function MessageRow({
   canRedo,
   canEdit,
   canFork,
+  canContinue,
+  onContinue,
 }: MessageRowProps) {  const isUser = message.role === 'user'
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(message.content)
   const showRedo = !isUser && canRedo && onRedo !== undefined
   const showEdit = isUser && canEdit === true && onEdit !== undefined
   const showFork = canFork === true && onFork !== undefined && !editing
+  const showContinue =
+    !isUser && message.status === 'interrupted' && canContinue === true && onContinue !== undefined
   const streaming = message.status === 'streaming'
   const shortTime = formatTime(message.created_at)
   const fullTime = formatFullTime(message.created_at)
@@ -409,6 +415,16 @@ export function MessageRow({
           onClick={onFork}
         >
           ⑂ Fork
+        </button>
+      )}
+      {showContinue && (
+        <button
+          type="button"
+          aria-label="Continue response"
+          onClick={onContinue}
+          className="text-xs text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:text-[var(--accent)]"
+        >
+          Continue
         </button>
       )}
       {showRedo && (

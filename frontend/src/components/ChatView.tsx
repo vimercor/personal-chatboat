@@ -95,6 +95,7 @@ export function ChatView({
     reasoning,
     usage,
     redoMessage,
+    continueMessage,
     editMessage,
     deleteMessage,
     isStreaming,
@@ -296,6 +297,12 @@ export function ChatView({
                 agentName={agentName}
                 canRedo={canRedo}
                 onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
+                canContinue={!isStreaming}
+                onContinue={
+                  message.role === 'assistant' && message.status === 'interrupted'
+                    ? () => void continueMessage(message.id)
+                    : undefined
+                }
                 canEdit={canEdit}
                 onEdit={canEdit ? (content) => void editMessage(message.id, content) : undefined}
                 editWarning={editWarning}

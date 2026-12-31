@@ -61,6 +61,7 @@ function makeChat(
     contextCompacted: false,
     send: vi.fn().mockResolvedValue(undefined),
     redoMessage: vi.fn().mockResolvedValue(undefined),
+    continueMessage: vi.fn().mockResolvedValue(undefined),
     editMessage: vi.fn().mockResolvedValue(undefined),
     runCommand: vi.fn().mockResolvedValue(undefined),
     runSkill: vi.fn().mockResolvedValue(undefined),
@@ -848,5 +849,23 @@ describe('Chat header renames', () => {
       within(context).getByRole('button', { name: /p{80}/ }).getAttribute('title'),
     ).toBe(path)
     expect(screen.getByRole('button', { name: /Copy chat/ })).toBeTruthy()
+  })
+})
+
+describe('ChatView continue', () => {
+  const name = 'Continue response'
+  const interrupted = () => [u('q1'), { ...a('partial'), status: 'interrupted' as const }]
+
+  it('offers Continue on an interrupted reply and triggers continueMessage', async () => {
+    const messages = interrupted()
+    const chat = makeChat(messages)
+    render(<ChatView threadId={9} chat={chat} />)
+    await userEvent.click(screen.getByRole('button', { name }))
+    expect(chat.continueMessage).toHaveBeenCalledWith(messages[1].id)
+  })
+
+  it('hides Continue while streaming', () => {
+    render(<ChatView threadId={9} chat={makeChat(interrupted(), { isStreaming: true })} />)
+    expect(screen.queryByRole('button', { name })).toBeNull()
   })
 })

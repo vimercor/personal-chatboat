@@ -364,3 +364,32 @@ describe('MessageRow', () => {
 
     expect(downloaded).toBe('snippet.py')
   })
+
+describe('MessageRow continue', () => {
+  const name = 'Continue response'
+
+  it('renders Continue on an interrupted assistant row and calls onContinue', async () => {
+    const onContinue = vi.fn()
+    render(
+      <MessageRow message={msg({ status: 'interrupted' })} canRedo={false} canContinue onContinue={onContinue} />,
+    )
+    await userEvent.click(screen.getByRole('button', { name }))
+    expect(onContinue).toHaveBeenCalledOnce()
+  })
+
+  it('hides Continue unless the row is an interrupted reply that can continue', () => {
+    const onContinue = vi.fn()
+    const cases = [
+      <MessageRow message={msg()} canRedo={false} canContinue onContinue={onContinue} />,
+      <MessageRow message={msg({ status: 'streaming' })} canRedo={false} canContinue onContinue={onContinue} />,
+      <MessageRow message={msg({ role: 'user', status: 'interrupted' })} canRedo={false} canContinue onContinue={onContinue} />,
+      <MessageRow message={msg({ status: 'interrupted' })} canRedo={false} onContinue={onContinue} />,
+      <MessageRow message={msg({ status: 'interrupted' })} canRedo={false} canContinue />,
+    ]
+    for (const element of cases) {
+      const { unmount } = render(element)
+      expect(screen.queryByRole('button', { name })).toBeNull()
+      unmount()
+    }
+  })
+})

@@ -464,6 +464,19 @@ export function redoOpenCode(
   )
 }
 
+/** Continue an interrupted reply: a new turn with a continuation prompt. */
+export function continueOpenCode(
+  threadId: number,
+  messageId: number,
+  signal?: AbortSignal,
+): AsyncGenerator<ChatEvent> {
+  return streamSSE(
+    `/api/opencode/chat/${threadId}/continue`,
+    { message_id: messageId },
+    signal,
+  )
+}
+
 export function editOpenCode(
   threadId: number,
   messageId: number,

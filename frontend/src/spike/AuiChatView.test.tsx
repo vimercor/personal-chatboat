@@ -27,6 +27,7 @@ function mockChat(overrides: Partial<UseChatResult> = {}): UseChatResult {
     compact: async () => {},
     send: async () => {},
     redoMessage: async () => {},
+    continueMessage: async () => {},
     editMessage: async () => {},
     runCommand: async () => {},
     runSkill: async () => {},
@@ -480,6 +481,30 @@ describe('AuiChatView editing', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save & resend' }))
     expect(editMessage).toHaveBeenCalledWith(1, 'hello')
+  })
+})
+
+describe('AuiChatView continue', () => {
+  const rows = (status: Message['status']): Message[] => [
+    { id: 1, thread_id: 1, role: 'user', content: 'hello', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+    { id: 2, thread_id: 1, role: 'assistant', content: 'hi th', status, created_at: '2026-01-01T00:00:01Z' },
+  ]
+
+  it('offers Continue on an interrupted reply and resumes it', () => {
+    const continueMessage = vi.fn(async () => {})
+    render(<AuiChatView threadId={1} chat={mockChat({ messages: rows('interrupted'), continueMessage })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue response' }))
+    expect(continueMessage).toHaveBeenCalledWith(2)
+  })
+
+  it.each(['complete', 'streaming', 'failed'] as const)('hides Continue on a %s reply', (status) => {
+    render(<AuiChatView threadId={1} chat={mockChat({ messages: rows(status) })} />)
+    expect(screen.queryByRole('button', { name: 'Continue response' })).toBeNull()
+  })
+
+  it('hides Continue while the chat is streaming', () => {
+    render(<AuiChatView threadId={1} chat={mockChat({ messages: rows('interrupted'), isStreaming: true })} />)
+    expect(screen.queryByRole('button', { name: 'Continue response' })).toBeNull()
   })
 })
 

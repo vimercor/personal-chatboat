@@ -21,6 +21,7 @@ function mockChat(overrides: Partial<UseChatResult> = {}): UseChatResult {
     compact: async () => {},
     send: async () => {},
     redoMessage: async () => {},
+    continueMessage: async () => {},
     editMessage: async () => {},
     runCommand: async () => {},
     runSkill: async () => {},

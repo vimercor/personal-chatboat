@@ -401,6 +401,16 @@ function AuiMessage({
               ↻ Redo
             </button>
           )}
+          {original.role === 'assistant' && original.status === 'interrupted' && !busy && (
+            <button
+              type="button"
+              aria-label="Continue response"
+              style={{ color: 'var(--ink-muted)' }}
+              onClick={() => void chat.continueMessage(original.id)}
+            >
+              Continue
+            </button>
+          )}
           {canDelete && onDeleteMessage && (
             <button
               type="button"

@@ -2,11 +2,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act, waitFor, cleanup } from '@testing-library/react'
 import { useChat } from './useChat'
-import { streamChat, redo } from '../api/chat'
+import { streamChat, redo, continueMessage } from '../api/chat'
 import { getMessages } from '../api/threads'
 import { abortRun, followRunEvents, getThreadRun, type ActiveRun } from '../api/runs'
 import {
   compactOpenCode,
+  continueOpenCode,
   deleteOpenCodeMessage,
   getOpenCodeState,
   redoOpenCode,
@@ -23,6 +24,7 @@ import type { ChatEvent, Message } from '../types'
 vi.mock('../api/chat', () => ({
   streamChat: vi.fn(),
   redo: vi.fn(),
+  continueMessage: vi.fn(),
   editMessage: vi.fn(),
   deleteMessage: vi.fn(),
 }))
@@ -38,6 +40,7 @@ vi.mock('../api/opencode', () => ({
   streamOpenCodeChat: vi.fn(),
   compactOpenCode: vi.fn(),
   redoOpenCode: vi.fn(),
+  continueOpenCode: vi.fn(),
   editOpenCode: vi.fn(),
   runOpenCodeCommand: vi.fn(),
   runOpenCodeSkill: vi.fn(),
@@ -136,6 +139,8 @@ beforeEach(() => {
   cleanup()
   vi.mocked(streamChat).mockReset()
   vi.mocked(redo).mockReset()
+  vi.mocked(continueMessage).mockReset()
+  vi.mocked(continueOpenCode).mockReset()
   vi.mocked(replyPermission).mockReset()
   vi.mocked(getOpenCodeState).mockReset()
   vi.mocked(runOpenCodeCommand).mockReset()
@@ -1257,5 +1262,90 @@ describe('useChat', () => {
 
     expect(result.current.messages.map((m) => m.id)).toEqual([11, 12])
     expect(getMessages).toHaveBeenCalledTimes(loads)
+  })
+
+  const INTERRUPTED_ROWS: Message[] = [
+    msg({ id: 11, role: 'user', content: 'hi there' }),
+    msg({ id: 12, content: 'Hel', status: 'interrupted' }),
+  ]
+
+  it('continueMessage resumes the same row without duplicating the replaced partial', async () => {
+    const manual = manualGen()
+    vi.mocked(continueMessage).mockReturnValue(manual.stream)
+    vi.mocked(getMessages)
+      .mockResolvedValueOnce(INTERRUPTED_ROWS)
+      .mockResolvedValue([INTERRUPTED_ROWS[0], msg({ id: 12, content: 'Hello' })])
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.continueMessage(12)
+    })
+    expect(result.current.isStreaming).toBe(true)
+    expect(continueMessage).toHaveBeenCalledWith(12, 1, expect.any(AbortSignal))
+
+    await act(async () => {
+      manual.push({ type: 'RUN_STARTED', runId: 'r1' })
+      manual.push({ type: 'TEXT_MESSAGE_START', messageId: 12 })
+    })
+    expect(result.current.messages[1]).toMatchObject({ content: 'Hel', status: 'streaming' })
+
+    await act(async () => {
+      manual.push({ type: 'TEXT_MESSAGE_REPLACE', messageId: 12, text: 'Hel' })
+      manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 12, delta: 'lo' })
+      manual.push({ type: 'TEXT_MESSAGE_END', messageId: 12 })
+    })
+    expect(result.current.messages).toHaveLength(2)
+    expect(result.current.messages[1]).toMatchObject({ content: 'Hello', status: 'complete' })
+
+    await act(async () => {
+      manual.push({ type: 'RUN_FINISHED', runId: 'r1' })
+      manual.finish()
+      await pending
+    })
+    expect(getMessages).toHaveBeenCalledTimes(2)
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.messages[1].content).toBe('Hello')
+  })
+
+  it('a replayed continue run restores the partial before appending', async () => {
+    vi.mocked(getMessages).mockResolvedValue(STREAMING_ROWS)
+    vi.mocked(getThreadRun).mockResolvedValue(activeRun())
+    const manual = manualGen()
+    vi.mocked(followRunEvents).mockReturnValue(manual.stream)
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+    expect(result.current.messages[1].content).toBe('')
+
+    await act(async () => {
+      manual.push({ type: 'TEXT_MESSAGE_START', messageId: 12 })
+      manual.push({ type: 'TEXT_MESSAGE_REPLACE', messageId: 12, text: 'Hel' })
+      manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 12, delta: 'lo' })
+    })
+
+    expect(result.current.messages).toHaveLength(2)
+    expect(result.current.messages[1].content).toBe('Hello')
+  })
+
+  it('continueMessage routes OpenCode threads to the continue endpoint', async () => {
+    vi.mocked(getOpenCodeState).mockResolvedValue({
+      tool_calls: [],
+      permissions: [],
+      forms: [],
+      usage: null,
+    })
+    vi.mocked(continueOpenCode).mockImplementation(() => gen(STREAM_OK))
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.continueMessage(12)
+    })
+
+    expect(continueOpenCode).toHaveBeenCalledWith(1, 12, expect.any(AbortSignal))
+    expect(continueMessage).not.toHaveBeenCalled()
+    expect(getMessages).toHaveBeenCalledTimes(2)
+    expect(result.current.isStreaming).toBe(false)
   })
 })

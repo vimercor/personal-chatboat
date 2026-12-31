@@ -3,9 +3,16 @@
  * to background runs, and abort.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { deleteMessage as deleteMessageApi, streamChat, redo, editMessage as editMessageApi } from '../api/chat'
+import {
+  continueMessage as continueMessageApi,
+  deleteMessage as deleteMessageApi,
+  streamChat,
+  redo,
+  editMessage as editMessageApi,
+} from '../api/chat'
 import {
   compactOpenCode,
+  continueOpenCode,
   deleteOpenCodeMessage,
   editOpenCode,
   getOpenCodeState,
@@ -50,6 +57,7 @@ export interface UseChatResult {
   compact: () => Promise<void>
   send: (text: string) => Promise<void>
   redoMessage: (messageId: number) => Promise<void>
+  continueMessage: (messageId: number) => Promise<void>
   editMessage: (messageId: number, content: string) => Promise<void>
   runCommand: (name: string, text?: string) => Promise<void>
   runSkill: (skillId: string, text?: string) => Promise<void>
@@ -538,6 +546,24 @@ export function useChat(
     [engine, finalize, isStreaming, load, redo, runStream, threadId],
   )
 
+  const continueMessage = useCallback(
+    async (messageId: number) => {
+      if (isStreaming) return
+      setError(null)
+      setReasoning('')
+      setIsStreaming(true)
+      const controller = new AbortController()
+      controllerRef.current = controller
+      const stream =
+        engine === 'opencode'
+          ? continueOpenCode(threadId, messageId, controller.signal)
+          : continueMessageApi(messageId, threadId, controller.signal)
+      await runStream(stream, threadId)
+      await finalize(threadId, controller, load)
+    },
+    [engine, finalize, isStreaming, load, runStream, threadId],
+  )
+
   const editMessage = useCallback(
     async (messageId: number, content: string) => {
       if (isStreaming) return
@@ -751,6 +777,7 @@ export function useChat(
     compact,
     send,
     redoMessage,
+    continueMessage,
     editMessage,
     runCommand,
     runSkill,
