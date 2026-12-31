@@ -4,6 +4,39 @@ import { prefersReducedMotion } from '../lib/reducedMotion'
 import { formatElapsed, matchedCallIds, subagentLabel } from '../lib/subagentView'
 import { filePathFromToolCall } from '../lib/toolCallFiles'
 import type { SubagentRun, ToolCall } from '../types'
+import { ChevronRightIcon } from './icons'
+
+/** Small status glyph matching the assistant-ui Elements activity rows. */
+function StatusIcon({ status }: { status: string }) {
+  if (status === 'running') {
+    return (
+      <span
+        aria-hidden="true"
+        className="inline-block h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-[var(--edge)] border-t-[var(--ink-muted)]"
+      />
+    )
+  }
+  if (status === 'failed' || status === 'error') {
+    return (
+      <span
+        aria-hidden="true"
+        className="w-3.5 shrink-0 text-center text-xs"
+        style={{ color: 'var(--danger)' }}
+      >
+        ✕
+      </span>
+    )
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className="w-3.5 shrink-0 text-center text-xs"
+      style={{ color: 'var(--accent)' }}
+    >
+      ✓
+    </span>
+  )
+}
 
 /**
  * A neutral bar that summarizes this run's tool calls and expands into a
@@ -82,10 +115,7 @@ export function ActivityDrawer({
     .join(' · ')
 
   return (
-    <div
-      className="rounded-t-[var(--radius-md)] border border-b-0"
-      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-    >
+    <div className="flex min-w-0 flex-col">
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>
@@ -93,19 +123,25 @@ export function ActivityDrawer({
         type="button"
         aria-expanded={expanded}
         aria-controls="activity-panel"
-        className="flex w-full items-center justify-between px-[var(--space-3)] py-[var(--space-2)] text-sm"
-        style={{ color: 'var(--ink)' }}
+        aria-busy={running}
+        className="flex w-full items-center gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-2)] text-left text-sm hover:text-[var(--ink)] focus-visible:outline-none"
+        style={{ color: 'var(--ink-muted)' }}
         onClick={() => setExpanded((open) => !open)}
       >
-        <span>{summary}</span>
-        <span aria-hidden="true" style={{ color: 'var(--ink-muted)' }}>
-          {expanded ? '▾' : '▸'}
-        </span>
+        <ChevronRightIcon
+          className={
+            'h-3.5 w-3.5 transition-transform duration-200 motion-reduce:transition-none ' +
+            (expanded ? 'rotate-90' : '')
+          }
+        />
+        <span className="min-w-0 flex-1 truncate tabular-nums">{summary}</span>
+        {running && <StatusIcon status="running" />}
       </button>
       {expanded && (
-        <div
+        <ol
           id="activity-panel"
-          className="flex max-h-[40vh] flex-col gap-[var(--space-2)] overflow-y-auto px-[var(--space-3)] pb-[var(--space-3)]"
+          className="ms-[var(--space-4)] flex max-h-[40vh] flex-col gap-[var(--space-3)] overflow-y-auto border-l ps-[var(--space-3)] pb-[var(--space-3)] text-sm"
+          style={{ borderColor: 'var(--edge)' }}
         >
           {subagents.map((run) => (
             <SubagentCard key={run.id} run={run} now={now} reducedMotion={reducedMotion} />
@@ -118,7 +154,7 @@ export function ActivityDrawer({
               workspace={workspace}
             />
           ))}
-        </div>
+        </ol>
       )}
     </div>
   )
@@ -148,28 +184,30 @@ function SubagentCard({
         : formatElapsed(run.startedAt, now)
   const failure = run.status === 'failed'
   return (
-    <div
-      className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-sm"
-      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-    >
+    <li className="flex min-w-0 flex-col text-sm">
       <details>
         <summary
-          className="cursor-pointer"
-          style={{ color: failure ? 'var(--accent)' : 'var(--ink)' }}
+          className="flex cursor-pointer list-none items-center gap-[var(--space-2)] py-[var(--space-1)] focus-visible:outline-none"
+          style={{ color: failure ? 'var(--danger)' : 'var(--ink)' }}
         >
-          {header} · {run.status} · {time}
+          <StatusIcon status={run.status} />
+          <span className="min-w-0 flex-1 truncate">
+            {header} · {run.status} · {time}
+          </span>
+          <ChevronRightIcon className="h-3 w-3 shrink-0 [details[open]_&]:rotate-90" />
         </summary>
-        {run.calls.map((call) => (
-          <div
-            key={call.id}
-            className="mt-[var(--space-1)] text-xs"
-            style={{ color: 'var(--ink-muted)' }}
-          >
-            {call.name} · {call.status}
-          </div>
-        ))}
+        <div
+          className="ms-[var(--space-5)] flex flex-col gap-[var(--space-1)] pt-[var(--space-1)] text-xs"
+          style={{ color: 'var(--ink-muted)' }}
+        >
+          {run.calls.map((call) => (
+            <div key={call.id}>
+              {call.name} · {call.status}
+            </div>
+          ))}
+        </div>
       </details>
-    </div>
+    </li>
   )
 }
 
@@ -192,43 +230,48 @@ function ToolCallCard({
   // is noise once the label has said the same thing.
   const label = subagentLabel(call)
   return (
-    <div
-      className="rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-sm"
-      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-    >
+    <li className="flex min-w-0 flex-col text-sm">
       <details>
-        <summary className="cursor-pointer" style={{ color: 'var(--ink)' }}>
-          {label
-            ? `${[label.agent, label.description].filter(Boolean).join(' · ')} · ${call.status}`
-            : `${call.name} · ${call.status}`}
+        <summary
+          className="flex cursor-pointer list-none items-center gap-[var(--space-2)] py-[var(--space-1)] focus-visible:outline-none"
+          style={{ color: 'var(--ink)' }}
+        >
+          <StatusIcon status={call.status} />
+          <span className="min-w-0 flex-1 truncate">
+            {label
+              ? `${[label.agent, label.description].filter(Boolean).join(' · ')} · ${call.status}`
+              : `${call.name} · ${call.status}`}
+          </span>
+          <ChevronRightIcon className="h-3 w-3 shrink-0 [details[open]_&]:rotate-90" />
         </summary>
-        {!label && call.input != null && (
-          <pre className="mt-[var(--space-1)] overflow-x-auto text-xs" style={{ color: 'var(--ink-muted)' }}>
-            {detail(call.input)}
-          </pre>
-        )}
-        {call.output != null && (
-          <pre className="mt-[var(--space-1)] overflow-x-auto text-xs" style={{ color: 'var(--ink-muted)' }}>
-            {detail(call.output)}
-          </pre>
-        )}
-        {call.error != null && (
-          <pre className="mt-[var(--space-1)] overflow-x-auto text-xs" style={{ color: 'var(--accent)' }}>
-            {detail(call.error)}
-          </pre>
-        )}
+        <div
+          className="ms-[var(--space-5)] flex flex-col gap-[var(--space-1)] pt-[var(--space-1)]"
+          style={{ color: 'var(--ink-muted)' }}
+        >
+          {!label && call.input != null && (
+            <pre className="overflow-x-auto text-xs">{detail(call.input)}</pre>
+          )}
+          {call.output != null && (
+            <pre className="overflow-x-auto text-xs">{detail(call.output)}</pre>
+          )}
+          {call.error != null && (
+            <pre className="overflow-x-auto text-xs" style={{ color: 'var(--danger)' }}>
+              {detail(call.error)}
+            </pre>
+          )}
+        </div>
       </details>
       {onOpenFile && path !== null && (
         <button
           type="button"
           aria-label={`Open ${path}`}
-          className="mt-[var(--space-1)] rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+          className="ms-[var(--space-5)] mt-[var(--space-1)] w-fit rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
           style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
           onClick={() => onOpenFile(path)}
         >
           Open file
         </button>
       )}
-    </div>
+    </li>
   )
 }

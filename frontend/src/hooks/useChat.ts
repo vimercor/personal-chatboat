@@ -488,12 +488,17 @@ export function useChat(
 
   const deleteMessage = useCallback(
     async (messageId: number) => {
-      if (engine === 'opencode') {
-        await deleteOpenCodeMessage(threadId, messageId)
-      } else {
-        await deleteMessageApi(messageId, threadId)
+      setError(null)
+      try {
+        if (engine === 'opencode') {
+          await deleteOpenCodeMessage(threadId, messageId)
+        } else {
+          await deleteMessageApi(messageId, threadId)
+        }
+        await load()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Delete failed')
       }
-      await load()
     },
     [engine, load, threadId],
   )
