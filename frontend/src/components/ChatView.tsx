@@ -697,6 +697,12 @@ function ReasoningEffort({
   )
 }
 
+/** Split an OpenCode model ref; the server's "default" variant means unset. */
+function parseModelRef(ref: string | null): [base: string, variant: string] {
+  const [base, variant = ''] = (ref ?? '').split('#')
+  return [base, variant === 'default' ? '' : variant]
+}
+
 const PROVIDER_LABELS: Record<string, string> = {
   opencode: 'OpenCode',
   openrouter: 'OpenRouter',
@@ -744,7 +750,7 @@ export function OpenCodeControls({
         setModels(modelList.models)
         setAgents(config.agents)
         setAgent(session.agent)
-        const [base, selectedVariant = ''] = (session.model ?? '').split('#')
+        const [base, selectedVariant] = parseModelRef(session.model)
         setModel(base)
         setVariant(selectedVariant)
         onAgentChange?.(session.agent)
@@ -864,7 +870,7 @@ export function OpenCodeControls({
     onAgentChange?.(next)
     try {
       const session = await getOpenCodeSession(threadId)
-      const [base, selectedVariant = ''] = (session.model ?? '').split('#')
+      const [base, selectedVariant] = parseModelRef(session.model)
       setModel(base)
       setVariant(selectedVariant)
       onModelWindowChange?.(

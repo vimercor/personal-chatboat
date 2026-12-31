@@ -154,6 +154,22 @@ describe('OpenCodeControls', () => {
     expect(screen.getAllByRole('option', { name: 'Claude Test' })).toHaveLength(2)
   })
 
+  it('treats the OpenCode default variant as Default in the effort control', async () => {
+    vi.mocked(getOpenCodeSession).mockResolvedValueOnce({
+      thread_id: 9,
+      agent: 'ask-chat',
+      workspace: '/tmp',
+      model: 'openai/gpt-test#default',
+    })
+    setup()
+    const effort = await screen.findByRole('group', { name: 'Reasoning effort' })
+    await waitFor(() =>
+      expect(
+        within(effort).getByRole('button', { name: 'Default' }).getAttribute('aria-pressed'),
+      ).toBe('true'),
+    )
+  })
+
   it('shows Default when the session has no model', async () => {
     vi.mocked(getOpenCodeSession).mockResolvedValueOnce({
       thread_id: 9,
