@@ -1,0 +1,138 @@
+import { useRef } from 'react'
+import {
+  AssistantRuntimeProvider,
+  ComposerPrimitive,
+  MessagePartPrimitive,
+  MessagePrimitive,
+  ThreadPrimitive,
+  useExternalStoreRuntime,
+} from '@assistant-ui/react'
+import type { AppendMessage, ThreadMessageLike } from '@assistant-ui/react'
+import type { UseChatResult } from '../hooks/useChat'
+import { projectToParts } from './projectToParts'
+
+export interface AuiChatViewProps {
+  threadId: number
+  chat?: UseChatResult
+  agentName?: string
+  onForkThread?: (messageId: number) => void | Promise<void>
+  onReply?: (content: string) => void
+  onDeleteMessage?: (messageId: number) => void | Promise<void>
+  threadTitle?: string
+  projectName?: string
+  projectPath?: string
+  onHome?: () => void
+  onSelectProject?: () => void
+  onRenameTitle?: (title: string) => void | Promise<void>
+  engine?: 'openrouter' | 'opencode'
+  editorOpen?: boolean
+  onToggleEditor?: () => void
+  paneMenu?: React.ReactNode
+}
+
+/** Flatten the text parts of an assistant-ui append message into one string. */
+function textFromContent(parts: AppendMessage['content']): string {
+  const texts: string[] = []
+  for (const part of parts) {
+    if (part.type === 'text') texts.push(part.text)
+  }
+  return texts.join('\n')
+}
+
+export function AuiChatView({ chat, agentName }: AuiChatViewProps) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+
+  // Recompute every render from the current useChat snapshot: the adapter
+  // below must never hold a stale message list (see Review Focus).
+  const projection = chat
+    ? projectToParts(chat)
+    : { messages: [] as ThreadMessageLike[], isRunning: false }
+
+  const runtime = useExternalStoreRuntime<ThreadMessageLike>({
+    messages: projection.messages,
+    isRunning: projection.isRunning,
+    convertMessage: (message) => message,
+    async onNew(message) {
+      if (!chat) return
+      await chat.send(textFromContent(message.content))
+    },
+    async onEdit(message) {
+      if (!chat) return
+      const id = Number(message.sourceId)
+      if (Number.isFinite(id)) {
+        await chat.editMessage(id, textFromContent(message.content))
+      }
+    },
+    async onReload(parentId) {
+      if (!chat) return
+      const id = parentId != null ? Number(parentId) : NaN
+      if (Number.isFinite(id)) {
+        await chat.redoMessage(id)
+        return
+      }
+      const last = [...chat.messages].reverse().find((m) => m.role === 'assistant')
+      if (last) await chat.redoMessage(last.id)
+    },
+    async onCancel() {
+      chat?.abort()
+    },
+  })
+
+  if (!chat) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center">
+        <p className="text-sm" style={{ color: 'var(--ink-muted)' }}>
+          Select a thread to start chatting
+        </p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        ref={scrollRef}
+        data-testid="chat-scroll"
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto"
+        style={{ backgroundColor: 'var(--bg)' }}
+      >
+        <div className="mx-auto flex w-full min-w-0 max-w-[945px] flex-col px-[var(--space-6)] py-[var(--space-4)] max-md:px-[var(--space-3)]">
+          <AssistantRuntimeProvider runtime={runtime}>
+            <ThreadPrimitive.Root
+              style={{ flex: 1, display: 'flex', flexDirection: 'column' }}
+            >
+              <ThreadPrimitive.Viewport style={{ flex: 1, overflowY: 'auto' }}>
+                <ThreadPrimitive.Messages>
+                  {({ message }) => (
+                    <MessagePrimitive.Root
+                      key={message.id}
+                      style={{ margin: '12px 0' }}
+                    >
+                      <div style={{ opacity: 0.6, fontSize: 12 }}>
+                        {message.role === 'assistant' ? (agentName ?? 'Assistant') : 'You'}
+                      </div>
+                      <MessagePrimitive.Parts
+                        components={{
+                          Text: MessagePartPrimitive.Text,
+                        }}
+                      />
+                    </MessagePrimitive.Root>
+                  )}
+                </ThreadPrimitive.Messages>
+              </ThreadPrimitive.Viewport>
+              <ComposerPrimitive.Root
+                style={{ marginTop: 12, display: 'flex', gap: 8 }}
+              >
+                <ComposerPrimitive.Input
+                  placeholder="Type a message…"
+                  style={{ flex: 1, padding: 8 }}
+                />
+                <ComposerPrimitive.Send>Send</ComposerPrimitive.Send>
+              </ComposerPrimitive.Root>
+            </ThreadPrimitive.Root>
+          </AssistantRuntimeProvider>
+        </div>
+      </div>
+    </div>
+  )
+}
