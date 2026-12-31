@@ -107,6 +107,10 @@ export function useChat(
   const settledRunRef = useRef<string | null>(null)
   // A run whose stream broke, so rejoining it can drop the stale error.
   const droppedRunRef = useRef<string | null>(null)
+  // A Stop issued before RUN_STARTED, still looking up and aborting its run.
+  const pendingAbortRef = useRef<Promise<void> | null>(null)
+  // The run that Stop found: its rows stay interrupted even if the abort fails.
+  const stoppedRunRef = useRef<string | null>(null)
 
   const trackRun = useCallback((id: string | null) => {
     runIdRef.current = id
@@ -416,6 +420,8 @@ export function useChat(
   const load = useCallback(
     async function load(): Promise<void> {
       const seq = ++loadSeqRef.current
+      // Read the run only after a pending Stop, or it still looks running.
+      if (pendingAbortRef.current) await pendingAbortRef.current
       try {
         const [rows, state, run] = await Promise.all([
           getMessages(threadId),
@@ -435,7 +441,7 @@ export function useChat(
               // The replay rebuilds the content from the first delta.
               if (rejoin) return { ...row, content: '' }
               // No run is writing this row any more: a stale remnant.
-              if (detached && !active) return { ...row, status: 'interrupted' }
+              if (detached && (!active || active.runId === stoppedRunRef.current)) return { ...row, status: 'interrupted' }
               return row
             }),
           )
@@ -473,6 +479,7 @@ export function useChat(
       controllerRef.current = null
       settledRunRef.current = null
       droppedRunRef.current = null
+      stoppedRunRef.current = null
       trackRun(null)
       setRunConnection('idle')
       setIsStreaming(false)
@@ -671,9 +678,18 @@ export function useChat(
     if (!controller) return
     controller.abort()
     // The server may have registered the run before RUN_STARTED reached us.
-    getThreadRun(threadId)
-      .then((run) => (run?.status === 'running' ? abortRun(run.runId) : undefined))
+    const pending: Promise<void> = getThreadRun(threadId)
+      .then((run) => {
+        if (run?.status !== 'running') return
+        settledRunRef.current = run.runId
+        stoppedRunRef.current = run.runId
+        return abortRun(run.runId)
+      })
       .catch(() => {})
+      .finally(() => {
+        if (pendingAbortRef.current === pending) pendingAbortRef.current = null
+      })
+    pendingAbortRef.current = pending
   }, [threadId])
 
   const replyForm = useCallback(

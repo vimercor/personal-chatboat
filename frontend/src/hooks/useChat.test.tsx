@@ -1122,24 +1122,90 @@ describe('useChat', () => {
     expect(result.current.messages[1].status).toBe('interrupted')
   })
 
-  it('abort before RUN_STARTED also stops a run the server already registered', async () => {
+  /** A send whose stream is still waiting for RUN_STARTED. */
+  async function sendBeforeRunStarted() {
     vi.mocked(streamChat).mockImplementation((_tid, _text, s) =>
       blockingGen([], s as AbortSignal),
     )
-    const { result } = renderHook(() => useChat(1))
-    await waitFor(() => expect(result.current.messages).toHaveLength(2))
-
+    const hook = renderHook(() => useChat(1))
+    await waitFor(() => expect(hook.result.current.messages).toHaveLength(2))
     let pending!: Promise<void>
     act(() => {
-      pending = result.current.send('hi there')
+      pending = hook.result.current.send('hi there')
     })
-    vi.mocked(getThreadRun).mockResolvedValueOnce(activeRun({ runId: 'r9' }))
+    return { result: hook.result, pending }
+  }
+
+  it('abort before RUN_STARTED also stops a run the server already registered', async () => {
+    const { result, pending } = await sendBeforeRunStarted()
+    let stopped = false
+    let resolveAbort!: () => void
+    vi.mocked(abortRun).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveAbort = () => {
+            stopped = true
+            resolve()
+          }
+        }),
+    )
+    vi.mocked(getThreadRun).mockImplementation(async () =>
+      stopped ? activeRun({ runId: 'r9', status: 'interrupted' }) : activeRun({ runId: 'r9' }),
+    )
+    vi.mocked(getMessages).mockImplementation(async () =>
+      stopped
+        ? [STREAMING_ROWS[0], { ...STREAMING_ROWS[1], status: 'interrupted' }]
+        : STREAMING_ROWS,
+    )
+    const loads = vi.mocked(getMessages).mock.calls.length
+
+    await act(async () => result.current.abort())
+
+    expect(abortRun).toHaveBeenCalledWith('r9')
+    // The reload waits for the stop instead of reading a pre-abort snapshot.
+    expect(getMessages).toHaveBeenCalledTimes(loads)
+
+    await act(async () => {
+      resolveAbort()
+      await pending
+    })
+
+    expect(followRunEvents).not.toHaveBeenCalled()
+    expect(result.current.messages[1].status).toBe('interrupted')
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.runId).toBeNull()
+  })
+
+  it('a rejected pre-RUN_STARTED stop is not undone by the reload', async () => {
+    const { result, pending } = await sendBeforeRunStarted()
+    vi.mocked(abortRun).mockRejectedValue(new Error('offline'))
+    vi.mocked(getThreadRun).mockResolvedValue(activeRun({ runId: 'r9' }))
+    vi.mocked(getMessages).mockResolvedValue(STREAMING_ROWS)
+
     await act(async () => {
       result.current.abort()
       await pending
     })
 
     expect(abortRun).toHaveBeenCalledWith('r9')
+    expect(followRunEvents).not.toHaveBeenCalled()
+    expect(result.current.messages[1].status).toBe('interrupted')
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.runId).toBeNull()
+  })
+
+  it('abort before RUN_STARTED with no registered run only drops the subscription', async () => {
+    const { result, pending } = await sendBeforeRunStarted()
+    vi.mocked(getMessages).mockResolvedValue(STREAMING_ROWS)
+
+    await act(async () => {
+      result.current.abort()
+      await pending
+    })
+
+    expect(abortRun).not.toHaveBeenCalled()
+    expect(result.current.messages[1].status).toBe('interrupted')
+    expect(result.current.isStreaming).toBe(false)
   })
 
   it('runConnection reports connected on RUN_STARTED and idle after finish', async () => {
