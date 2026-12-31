@@ -20,7 +20,11 @@ import {
 } from '../components/ChatView'
 import { useCopy } from '../hooks/useCopy'
 import { prefersReducedMotion } from '../lib/reducedMotion'
-import { ChainOfThought } from './ChainOfThought'
+import {
+  ChainOfThought,
+  ReasoningSection,
+  ToolGroupSection,
+} from './ChainOfThought'
 import { currentTurnAssistantIndex, projectToParts } from './projectToParts'
 import {
   FormRenderer,
@@ -76,14 +80,22 @@ function AssistantParts() {
       {({ part, children }) => {
         switch (part.type) {
           case 'group-chainOfThought':
-            return (
-              <ChainOfThought streaming={part.status.type === 'running'}>
-                {children}
-              </ChainOfThought>
-            )
+            return <ChainOfThought>{children}</ChainOfThought>
           case 'group-reasoning':
+            return (
+              <ReasoningSection streaming={part.status.type === 'running'}>
+                {children}
+              </ReasoningSection>
+            )
           case 'group-tool':
-            return <>{children}</>
+            return (
+              <ToolGroupSection
+                count={part.indices.length}
+                active={part.status.type === 'running'}
+              >
+                {children}
+              </ToolGroupSection>
+            )
           case 'text':
             return <MarkdownTextRenderer {...part} />
           case 'reasoning':
@@ -486,9 +498,9 @@ export function AuiChatView({
                 }}
               </ThreadPrimitive.Messages>
               {standaloneReasoning && (
-                <ChainOfThought streaming={chat.isStreaming}>
+                <ReasoningSection streaming={chat.isStreaming}>
                   <ReasoningText text={chat.reasoning} />
-                </ChainOfThought>
+                </ReasoningSection>
               )}
               {chat.compaction && (
                 <CompactionBlock compaction={chat.compaction} />

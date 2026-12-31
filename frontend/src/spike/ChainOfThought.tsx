@@ -1,23 +1,22 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 
-/**
- * Collapsible chain-of-thought accordion grouping reasoning and tool-call
- * parts. Collapsed by default like the assistant-ui Chain of Thought docs;
- * the trigger row stays compact so the thread does not jump while thinking.
- */
-export function ChainOfThought({
+function Disclosure({
+  label,
+  aside,
+  testId,
   children,
-  streaming = false,
 }: {
+  label: ReactNode
+  aside?: ReactNode
+  testId: string
   children: ReactNode
-  streaming?: boolean
 }) {
   const [open, setOpen] = useState(false)
   return (
     <div
-      data-testid="thinking-block"
-      className="my-[var(--space-2)] rounded-[var(--radius-md)] border text-sm"
+      data-testid={testId}
+      className="rounded-[var(--radius-md)] border text-sm"
       style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
     >
       <button
@@ -28,16 +27,8 @@ export function ChainOfThought({
         onClick={() => setOpen((prev) => !prev)}
       >
         <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-        Thinking
-        {streaming && (
-          <span
-            aria-label="Reasoning in progress"
-            className="animate-pulse text-xs"
-            style={{ color: 'var(--ink-faint)' }}
-          >
-            ···
-          </span>
-        )}
+        {label}
+        {aside}
       </button>
       {open && (
         <div
@@ -48,5 +39,74 @@ export function ChainOfThought({
         </div>
       )}
     </div>
+  )
+}
+
+/** Wrapper for a chain-of-thought run of reasoning and tool-call groups. */
+export function ChainOfThought({ children }: { children: ReactNode }) {
+  return (
+    <div className="my-[var(--space-2)] flex flex-col gap-[var(--space-1)]">
+      {children}
+    </div>
+  )
+}
+
+/** Collapsible reasoning section ("Thinking"), collapsed by default. */
+export function ReasoningSection({
+  children,
+  streaming = false,
+}: {
+  children: ReactNode
+  streaming?: boolean
+}) {
+  return (
+    <Disclosure
+      label="Thinking"
+      testId="thinking-block"
+      aside={
+        streaming ? (
+          <span
+            aria-label="Reasoning in progress"
+            className="animate-pulse text-xs"
+            style={{ color: 'var(--ink-faint)' }}
+          >
+            ···
+          </span>
+        ) : null
+      }
+    >
+      {children}
+    </Disclosure>
+  )
+}
+
+/** Collapsible tool-call group with a count trigger, collapsed by default. */
+export function ToolGroupSection({
+  count,
+  active = false,
+  children,
+}: {
+  count: number
+  active?: boolean
+  children: ReactNode
+}) {
+  return (
+    <Disclosure
+      label={`${count} tool ${count === 1 ? 'call' : 'calls'}`}
+      testId="tool-group"
+      aside={
+        active ? (
+          <span
+            aria-label="Tools running"
+            className="animate-pulse text-xs"
+            style={{ color: 'var(--accent)' }}
+          >
+            running…
+          </span>
+        ) : null
+      }
+    >
+      {children}
+    </Disclosure>
   )
 }
