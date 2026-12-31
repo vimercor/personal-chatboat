@@ -503,6 +503,19 @@ describe('Composer input history', () => {
     expect(textarea.value).toBe('older!')
   })
 
+  it('resets history browsing when selecting a slash item after recalling a draft', async () => {
+    render(<HistoryHarness history={['older', '/init']} items={slashItems} />)
+    const textarea = screen.getByLabelText('Message draft') as HTMLTextAreaElement
+    await userEvent.type(textarea, 'draft')
+    await userEvent.keyboard('{ArrowUp}')
+    expect(textarea.value).toBe('/init')
+    await screen.findByRole('listbox', { name: 'Slash commands' })
+    fireEvent.click(screen.getByRole('option', { name: /\/init/ }))
+    expect(textarea.value).toBe('/init ')
+    await userEvent.keyboard('{ArrowDown}')
+    expect(textarea.value).toBe('/init ')
+  })
+
   it('lets the slash menu take precedence over history navigation', async () => {
     render(<HistoryHarness history={['older']} items={slashItems} />)
     const textarea = screen.getByLabelText('Message draft') as HTMLTextAreaElement

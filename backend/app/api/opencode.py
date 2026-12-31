@@ -1356,12 +1356,17 @@ async def run_skill(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="skill_id is required"
         )
+    display = (
+        f"/{skill_id} {body.text}".strip()
+        if body.text.strip()
+        else f"Skill: {skill_id}"
+    )
 
     async def stream() -> AsyncIterator[str]:
         async for event in opencode_chat.stream_run(
             conn,
             thread_id,
-            f"Skill: {skill_id}",
+            display,
             skill_id=skill_id,
             skill_text=body.text,
         ):

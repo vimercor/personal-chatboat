@@ -561,27 +561,32 @@ describe('useChat', () => {
   })
 
   it('test_opencode_skill_sends_text_with_the_skill', async () => {
-    vi.mocked(runOpenCodeSkill).mockImplementation(() =>
-      gen([
-        { type: 'RUN_STARTED', runId: 'r1' },
-        { type: 'RUN_FINISHED', runId: 'r1' },
-      ]),
-    )
+    const manual = manualGen()
+    vi.mocked(runOpenCodeSkill).mockReturnValueOnce(manual.stream)
     vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
 
     const { result } = renderHook(() => useChat(1, 'opencode'))
     await waitFor(() => expect(result.current.messages).toHaveLength(2))
 
-    await act(async () => {
-      await result.current.runSkill('review', 'fix this')
+    let pending: Promise<void> = Promise.resolve()
+    act(() => {
+      pending = result.current.runSkill('review', 'check this')
     })
 
     expect(runOpenCodeSkill).toHaveBeenCalledWith(
       1,
       'review',
-      'fix this',
+      'check this',
       expect.anything(),
     )
+    const optimistic = result.current.messages.at(-1)
+    expect(optimistic?.role).toBe('user')
+    expect(optimistic?.content).toBe('/review check this')
+
+    await act(async () => {
+      manual.finish()
+      await pending
+    })
   })
 
   it('test_opencode_delete_routes_to_delete_endpoint', async () => {

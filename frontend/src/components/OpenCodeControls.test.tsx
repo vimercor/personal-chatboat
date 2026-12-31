@@ -140,6 +140,19 @@ describe('OpenCodeControls', () => {
     expect(screen.getByText('No models match')).toBeTruthy()
   })
 
+  it('treats whitespace-only model filters like the unfiltered list', async () => {
+    localStorage.setItem(
+      'chatbot.favoriteModels',
+      JSON.stringify(['anthropic/claude-test']),
+    )
+    setup()
+    await openMenu('OpenCode model')
+    expect(screen.getByRole('heading', { name: 'Favorites' })).toBeTruthy()
+    await userEvent.type(screen.getByLabelText('Filter models'), '   ')
+    expect(screen.getByRole('heading', { name: 'Favorites' })).toBeTruthy()
+    expect(screen.getAllByRole('option', { name: 'Claude Test' })).toHaveLength(2)
+  })
+
   it('shows Default when the session has no model', async () => {
     vi.mocked(getOpenCodeSession).mockResolvedValueOnce({
       thread_id: 9,

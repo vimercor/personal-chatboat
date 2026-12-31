@@ -237,6 +237,8 @@ export function Composer({
     const before = draft.slice(0, mention.start)
     const after = draft.slice(mention.start + 1 + mention.query.length)
     onDraftChange(`${before}@${path} ${after}`)
+    setHistoryIndex(null)
+    historyDraftRef.current = ''
     closeMention()
   }
 
@@ -288,6 +290,8 @@ export function Composer({
 
   function selectSlashItem(item: SlashItem) {
     onDraftChange(`/${item.name} `)
+    setHistoryIndex(null)
+    historyDraftRef.current = ''
     setSlashActive(0)
     setSlashDismissedFor(null)
     caretToEndRef.current = true

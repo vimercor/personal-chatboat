@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   FAVORITE_MODELS_STORAGE_KEY,
   readFavoriteModels,
@@ -7,6 +7,7 @@ import {
 } from './favoriteModels'
 
 beforeEach(() => localStorage.clear())
+afterEach(() => vi.restoreAllMocks())
 
 describe('favoriteModels', () => {
   it('reads empty for missing, corrupt, or non-array storage', () => {
@@ -22,6 +23,18 @@ describe('favoriteModels', () => {
     expect(readFavoriteModels()).toEqual(['a/b', 'c/d'])
     writeFavoriteModels([])
     expect(localStorage.getItem(FAVORITE_MODELS_STORAGE_KEY)).toBeNull()
+  })
+
+  it('does not throw when storage setItem or removeItem throws', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota')
+    })
+    expect(() => writeFavoriteModels(['a/b'])).not.toThrow()
+    vi.restoreAllMocks()
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('denied')
+    })
+    expect(() => writeFavoriteModels([])).not.toThrow()
   })
 
   it('toggles ids without mutating the input', () => {

@@ -723,11 +723,9 @@ export function OpenCodeControls({
   ]
 
   function handleToggleFavorite(id: string) {
-    setFavorites((previous) => {
-      const next = toggleFavoriteModel(previous, id)
-      writeFavoriteModels(next)
-      return next
-    })
+    const next = toggleFavoriteModel(favorites, id)
+    setFavorites(next)
+    writeFavoriteModels(next)
   }
 
   const modelOption = (item: OpenCodeModel): PillMenuOption => ({
@@ -765,7 +763,7 @@ export function OpenCodeControls({
         })),
       ],
     },
-    ...(favoriteModels.length > 0 && modelFilter === ''
+    ...(favoriteModels.length > 0 && modelFilter.trim() === ''
       ? [
           {
             label: 'Favorites',

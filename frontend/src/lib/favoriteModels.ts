@@ -30,11 +30,15 @@ export function writeFavoriteModels(ids: string[]): void {
     seen.add(id)
     unique.push(id)
   }
-  if (unique.length === 0) {
-    localStorage.removeItem(FAVORITE_MODELS_STORAGE_KEY)
-    return
+  try {
+    if (unique.length === 0) {
+      localStorage.removeItem(FAVORITE_MODELS_STORAGE_KEY)
+      return
+    }
+    localStorage.setItem(FAVORITE_MODELS_STORAGE_KEY, JSON.stringify(unique))
+  } catch {
+    // Storage can be unavailable or full; favorites stay in-memory only.
   }
-  localStorage.setItem(FAVORITE_MODELS_STORAGE_KEY, JSON.stringify(unique))
 }
 
 /** Returns a new list with `id` removed when present, appended when absent. */

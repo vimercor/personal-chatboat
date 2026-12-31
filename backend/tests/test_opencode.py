@@ -1587,6 +1587,54 @@ def test_skill_with_text_uses_one_prompt_with_skills(
     assert calls["prompt_skills"] == [["review"]]
 
 
+def test_skill_with_text_persists_user_message_with_text(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Done"))
+    )
+    with client.stream(
+        "POST",
+        f"/api/opencode/chat/{thread['id']}/skill",
+        json={"skill_id": "review", "text": "check this"},
+    ) as response:
+        assert response.status_code == 200
+        "".join(response.iter_text())
+    rows = conn.execute(
+        "SELECT role, content FROM messages WHERE thread_id = ? ORDER BY id",
+        (thread["id"],),
+    ).fetchall()
+    assert [(r["role"], r["content"]) for r in rows] == [
+        ("user", "/review check this"),
+        ("assistant", "Done"),
+    ]
+
+
+def test_skill_without_text_persists_skill_label(
+    client: TestClient, conn: sqlite3.Connection, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+    monkeypatch.setattr(
+        opencode, "event_stream", lambda: FakeEventStream(_events("ses_test", "Done"))
+    )
+    with client.stream(
+        "POST",
+        f"/api/opencode/chat/{thread['id']}/skill",
+        json={"skill_id": "review"},
+    ) as response:
+        assert response.status_code == 200
+        "".join(response.iter_text())
+    rows = conn.execute(
+        "SELECT role, content FROM messages WHERE thread_id = ? ORDER BY id",
+        (thread["id"],),
+    ).fetchall()
+    assert [(r["role"], r["content"]) for r in rows] == [
+        ("user", "Skill: review"),
+        ("assistant", "Done"),
+    ]
+
+
 def test_latest_context_tokens_none_when_compaction_is_newer_than_assistant(
     client: TestClient, calls: dict
 ) -> None:
