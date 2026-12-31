@@ -22,6 +22,8 @@ function mockChat(overrides: Partial<UseChatResult> = {}): UseChatResult {
     contextCompacted: false,
     compaction: null,
     compactionDraft: { running: false, text: '' },
+    runId: null,
+    runConnection: 'idle',
     compact: async () => {},
     send: async () => {},
     redoMessage: async () => {},

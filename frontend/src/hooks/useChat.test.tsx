@@ -4,6 +4,7 @@ import { renderHook, act, waitFor, cleanup } from '@testing-library/react'
 import { useChat } from './useChat'
 import { streamChat, redo } from '../api/chat'
 import { getMessages } from '../api/threads'
+import { abortRun, followRunEvents, getThreadRun, type ActiveRun } from '../api/runs'
 import {
   compactOpenCode,
   deleteOpenCodeMessage,
@@ -27,6 +28,11 @@ vi.mock('../api/chat', () => ({
 }))
 vi.mock('../api/threads', () => ({
   getMessages: vi.fn(),
+}))
+vi.mock('../api/runs', () => ({
+  abortRun: vi.fn(),
+  followRunEvents: vi.fn(),
+  getThreadRun: vi.fn(),
 }))
 vi.mock('../api/opencode', () => ({
   streamOpenCodeChat: vi.fn(),
@@ -138,7 +144,29 @@ beforeEach(() => {
   vi.mocked(deleteOpenCodeMessage).mockReset()
   vi.mocked(getMessages).mockReset()
   vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
+  vi.mocked(getThreadRun).mockReset()
+  vi.mocked(getThreadRun).mockResolvedValue(null)
+  vi.mocked(abortRun).mockReset()
+  vi.mocked(abortRun).mockResolvedValue(undefined)
+  vi.mocked(followRunEvents).mockReset()
 })
+
+function activeRun(partial: Partial<ActiveRun> = {}): ActiveRun {
+  return {
+    runId: 'r1',
+    threadId: 1,
+    threadTitle: 'Thread',
+    engine: 'openrouter',
+    status: 'running',
+    startedAt: '2026-01-01T00:00:00Z',
+    ...partial,
+  }
+}
+
+const STREAMING_ROWS: Message[] = [
+  msg({ id: 11, role: 'user', content: 'hi there' }),
+  msg({ id: 12, content: 'Hel', status: 'streaming' }),
+]
 
 describe('useChat', () => {
   it('test_stream_appends_and_finalizes_message', async () => {
@@ -169,14 +197,13 @@ describe('useChat', () => {
     expect(messages[messages.length - 1].id).toBe(12)
   })
 
-  it('test_abort_marks_interrupted', async () => {
+  it('abort before RUN_STARTED falls back to aborting the subscription', async () => {
     const controller = new AbortController()
     vi.mocked(streamChat).mockImplementation(
       (_tid: number, _text: string, signal?: AbortSignal) => {
         Object.defineProperty(controller, 'signal', { value: signal })
         return blockingGen(
           [
-            { type: 'RUN_STARTED', runId: 'r1' },
             { type: 'TEXT_MESSAGE_START', messageId: 101 },
             { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'Partial reply' },
           ],
@@ -213,6 +240,8 @@ describe('useChat', () => {
     expect(assistant.content).toBe('Partial reply')
     expect(result.current.isStreaming).toBe(false)
     expect(getMessages).toHaveBeenCalledWith(1)
+    expect(controller.signal.aborted).toBe(true)
+    expect(abortRun).not.toHaveBeenCalled()
   })
 
   it('test_provider_error_sets_inline_error', async () => {
@@ -853,5 +882,314 @@ describe('useChat', () => {
       await result.current.send('second')
     })
     expect(result.current.subagents).toEqual([])
+  })
+
+  it('thread switch detaches the subscription without aborting the server run', async () => {
+    let signal!: AbortSignal
+    vi.mocked(streamChat).mockImplementation((_tid, _text, s) => {
+      signal = s as AbortSignal
+      return blockingGen([{ type: 'RUN_STARTED', runId: 'r1' }], signal)
+    })
+    const { result, rerender } = renderHook(({ tid }) => useChat(tid), {
+      initialProps: { tid: 1 },
+    })
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi there')
+    })
+    await waitFor(() => expect(result.current.runId).toBe('r1'))
+
+    await act(async () => rerender({ tid: 2 }))
+    await act(async () => pending)
+
+    expect(signal.aborted).toBe(true)
+    expect(abortRun).not.toHaveBeenCalled()
+    expect(getThreadRun).toHaveBeenCalledWith(2)
+    expect(result.current.runId).toBeNull()
+    expect(result.current.runConnection).toBe('idle')
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.error).toBeNull()
+  })
+
+  it('unmount detaches a reattached run without aborting it', async () => {
+    let signal!: AbortSignal
+    vi.mocked(getMessages).mockResolvedValue(STREAMING_ROWS)
+    vi.mocked(getThreadRun).mockResolvedValue(activeRun())
+    vi.mocked(followRunEvents).mockImplementation((_id, _after, s) => {
+      signal = s
+      return blockingGen([{ type: 'RUN_STARTED', runId: 'r1' }], s)
+    })
+    const { unmount } = renderHook(() => useChat(1))
+    await waitFor(() => expect(followRunEvents).toHaveBeenCalled())
+
+    await act(async () => unmount())
+
+    expect(signal.aborted).toBe(true)
+    expect(abortRun).not.toHaveBeenCalled()
+  })
+
+  it('reopening a thread with an active run replays it from the buffer', async () => {
+    vi.mocked(getMessages).mockResolvedValueOnce(STREAMING_ROWS).mockResolvedValue([
+      msg({ id: 11, role: 'user', content: 'hi there' }),
+      msg({ id: 12, content: 'Hello world' }),
+    ])
+    vi.mocked(getThreadRun).mockResolvedValueOnce(activeRun())
+    const manual = manualGen()
+    let onConnection!: (state: 'connected' | 'reconnecting') => void
+    vi.mocked(followRunEvents).mockImplementation((_id, _after, _signal, options) => {
+      onConnection = options!.onConnection!
+      return manual.stream
+    })
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+    expect(followRunEvents).toHaveBeenCalledWith('r1', 0, expect.anything(), expect.anything())
+    expect(result.current.runId).toBe('r1')
+    expect(result.current.messages[1]).toMatchObject({ id: 12, content: '' })
+
+    act(() => onConnection('reconnecting'))
+    expect(result.current.runConnection).toBe('reconnecting')
+    act(() => onConnection('connected'))
+    expect(result.current.runConnection).toBe('connected')
+
+    await act(async () => {
+      manual.push({ type: 'RUN_STARTED', runId: 'r1' })
+      manual.push({ type: 'TEXT_MESSAGE_START', messageId: 12 })
+      manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 12, delta: 'Hello' })
+      manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 12, delta: ' world' })
+    })
+    expect(result.current.messages[1]).toMatchObject({
+      content: 'Hello world',
+      status: 'streaming',
+    })
+
+    await act(async () => {
+      manual.push({ type: 'TEXT_MESSAGE_END', messageId: 12 })
+      manual.push({ type: 'RUN_FINISHED', runId: 'r1' })
+      manual.finish()
+    })
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+    expect(result.current.messages[1]).toMatchObject({
+      content: 'Hello world',
+      status: 'complete',
+    })
+    expect(result.current.runId).toBeNull()
+    expect(result.current.runConnection).toBe('idle')
+    expect(getMessages).toHaveBeenCalledTimes(2)
+  })
+
+  it('replay does not duplicate rows the run had already completed', async () => {
+    vi.mocked(getMessages).mockResolvedValue([
+      msg({ id: 101, content: 'first block' }),
+      msg({ id: 102, content: 'sec', status: 'streaming' }),
+    ])
+    vi.mocked(getThreadRun).mockResolvedValue(activeRun())
+    const manual = manualGen()
+    vi.mocked(followRunEvents).mockReturnValue(manual.stream)
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+    await act(async () => {
+      manual.push({ type: 'TEXT_MESSAGE_START', messageId: 101 })
+      manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'first block' })
+      manual.push({ type: 'TEXT_MESSAGE_START', messageId: 102 })
+      manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 102, delta: 'second' })
+      // A repeated start must not wipe what was just replayed.
+      manual.push({ type: 'TEXT_MESSAGE_START', messageId: 101 })
+    })
+
+    expect(result.current.messages.map((m) => m.content)).toEqual(['first block', 'second'])
+  })
+
+  it('a run followed to its end is not reattached again', async () => {
+    vi.mocked(getMessages).mockResolvedValue(STREAMING_ROWS)
+    vi.mocked(getThreadRun).mockResolvedValue(activeRun())
+    vi.mocked(followRunEvents).mockImplementation(() =>
+      (async function* (): AsyncGenerator<ChatEvent> {
+        throw new Error('run stream ended before the run finished')
+      })(),
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.error).not.toBeNull())
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+
+    expect(followRunEvents).toHaveBeenCalledTimes(1)
+    expect(result.current.runId).toBeNull()
+    expect(result.current.messages[1].status).toBe('streaming')
+  })
+
+  it('a dropped send stream reattaches to the still-running run', async () => {
+    vi.mocked(streamChat).mockImplementation(() =>
+      (async function* (): AsyncGenerator<ChatEvent> {
+        yield { type: 'RUN_STARTED', runId: 'r1' }
+        throw new Error('network')
+      })(),
+    )
+    const manual = manualGen()
+    vi.mocked(followRunEvents).mockReturnValue(manual.stream)
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    vi.mocked(getMessages).mockResolvedValue(STREAMING_ROWS)
+    vi.mocked(getThreadRun).mockResolvedValue(activeRun())
+
+    await act(async () => {
+      await result.current.send('hi there')
+    })
+
+    expect(followRunEvents).toHaveBeenCalledTimes(1)
+    expect(result.current.isStreaming).toBe(true)
+    expect(result.current.runId).toBe('r1')
+    expect(result.current.error).toBeNull()
+  })
+
+  it('stale streaming row without an active run becomes interrupted', async () => {
+    vi.mocked(getMessages).mockResolvedValue(STREAMING_ROWS)
+    vi.mocked(getThreadRun).mockResolvedValue(null)
+
+    const { result } = renderHook(() => useChat(1))
+
+    await waitFor(() => expect(result.current.messages[1]?.status).toBe('interrupted'))
+    expect(result.current.messages[1].content).toBe('Hel')
+    expect(followRunEvents).not.toHaveBeenCalled()
+    expect(result.current.isStreaming).toBe(false)
+  })
+
+  it('a failed run lookup still loads the messages', async () => {
+    vi.mocked(getThreadRun).mockRejectedValue(new Error('offline'))
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+  })
+
+  it('abort calls the run abort endpoint and lets the stream end', async () => {
+    const manual = manualGen()
+    let signal!: AbortSignal
+    vi.mocked(streamChat).mockImplementation((_tid, _text, s) => {
+      signal = s as AbortSignal
+      return manual.stream
+    })
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    vi.mocked(getMessages).mockResolvedValue([
+      msg({ id: 11, role: 'user', content: 'hi there' }),
+      msg({ id: 12, content: 'Partial', status: 'interrupted' }),
+    ])
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi there')
+    })
+    await act(async () => {
+      manual.push({ type: 'RUN_STARTED', runId: 'r1' })
+    })
+    await act(async () => result.current.abort())
+
+    expect(abortRun).toHaveBeenCalledWith('r1')
+    expect(signal.aborted).toBe(false)
+
+    await act(async () => {
+      manual.finish()
+      await pending
+    })
+    expect(result.current.messages[1].status).toBe('interrupted')
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.runId).toBeNull()
+  })
+
+  it('abort falls back to the subscription when the abort endpoint fails', async () => {
+    let signal!: AbortSignal
+    vi.mocked(abortRun).mockRejectedValue(new Error('offline'))
+    vi.mocked(getMessages).mockResolvedValue(STREAMING_ROWS)
+    vi.mocked(getThreadRun).mockResolvedValueOnce(activeRun())
+    // Like followRunEvents, returns normally when its signal aborts.
+    vi.mocked(followRunEvents).mockImplementation((_id, _after, s) => {
+      signal = s
+      return (async function* (): AsyncGenerator<ChatEvent> {
+        yield { type: 'TEXT_MESSAGE_START', messageId: 12 }
+        await new Promise<void>((resolve) => s.addEventListener('abort', () => resolve()))
+      })()
+    })
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+    vi.mocked(getMessages).mockRejectedValue(new Error('offline'))
+
+    await act(async () => result.current.abort())
+
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+    expect(signal.aborted).toBe(true)
+    expect(result.current.messages[1].status).toBe('interrupted')
+  })
+
+  it('abort before RUN_STARTED also stops a run the server already registered', async () => {
+    vi.mocked(streamChat).mockImplementation((_tid, _text, s) =>
+      blockingGen([], s as AbortSignal),
+    )
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi there')
+    })
+    vi.mocked(getThreadRun).mockResolvedValueOnce(activeRun({ runId: 'r9' }))
+    await act(async () => {
+      result.current.abort()
+      await pending
+    })
+
+    expect(abortRun).toHaveBeenCalledWith('r9')
+  })
+
+  it('runConnection reports connected on RUN_STARTED and idle after finish', async () => {
+    const manual = manualGen()
+    vi.mocked(streamChat).mockImplementation(() => manual.stream)
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    expect(result.current.runConnection).toBe('idle')
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi there')
+    })
+    await act(async () => {
+      manual.push({ type: 'RUN_STARTED', runId: 'r1' })
+    })
+    expect(result.current.runConnection).toBe('connected')
+    expect(result.current.runId).toBe('r1')
+
+    await act(async () => {
+      manual.push({ type: 'RUN_FINISHED', runId: 'r1' })
+      manual.finish()
+      await pending
+    })
+    expect(result.current.runConnection).toBe('idle')
+    expect(result.current.runId).toBeNull()
+  })
+
+  it('a stream left behind by switching away and back stays ignored', async () => {
+    const manual = manualGen()
+    vi.mocked(streamChat).mockImplementation(() => manual.stream)
+    const { result, rerender } = renderHook(({ tid }) => useChat(tid), {
+      initialProps: { tid: 1 },
+    })
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi there')
+    })
+    await act(async () => rerender({ tid: 2 }))
+    await act(async () => rerender({ tid: 1 }))
+    const loads = vi.mocked(getMessages).mock.calls.length
+
+    await act(async () => {
+      manual.push({ type: 'TEXT_MESSAGE_START', messageId: 999 })
+      manual.finish()
+      await pending
+    })
+
+    expect(result.current.messages.map((m) => m.id)).toEqual([11, 12])
+    expect(getMessages).toHaveBeenCalledTimes(loads)
   })
 })

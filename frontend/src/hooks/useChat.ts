@@ -1,4 +1,7 @@
-/** useChat: owns the message list, the streaming send/redo/edit loop, and abort. */
+/**
+ * useChat: owns the message list, the streaming send/redo/edit loop, reattaching
+ * to background runs, and abort.
+ */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { deleteMessage as deleteMessageApi, streamChat, redo, editMessage as editMessageApi } from '../api/chat'
 import {
@@ -15,6 +18,7 @@ import {
   streamOpenCodeChat,
 } from '../api/opencode'
 import { getMessages } from '../api/threads'
+import { abortRun, followRunEvents, getThreadRun } from '../api/runs'
 import { mergeCompaction } from '../lib/compaction'
 import { closeRunning, endRun, startRun, upsertTool } from '../lib/subagentView'
 import type {
@@ -55,6 +59,8 @@ export interface UseChatResult {
   cancelForm: (formId: string) => Promise<void>
   abort: () => void
   isStreaming: boolean
+  runId: string | null
+  runConnection: 'idle' | 'connected' | 'reconnecting'
   error: string | null
   load: () => Promise<void>
 }
@@ -87,11 +93,25 @@ export function useChat(
   const [compactionDraft, setCompactionDraft] = useState<CompactionDraft>({ running: false, text: '' })
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [runId, setRunId] = useState<string | null>(null)
+  const [runConnection, setRunConnection] = useState<UseChatResult['runConnection']>('idle')
+  // The subscription of the stream that currently owns this state; detaching
+  // nulls it, which is how that stream learns it is stale.
   const controllerRef = useRef<AbortController | null>(null)
   // Current threadId as a ref so in-flight streams can detect a thread switch.
   const threadIdRef = useRef(threadId)
   // Monotonic sequence for loads: a stale load must never clobber newer state.
   const loadSeqRef = useRef(0)
+  const runIdRef = useRef<string | null>(null)
+  // A run already followed as far as it goes: reloading must not rejoin it.
+  const settledRunRef = useRef<string | null>(null)
+  // A run whose stream broke, so rejoining it can drop the stale error.
+  const droppedRunRef = useRef<string | null>(null)
+
+  const trackRun = useCallback((id: string | null) => {
+    runIdRef.current = id
+    setRunId(id)
+  }, [])
 
   useEffect(() => {
     threadIdRef.current = threadId
@@ -111,49 +131,28 @@ export function useChat(
     setCompactionDraft({ running: false, text: '' })
   }, [threadId])
 
-  const load = useCallback(async () => {
-    const seq = ++loadSeqRef.current
-    try {
-      const [rows, state] = await Promise.all([
-        getMessages(threadId),
-        engine === 'opencode' ? getOpenCodeState(threadId) : Promise.resolve(null),
-      ])
-      // Skip if a newer load started or the thread switched mid-flight.
-      if (seq === loadSeqRef.current && threadIdRef.current === threadId) {
-        setMessages(rows)
-        if (state) {
-          setToolCalls(state.tool_calls)
-          setPermissions(state.permissions)
-          setForms(state.forms ?? [])
-          setUsage(state.usage ?? null)
-          setContextTokens(state.contextTokens ?? null)
-          setContextCompacted(state.contextCompacted ?? false)
-          setCompaction((prev) => mergeCompaction(prev, state.compaction ?? null))
-        } else {
-          setContextTokens(null)
-          setContextCompacted(false)
-        }
-      }
-    } catch {
-      // Keep whatever rows we have; the API layer surfaces typed errors.
-      if (seq === loadSeqRef.current && threadIdRef.current === threadId) {
-        setContextTokens(null)
-        setContextCompacted(false)
-      }
-    }
-  }, [engine, threadId])
-
-  useEffect(() => {
-    void load()
-    // A thread switch or unmount kills any stream still writing state.
-    return () => {
-      controllerRef.current?.abort()
-    }
-  }, [load])
-
-  /** Drive one stream (send or redo), mutating the optimistic rows in place. */
+  /**
+   * Drive one stream, mutating the optimistic rows in place. `replay` marks a
+   * run replayed from its start, whose deltas rebuild each row from empty.
+   */
   const runStream = useCallback(
-    async (stream: AsyncGenerator<ChatEvent>, streamThreadId: number) => {
+    async (stream: AsyncGenerator<ChatEvent>, streamThreadId: number, replay = false) => {
+      const controller = controllerRef.current
+      const isStale = () =>
+        threadIdRef.current !== streamThreadId || controllerRef.current !== controller
+      const markInterrupted = () => {
+        setMessages((prev) => {
+          const next = [...prev]
+          for (let i = next.length - 1; i >= 0; i--) {
+            if (next[i].role === 'assistant' && next[i].status === 'streaming') {
+              next[i] = { ...next[i], status: 'interrupted' }
+              break
+            }
+          }
+          return next
+        })
+      }
+      const replayed = new Set<number>()
       // A run may produce several assistant rows (OpenCode multi-block or
       // multi-message turns). Rows are keyed by the backend's messageId, so
       // repeated starts are idempotent and each block updates its own row.
@@ -162,10 +161,25 @@ export function useChat(
       try {
         for await (const event of stream) {
           // Stale stream (thread switched): stop touching state entirely.
-          if (threadIdRef.current !== streamThreadId) break
-          if (event.type === 'TEXT_MESSAGE_START') {
+          if (isStale()) break
+          if (event.type === 'RUN_STARTED') {
+            if (event.runId) trackRun(event.runId)
+            setRunConnection('connected')
+          } else if (event.type === 'TEXT_MESSAGE_START') {
+            const restart = replay && !replayed.has(event.messageId)
+            replayed.add(event.messageId)
             setMessages((prev) => {
-              if (prev.some((message) => message.id === event.messageId)) return prev
+              if (prev.some((message) => message.id === event.messageId)) {
+                return prev.map((message) =>
+                  message.id === event.messageId
+                    ? {
+                        ...message,
+                        content: restart ? '' : message.content,
+                        status: 'streaming',
+                      }
+                    : message,
+                )
+              }
               return [
                 ...prev,
                 {
@@ -324,47 +338,146 @@ export function useChat(
               }
               return next
             })
-            return
+            return { failed: true }
           }
         }
+        // A followed run returns, rather than throws, when its signal aborts.
+        if (controller?.signal.aborted && !isStale()) markInterrupted()
       } catch (err) {
         // Never mutate the new thread's messages from a stale stream's error path.
-        if (threadIdRef.current !== streamThreadId) return
+        if (isStale()) return { failed: false }
         if (isAbortError(err)) {
-          setMessages((prev) => {
-            const next = [...prev]
-            for (let i = next.length - 1; i >= 0; i--) {
-              if (next[i].role === 'assistant' && next[i].status === 'streaming') {
-                next[i] = { ...next[i], status: 'interrupted' }
-                break
-              }
-            }
-            return next
-          })
+          markInterrupted()
         } else {
+          droppedRunRef.current = runIdRef.current
           setError(err instanceof Error ? err.message : 'Chat stream failed')
+          return { failed: true }
         }
       } finally {
         // The run is over however it ended (finished, errored, aborted, or the
         // thread switched): no child card may be left reading `running`.
-        if (threadIdRef.current === streamThreadId) {
+        if (!isStale()) {
           setSubagents((prev) => closeRunning(prev, Date.now()))
         }
       }
+      return { failed: false }
     },
-    [threadId],
+    [threadId, trackRun],
   )
 
-  const finalize = useCallback(async (streamThreadId: number) => {
-    controllerRef.current = null
-    // Binding ruling: row ids don't stay stable across a redo — refetch.
-    // Refetch BEFORE clearing isStreaming so a send issued in the window
-    // can't have its optimistic rows overwritten by this resolving load.
-    if (threadIdRef.current === streamThreadId) {
-      await load()
+  const finalize = useCallback(
+    async (
+      streamThreadId: number,
+      controller: AbortController,
+      reload: () => Promise<void>,
+    ) => {
+      // Detached: whoever replaced this stream owns the state now.
+      if (controllerRef.current !== controller) return
+      controllerRef.current = null
+      // Binding ruling: row ids don't stay stable across a redo — refetch.
+      // Refetch BEFORE clearing isStreaming so a send issued in the window
+      // can't have its optimistic rows overwritten by this resolving load.
+      if (threadIdRef.current === streamThreadId) {
+        await reload()
+        // The reload may have rejoined a run that is still going.
+        if (controllerRef.current !== null || threadIdRef.current !== streamThreadId) return
+        setIsStreaming(false)
+        trackRun(null)
+        setRunConnection('idle')
+      }
+    },
+    [trackRun],
+  )
+
+  /** Rejoin a background run: replay its buffered events, then follow it live. */
+  const attachRun = useCallback(
+    async (id: string, reload: () => Promise<void>, after = 0) => {
+      const controller = new AbortController()
+      controllerRef.current = controller
+      trackRun(id)
+      setIsStreaming(true)
+      setReasoning('')
+      setCompactionDraft({ running: false, text: '' })
+      if (droppedRunRef.current === id) setError(null)
+      droppedRunRef.current = null
+      const events = followRunEvents(id, after, controller.signal, {
+        onConnection: (state) => {
+          if (controllerRef.current === controller) setRunConnection(state)
+        },
+      })
+      await runStream(events, threadId, after === 0)
+      // A failed Stop aborts only the subscription; that run is worth rejoining.
+      if (!controller.signal.aborted) settledRunRef.current = id
+      await finalize(threadId, controller, reload)
+    },
+    [finalize, runStream, threadId, trackRun],
+  )
+
+  const load = useCallback(
+    async function load(): Promise<void> {
+      const seq = ++loadSeqRef.current
+      try {
+        const [rows, state, run] = await Promise.all([
+          getMessages(threadId),
+          engine === 'opencode' ? getOpenCodeState(threadId) : Promise.resolve(null),
+          getThreadRun(threadId).catch(() => null),
+        ])
+        // Skip if a newer load started or the thread switched mid-flight.
+        if (seq === loadSeqRef.current && threadIdRef.current === threadId) {
+          // A stream of our own is already writing these rows: leave them be.
+          const detached = controllerRef.current === null
+          const active = run?.status === 'running' ? run : null
+          const rejoin =
+            detached && active && active.runId !== settledRunRef.current ? active : null
+          setMessages(
+            rows.map((row) => {
+              if (row.role !== 'assistant' || row.status !== 'streaming') return row
+              // The replay rebuilds the content from the first delta.
+              if (rejoin) return { ...row, content: '' }
+              // No run is writing this row any more: a stale remnant.
+              if (detached && !active) return { ...row, status: 'interrupted' }
+              return row
+            }),
+          )
+          if (state) {
+            setToolCalls(state.tool_calls)
+            setPermissions(state.permissions)
+            setForms(state.forms ?? [])
+            setUsage(state.usage ?? null)
+            setContextTokens(state.contextTokens ?? null)
+            setContextCompacted(state.contextCompacted ?? false)
+            setCompaction((prev) => mergeCompaction(prev, state.compaction ?? null))
+          } else {
+            setContextTokens(null)
+            setContextCompacted(false)
+          }
+          if (rejoin) void attachRun(rejoin.runId, load)
+        }
+      } catch {
+        // Keep whatever rows we have; the API layer surfaces typed errors.
+        if (seq === loadSeqRef.current && threadIdRef.current === threadId) {
+          setContextTokens(null)
+          setContextCompacted(false)
+        }
+      }
+    },
+    [attachRun, engine, threadId],
+  )
+
+  useEffect(() => {
+    void load()
+    // A thread switch or unmount drops the subscription; the run itself goes on.
+    return () => {
+      loadSeqRef.current += 1
+      controllerRef.current?.abort()
+      controllerRef.current = null
+      settledRunRef.current = null
+      droppedRunRef.current = null
+      trackRun(null)
+      setRunConnection('idle')
       setIsStreaming(false)
     }
-  }, [load])
+  }, [load, trackRun])
 
   const send = useCallback(
     async (text: string) => {
@@ -395,9 +508,9 @@ export function useChat(
           ? streamOpenCodeChat(threadId, text, controller.signal)
           : streamChat(threadId, text, controller.signal)
       await runStream(stream, threadId)
-      await finalize(threadId)
+      await finalize(threadId, controller, load)
     },
-    [engine, finalize, isStreaming, runStream, threadId],
+    [engine, finalize, isStreaming, load, runStream, threadId],
   )
 
   const redoMessage = useCallback(
@@ -413,9 +526,9 @@ export function useChat(
           ? redoOpenCode(threadId, messageId, controller.signal)
           : redo(messageId, threadId, controller.signal)
       await runStream(stream, threadId)
-      await finalize(threadId)
+      await finalize(threadId, controller, load)
     },
-    [engine, finalize, isStreaming, redo, runStream, threadId],
+    [engine, finalize, isStreaming, load, redo, runStream, threadId],
   )
 
   const editMessage = useCallback(
@@ -431,9 +544,9 @@ export function useChat(
           ? editOpenCode(threadId, messageId, content, controller.signal)
           : editMessageApi(messageId, content, threadId, controller.signal)
       await runStream(stream, threadId)
-      await finalize(threadId)
+      await finalize(threadId, controller, load)
     },
-    [engine, finalize, isStreaming, runStream, threadId],
+    [engine, finalize, isStreaming, load, runStream, threadId],
   )
 
   const runCommand = useCallback(
@@ -460,9 +573,9 @@ export function useChat(
         runOpenCodeCommand(threadId, name, text, controller.signal),
         threadId,
       )
-      await finalize(threadId)
+      await finalize(threadId, controller, load)
     },
-    [finalize, isStreaming, runStream, threadId],
+    [finalize, isStreaming, load, runStream, threadId],
   )
 
   const runSkill = useCallback(
@@ -489,9 +602,9 @@ export function useChat(
         runOpenCodeSkill(threadId, skillId, text, controller.signal),
         threadId,
       )
-      await finalize(threadId)
+      await finalize(threadId, controller, load)
     },
-    [finalize, isStreaming, runStream, threadId],
+    [finalize, isStreaming, load, runStream, threadId],
   )
 
   const compact = useCallback(async () => {
@@ -502,8 +615,8 @@ export function useChat(
     const controller = new AbortController()
     controllerRef.current = controller
     await runStream(compactOpenCode(threadId, controller.signal), threadId)
-    await finalize(threadId)
-  }, [finalize, isStreaming, runStream, threadId])
+    await finalize(threadId, controller, load)
+  }, [finalize, isStreaming, load, runStream, threadId])
 
   const deleteMessage = useCallback(
     async (messageId: number) => {
@@ -548,8 +661,20 @@ export function useChat(
   )
 
   const abort = useCallback(() => {
-    controllerRef.current?.abort()
-  }, [])
+    const controller = controllerRef.current
+    const id = runIdRef.current
+    if (id) {
+      // The server ends the stream and the reload shows the interrupted row.
+      abortRun(id).catch(() => controller?.abort())
+      return
+    }
+    if (!controller) return
+    controller.abort()
+    // The server may have registered the run before RUN_STARTED reached us.
+    getThreadRun(threadId)
+      .then((run) => (run?.status === 'running' ? abortRun(run.runId) : undefined))
+      .catch(() => {})
+  }, [threadId])
 
   const replyForm = useCallback(
     async (formId: string, answer: FormAnswer) => {
@@ -619,6 +744,8 @@ export function useChat(
     cancelForm,
     abort,
     isStreaming,
+    runId,
+    runConnection,
     error,
     load,
   }

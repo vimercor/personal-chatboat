@@ -71,6 +71,8 @@ function makeChat(
     compact: vi.fn().mockResolvedValue(undefined),
     compaction: null,
     compactionDraft: { running: false, text: '' },
+    runId: null,
+    runConnection: 'idle',
     abort: vi.fn(),
     isStreaming: false,
     error: null,
