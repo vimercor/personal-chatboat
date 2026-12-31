@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useState } from 'react'
-import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
+import { render, screen, waitFor, cleanup, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Composer } from './Composer'
 import { enhancePrompt } from '../api/chat'
@@ -347,5 +347,112 @@ describe('Composer at-file picker', () => {
     await userEvent.type(textarea, 'see @')
     await userEvent.click(await screen.findByText('README.md'))
     expect((textarea as HTMLTextAreaElement).value).toBe('see @README.md ')
+  })
+})
+
+const slashItems = [
+  { kind: 'command' as const, name: 'init', description: 'Initialize project' },
+  { kind: 'skill' as const, name: 'review', description: 'Review code' },
+]
+
+function SlashHarness({
+  onSend,
+  onRunSkill,
+  initialDraft = '',
+  items = slashItems,
+}: {
+  onSend: (text: string) => void
+  onRunSkill?: (skillId: string) => void
+  initialDraft?: string
+  items?: typeof slashItems
+}) {
+  const [draft, setDraft] = useState(initialDraft)
+  return (
+    <Composer
+      draft={draft}
+      onDraftChange={setDraft}
+      onSend={onSend}
+      agent={agent}
+      onAgentClick={() => undefined}
+      disabled={false}
+      slashItems={items}
+      onRunSkill={onRunSkill}
+    />
+  )
+}
+
+describe('Composer slash menu', () => {
+  it('typing /in shows commands and Enter inserts the command without sending', async () => {
+    const onSend = vi.fn()
+    render(<SlashHarness onSend={onSend} />)
+    const textarea = screen.getByLabelText('Message draft')
+    await userEvent.type(textarea, '/in')
+
+    const listbox = await screen.findByRole('listbox', { name: 'Slash commands' })
+    expect(within(listbox).getByText('/init')).toBeTruthy()
+    expect(within(listbox).queryByText('/review')).toBeNull()
+
+    await userEvent.keyboard('{Enter}')
+    expect((textarea as HTMLTextAreaElement).value).toBe('/init ')
+    expect(onSend).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(textarea)
+    expect(screen.queryByRole('listbox', { name: 'Slash commands' })).toBeNull()
+  })
+
+  it('selecting a skill row calls onRunSkill with its id and clears the draft', async () => {
+    const onSend = vi.fn()
+    const onRunSkill = vi.fn()
+    render(<SlashHarness onSend={onSend} onRunSkill={onRunSkill} />)
+    const textarea = screen.getByLabelText('Message draft')
+    await userEvent.type(textarea, '/rev')
+
+    await userEvent.click(await screen.findByText('/review'))
+    expect(onRunSkill).toHaveBeenCalledWith('review')
+    expect((textarea as HTMLTextAreaElement).value).toBe('')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('ArrowDown and Tab navigate and select the highlighted row', async () => {
+    const onSend = vi.fn()
+    render(<SlashHarness onSend={onSend} />)
+    const textarea = screen.getByLabelText('Message draft')
+    await userEvent.type(textarea, '/')
+    await screen.findByRole('listbox', { name: 'Slash commands' })
+
+    await userEvent.keyboard('{ArrowDown}')
+    await userEvent.keyboard('{ArrowUp}')
+    await userEvent.keyboard('{Tab}')
+    expect((textarea as HTMLTextAreaElement).value).toBe('/init ')
+  })
+
+  it('does not open for slash inside prose or paths and sends them as text', async () => {
+    for (const text of ['and/or', 'src/a/b']) {
+      const onSend = vi.fn()
+      cleanup()
+      render(<SlashHarness onSend={onSend} />)
+      const textarea = screen.getByLabelText('Message draft')
+      await userEvent.type(textarea, text)
+      expect(screen.queryByRole('listbox', { name: 'Slash commands' })).toBeNull()
+      await userEvent.keyboard('{Enter}')
+      expect(onSend).toHaveBeenCalledWith(text)
+    }
+  })
+
+  it('Escape closes the slash menu and preserves the draft', async () => {
+    const onSend = vi.fn()
+    render(<SlashHarness onSend={onSend} />)
+    const textarea = screen.getByLabelText('Message draft')
+    await userEvent.type(textarea, '/in')
+    await screen.findByRole('listbox', { name: 'Slash commands' })
+
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('listbox', { name: 'Slash commands' })).toBeNull()
+    expect((textarea as HTMLTextAreaElement).value).toBe('/in')
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('does not open when no slash items are supplied', async () => {
+    setup({ draft: '/' })
+    expect(screen.queryByRole('listbox', { name: 'Slash commands' })).toBeNull()
   })
 })

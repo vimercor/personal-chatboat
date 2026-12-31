@@ -80,6 +80,8 @@ export function Composer({
   streaming = false,
   onStop,
   contextUsage,
+  slashItems = [],
+  onRunSkill,
   restoredDraft,
 }: ComposerProps) {
   const [enhancing, setEnhancing] = useState(false)
@@ -88,6 +90,8 @@ export function Composer({
   const [mention, setMention] = useState<Mention | null>(null)
   const [suggestions, setSuggestions] = useState<string[]>([])
   const [activeIndex, setActiveIndex] = useState(0)
+  const [slashActive, setSlashActive] = useState(0)
+  const [slashDismissedFor, setSlashDismissedFor] = useState<string | null>(null)
   const [restoredDismissed, setRestoredDismissed] = useState(false)
   /** Latest draft, so the async enhance resolution can detect mid-flight edits. */
   const draftRef = useRef(draft)
@@ -157,9 +161,15 @@ export function Composer({
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>) {
     const text = event.target.value
     onDraftChange(text)
+    setSlashActive(0)
     if (onSearchFiles) {
       updateMention(text, event.target.selectionStart ?? text.length)
     }
+  }
+
+  function handleBlur() {
+    closeMention()
+    if (slashOpen) setSlashDismissedFor(draft)
   }
 
   function selectSuggestion(path: string) {
@@ -214,7 +224,43 @@ export function Composer({
     }
   }
 
+  function selectSlashItem(item: SlashItem) {
+    if (item.kind === 'skill') {
+      onRunSkill?.(item.name)
+      onDraftChange('')
+    } else {
+      onDraftChange(`/${item.name} `)
+    }
+    setSlashActive(0)
+    setSlashDismissedFor(null)
+    textareaRef.current?.focus()
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (slashOpen) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setSlashActive((slashIndex + 1) % slashFiltered.length)
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setSlashActive(
+          (slashIndex - 1 + slashFiltered.length) % slashFiltered.length,
+        )
+        return
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault()
+        selectSlashItem(slashFiltered[slashIndex])
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setSlashDismissedFor(draft)
+        return
+      }
+    }
     const pickerOpen = mention !== null && suggestions.length > 0
     if (pickerOpen) {
       if (event.key === 'ArrowDown') {
@@ -245,6 +291,21 @@ export function Composer({
       send()
     }
   }
+
+  const slashPrefix = /^\/[^\s]*$/.test(draft) ? draft.slice(1).toLowerCase() : null
+  const slashFiltered =
+    slashPrefix !== null && slashItems.length > 0
+      ? slashItems.filter((item) =>
+          item.name.toLowerCase().startsWith(slashPrefix),
+        )
+      : []
+  const slashOpen =
+    slashPrefix !== null &&
+    slashDismissedFor !== draft &&
+    slashFiltered.length > 0
+  const slashIndex = slashOpen
+    ? Math.min(slashActive, slashFiltered.length - 1)
+    : 0
 
   const enhanceDisabled = disabled || enhancing || draft.trim() === ''
   const ringUsage =
@@ -289,12 +350,53 @@ export function Composer({
         </button>
       )}
       <div className="relative">
-        {mention !== null && suggestions.length > 0 && (
+        {slashOpen && (
           <div
-            className="absolute inset-x-0 bottom-full mb-[var(--space-1)] overflow-hidden rounded-[var(--radius-md)] border shadow-lg"
+            className="absolute inset-x-0 bottom-full z-20 mb-[var(--space-1)] max-h-[280px] overflow-y-auto rounded-[var(--radius-md)] border p-[var(--space-1)] shadow-lg"
             style={{
               borderColor: 'var(--edge)',
               backgroundColor: 'var(--surface)',
+              boxShadow: '0 8px 24px var(--shadow)',
+            }}
+            role="listbox"
+            aria-label="Slash commands"
+          >
+            {slashFiltered.map((item, index) => (
+              <button
+                key={`${item.kind}-${item.name}`}
+                type="button"
+                role="option"
+                aria-selected={index === slashIndex}
+                className="flex w-full items-baseline gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                style={{
+                  backgroundColor:
+                    index === slashIndex ? 'var(--accent-soft)' : 'transparent',
+                  color: index === slashIndex ? 'var(--accent)' : 'var(--ink)',
+                }}
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => setSlashActive(index)}
+                onClick={() => selectSlashItem(item)}
+              >
+                <span className="truncate font-medium">/{item.name}</span>
+                {item.description && (
+                  <span
+                    className="truncate text-xs"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    {item.description}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+        {mention !== null && suggestions.length > 0 && (
+          <div
+            className="absolute inset-x-0 bottom-full z-20 mb-[var(--space-1)] max-h-[280px] overflow-y-auto rounded-[var(--radius-md)] border p-[var(--space-1)] shadow-lg"
+            style={{
+              borderColor: 'var(--edge)',
+              backgroundColor: 'var(--surface)',
+              boxShadow: '0 8px 24px var(--shadow)',
             }}
             role="listbox"
             aria-label="Workspace files"
@@ -305,10 +407,10 @@ export function Composer({
                 type="button"
                 role="option"
                 aria-selected={index === activeIndex}
-                className="block w-full truncate px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                className="block w-full truncate rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
                 style={{
                   backgroundColor:
-                    index === activeIndex ? 'var(--accent-soft)' : undefined,
+                    index === activeIndex ? 'var(--accent-soft)' : 'transparent',
                   color: index === activeIndex ? 'var(--accent)' : 'var(--ink)',
                 }}
                 onMouseDown={(event) => event.preventDefault()}
@@ -328,7 +430,7 @@ export function Composer({
           value={draft}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
-          onBlur={closeMention}
+          onBlur={handleBlur}
         />
       </div>
       {enhanceError && (

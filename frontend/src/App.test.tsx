@@ -585,8 +585,8 @@ describe('App', () => {
     render(<App />)
     await userEvent.click(await screen.findByText('Code session'))
 
-    // Wait until the commands load into App's state before sending. The
-    // command select is gone until the Task 5 slash menu exposes them.
+    // Wait until the commands load into App's state before sending, since
+    // routing a leading slash depends on the loaded command list.
     await screen.findByRole('button', { name: 'OpenCode agent' })
     await waitFor(() => expect(vi.mocked(getOpenCodeCommands)).toHaveBeenCalled())
     await act(async () => {})
@@ -604,6 +604,67 @@ describe('App', () => {
       )
     })
     expect(vi.mocked(streamOpenCodeChat)).not.toHaveBeenCalled()
+  })
+
+  it('offers OpenCode commands and skills in the slash menu and runs a skill', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const {
+      getOpenCodeCommands,
+      getOpenCodeSkills,
+      runOpenCodeCommand,
+      runOpenCodeSkill,
+    } = await import('./api/opencode')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeCommands).mockResolvedValue({
+      commands: [{ name: 'init', description: 'Initialize' }],
+    })
+    vi.mocked(getOpenCodeSkills).mockResolvedValue({
+      skills: [{ id: 'review', name: 'Review', description: 'Review code' }],
+    })
+    vi.mocked(runOpenCodeCommand).mockClear()
+    vi.mocked(runOpenCodeSkill).mockImplementation(() =>
+      (async function* () {})(),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('Code session'))
+
+    const textarea = (await screen.findByPlaceholderText(
+      'Ask anything…',
+    )) as HTMLTextAreaElement
+    await waitFor(() => expect(vi.mocked(getOpenCodeSkills)).toHaveBeenCalled())
+    await userEvent.type(textarea, '/in')
+
+    const listbox = await screen.findByRole('listbox', {
+      name: 'Slash commands',
+    })
+    expect(within(listbox).getByText('/init')).toBeTruthy()
+    await userEvent.keyboard('{Enter}')
+    expect(textarea.value).toBe('/init ')
+    expect(vi.mocked(runOpenCodeCommand)).not.toHaveBeenCalled()
+
+    await userEvent.clear(textarea)
+    await userEvent.type(textarea, '/rev')
+    await userEvent.click(await screen.findByText('/review'))
+
+    await waitFor(() => {
+      expect(vi.mocked(runOpenCodeSkill)).toHaveBeenCalledWith(
+        20,
+        'review',
+        expect.any(AbortSignal),
+      )
+    })
+    expect(textarea.value).toBe('')
   })
 
   it('slash_compact_runs_compaction_not_a_prompt', async () => {

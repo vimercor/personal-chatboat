@@ -20,8 +20,8 @@ import {
   listFolders,
   updateFolder,
 } from './api/folders'
-import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, getOpenCodeSession, parseCommandDraft, searchWorkspaceFiles } from './api/opencode'
-import type { OpenCodeCommand, OpenCodeConfig, OpenCodeThreadInput } from './api/opencode'
+import { createOpenCodeThread, forkOpenCode, getOpenCodeCommands, getOpenCodeConfig, getOpenCodeSession, getOpenCodeSkills, parseCommandDraft, searchWorkspaceFiles } from './api/opencode'
+import type { OpenCodeCommand, OpenCodeConfig, OpenCodeSkill, OpenCodeThreadInput } from './api/opencode'
 import { addProject, deleteProject, listProjects, renameProject, touchProject } from './api/projects'
 import { getTheme, updateTheme } from './api/settings'
 import {
@@ -55,7 +55,7 @@ import { CodePane, type OpenFileRequest } from './components/CodePane'
 import { CommandPalette, type PaletteAction, type PaletteActionId } from './components/CommandPalette'
 import { ChatView, OpenCodeControls } from './components/ChatView'
 import { AuiChatView } from './spike/AuiChatView'
-import { Composer } from './components/Composer'
+import { Composer, type SlashItem } from './components/Composer'
 import { PaneMenu } from './components/PaneMenu'
 import { PaneResizer } from './components/PaneResizer'
 import { PermissionBar } from './components/PermissionBar'
@@ -135,6 +135,7 @@ export default function App() {
   const [addProjectOpen, setAddProjectOpen] = useState(false)
   const [drafts, setDrafts] = useState<DraftMap>(() => readDrafts())
   const [opencodeCommands, setOpencodeCommands] = useState<OpenCodeCommand[]>([])
+  const [opencodeSkills, setOpencodeSkills] = useState<OpenCodeSkill[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
     readSidebarCollapsed(),
@@ -418,11 +419,12 @@ export default function App() {
     })
   }, [])
 
-  // Slash commands are only meaningful for OpenCode sessions. Load them when
-  // the active engine is OpenCode; other engines clear the list.
+  // Slash commands and skills are only meaningful for OpenCode sessions. Load
+  // them when the active engine is OpenCode; other engines clear the lists.
   useEffect(() => {
     if (engine !== 'opencode') {
       setOpencodeCommands([])
+      setOpencodeSkills([])
       return
     }
     let cancelled = false
@@ -433,10 +435,36 @@ export default function App() {
       .catch(() => {
         // Leave the list empty; unknown slash text is sent as a normal message.
       })
+    void getOpenCodeSkills()
+      .then((result) => {
+        if (!cancelled) setOpencodeSkills(result.skills)
+      })
+      .catch(() => {
+        // Leave the list empty; a missing skill endpoint just hides skills.
+      })
     return () => {
       cancelled = true
     }
   }, [engine])
+
+  const slashItems = useMemo<SlashItem[]>(
+    () =>
+      engine === 'opencode'
+        ? [
+            ...opencodeCommands.map((command) => ({
+              kind: 'command' as const,
+              name: command.name,
+              description: command.description,
+            })),
+            ...opencodeSkills.map((skill) => ({
+              kind: 'skill' as const,
+              name: skill.id,
+              description: skill.description ?? skill.name,
+            })),
+          ]
+        : [],
+    [engine, opencodeCommands, opencodeSkills],
+  )
 
   // The agents a chat can be started with: never the internal OpenCode row,
   // which is created through its own dialog and keeps its own agent picker.
@@ -1022,6 +1050,8 @@ export default function App() {
                       )
                   : undefined
               }
+              slashItems={slashItems}
+              onRunSkill={(id) => void chat.runSkill(id)}
               onCompact={
                 engine === 'opencode'
                   ? () => void chat.compact()
