@@ -81,12 +81,16 @@ async def get_opencode_state(thread_id: int, conn: Conn) -> dict:
     except opencode.OpenCodeError:
         # Keep the locally persisted state useful when the server is down.
         compaction = None
+    context_tokens = await opencode_chat.latest_context_tokens(
+        str(mapping["session_id"])
+    )
     return {
         "tool_calls": opencode_state.list_tool_calls(conn, thread_id),
         "permissions": opencode_state.list_permissions(conn, thread_id),
         "forms": opencode_state.list_forms(conn, thread_id),
         "usage": opencode_state.get_usage(conn, thread_id),
         "compaction": compaction,
+        "contextTokens": context_tokens,
     }
 
 

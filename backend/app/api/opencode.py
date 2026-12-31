@@ -948,6 +948,17 @@ async def server_info() -> dict:
         ) from exc
 
 
+def _context_window(item: dict[str, Any]) -> int | None:
+    """Return the model's positive context window from ``limit.context``."""
+    limit = item.get("limit")
+    if not isinstance(limit, dict):
+        return None
+    context = limit.get("context")
+    if isinstance(context, int) and not isinstance(context, bool) and context > 0:
+        return context
+    return None
+
+
 @router.get("/models")
 async def list_models() -> dict:
     """List the server's chat models as ``provider/model`` ids."""
@@ -965,6 +976,7 @@ async def list_models() -> dict:
                 "providerID": item.get("providerID"),
                 "modelID": item.get("modelID") or item.get("id"),
                 "status": item.get("status"),
+                "contextWindow": _context_window(item),
                 "variants": [
                     variant.get("id")
                     for variant in (item.get("variants") or [])

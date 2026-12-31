@@ -1476,6 +1476,7 @@ def test_list_models_commands_and_skills(client: TestClient, calls: dict) -> Non
             "modelID": "gpt-test",
             "name": "GPT Test",
             "status": "active",
+            "contextWindow": None,
             "variants": ["low", "high"],
         }
     ]
@@ -3535,3 +3536,95 @@ def test_child_usage_and_compaction_never_reach_parent_state(
     assert "event: COMPACTION_STARTED" not in body
     state = client.get(f"/api/threads/{thread['id']}/opencode").json()
     assert state["usage"] == {"cost": 0.01, "tokens": {"input": 10}}
+
+
+def test_models_expose_context_window(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_list_models():
+        return [
+            {
+                "providerID": "openai",
+                "modelID": "gpt-test",
+                "name": "GPT Test",
+                "status": "active",
+                "limit": {"context": 128000},
+                "variants": [],
+            }
+        ]
+
+    monkeypatch.setattr(opencode, "list_models", fake_list_models)
+    body = client.get("/api/opencode/models").json()
+    assert body["models"][0]["contextWindow"] == 128000
+
+
+@pytest.mark.parametrize("limit", [None, {"context": 0}, {"context": -5}, {"context": "big"}, {}])
+def test_models_context_window_is_none_when_missing_or_invalid(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, limit
+) -> None:
+    async def fake_list_models():
+        item = {
+            "providerID": "openai",
+            "modelID": "gpt-test",
+            "name": "GPT Test",
+            "status": "active",
+            "variants": [],
+        }
+        if limit is not None:
+            item["limit"] = limit
+        return [item]
+
+    monkeypatch.setattr(opencode, "list_models", fake_list_models)
+    body = client.get("/api/opencode/models").json()
+    assert body["models"][0]["contextWindow"] is None
+
+
+def test_state_exposes_context_tokens_from_latest_assistant(
+    client: TestClient, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    # Transcript is newest-first: the second item is older and must be ignored.
+    calls["transcripts"]["ses_test"] = [
+        {
+            "type": "assistant",
+            "id": "m2",
+            "tokens": {"input": 200, "output": 10, "cache": {"read": 1000, "write": 0}},
+        },
+        {
+            "type": "assistant",
+            "id": "m1",
+            "tokens": {"input": 100, "output": 20, "cache": {"read": 900, "write": 40}},
+        },
+    ]
+    body = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert body["contextTokens"] == 1200
+
+
+def test_state_context_tokens_none_when_transcript_fails(
+    client: TestClient, calls: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _create_thread(client)
+
+    async def failing_transcript(session_id: str):
+        raise opencode.OpenCodeError("down")
+
+    monkeypatch.setattr(opencode, "transcript", failing_transcript)
+    response = client.get(f"/api/threads/{thread['id']}/opencode")
+    assert response.status_code == 200
+    assert response.json()["contextTokens"] is None
+
+
+def test_latest_context_tokens_ignores_non_int_and_absent_tokens(
+    client: TestClient, calls: dict
+) -> None:
+    calls["transcripts"]["ses_test"] = [
+        {"type": "user", "id": "u1", "tokens": {"input": 999}},
+        {
+            "type": "assistant",
+            "id": "m1",
+            "tokens": {"input": "oops", "cache": {"read": None, "write": 5}},
+        },
+        {"type": "assistant", "id": "m0", "tokens": {"input": 100}},
+    ]
+    assert asyncio.run(opencode_chat.latest_context_tokens("ses_test")) == 5
+
+    calls["transcripts"]["ses_test"] = [{"type": "assistant", "id": "m1"}]
+    assert asyncio.run(opencode_chat.latest_context_tokens("ses_test")) is None

@@ -48,6 +48,8 @@ export interface OpenCodeModel {
   modelID: string
   status?: string
   variants?: string[]
+  /** Model context window size, when the provider reports one. */
+  contextWindow?: number | null
 }
 
 export interface PermissionRule {
@@ -101,6 +103,8 @@ export interface OpenCodeState {
   forms: FormRequest[]
   usage?: Usage | null
   compaction?: Compaction | null
+  /** Context tokens occupied by the latest assistant message, if known. */
+  contextTokens?: number | null
 }
 
 export function getOpenCodeState(threadId: number): Promise<OpenCodeState> {

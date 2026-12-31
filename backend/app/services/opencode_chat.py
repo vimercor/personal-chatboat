@@ -176,6 +176,40 @@ def public_compaction(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _token_count(value: Any) -> int:
+    """Count a token field only when it is a plain int; ignore anything else."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+async def latest_context_tokens(session_id: str) -> int | None:
+    """Return context tokens occupied by the newest assistant message.
+
+    The transcript is newest-first. Context occupancy sums the uncached input
+    with cache reads and writes; the reply's output tokens do not count.
+    Missing or non-int values count as zero; the whole value is ``None`` when
+    no assistant message carries tokens or the transcript cannot be read.
+    """
+    try:
+        items = await opencode.transcript(session_id)
+    except opencode.OpenCodeError:
+        return None
+    for item in items:
+        if not isinstance(item, dict) or item.get("type") != "assistant":
+            continue
+        tokens = item.get("tokens")
+        if not isinstance(tokens, dict):
+            continue
+        cache = tokens.get("cache")
+        if not isinstance(cache, dict):
+            cache = {}
+        return (
+            _token_count(tokens.get("input"))
+            + _token_count(cache.get("read"))
+            + _token_count(cache.get("write"))
+        )
+    return None
+
+
 async def _reconcile(
     conn: sqlite3.Connection,
     thread_id: int,
