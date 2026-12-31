@@ -260,6 +260,20 @@ describe('AppRail', () => {
     ).toBeTruthy()
   })
 
+  it('renders the rail with shell icons while keeping its action labels', () => {
+    setup({ onCollapse: vi.fn() })
+
+    expect(screen.getByLabelText('Home').querySelector('[data-icon="home"]')).toBeTruthy()
+    expect(screen.getByLabelText('Add project').querySelector('[data-icon="plus"]')).toBeTruthy()
+    expect(screen.getByLabelText('Hide sidebar').querySelector('[data-icon="panel-left"]')).toBeTruthy()
+    // existing labels still unique and present
+    expect(screen.getAllByText('New chat').length).toBeGreaterThan(0)
+    expect(screen.getByText('New session')).toBeTruthy()
+    expect(screen.getByText('Projects')).toBeTruthy()
+    expect(screen.getByLabelText('Settings')).toBeTruthy()
+    expect(screen.getByLabelText('Help')).toBeTruthy()
+  })
+
   it('renders a pane menu in the footer when given one', () => {
     setup({ paneMenu: <span>Rail pane menu</span> })
 

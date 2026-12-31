@@ -1,6 +1,19 @@
 /** Left rail: projects, their folders, add project, settings, and help. */
 import { useState, type ReactNode } from 'react'
 import type { Agent, Folder, Project } from '../types'
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  DotsIcon,
+  FolderIcon,
+  HelpIcon,
+  HomeIcon,
+  PanelLeftIcon,
+  PlusIcon,
+  SettingsIcon,
+  TerminalIcon,
+} from './icons'
 import { NewChatMenu } from './NewChatMenu'
 
 export type RailSection = 'home' | 'settings' | 'help'
@@ -38,7 +51,13 @@ export interface AppRailProps {
 }
 
 const itemClass =
-  'flex h-8 w-full min-w-0 items-center gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-2)] text-left text-sm'
+  'rail-item flex h-[30px] w-full min-w-0 items-center gap-[var(--space-2)] px-[var(--space-2)] text-left text-sm'
+
+const iconButtonClass =
+  'rail-item flex h-[30px] w-[30px] shrink-0 items-center justify-center'
+
+const inputClass =
+  'w-full rounded-[var(--radius-md)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]'
 
 export function AppRail({
   projects,
@@ -120,9 +139,7 @@ export function AppRail({
           triggerClassName={itemClass}
           triggerStyle={{ color: 'var(--ink)' }}
         >
-          <span aria-hidden="true" style={{ color: 'var(--ink-faint)' }}>
-            +
-          </span>
+          <PlusIcon className="text-[var(--ink-faint)]" />
           <span className="truncate">New chat</span>
         </NewChatMenu>
         <button
@@ -131,7 +148,7 @@ export function AppRail({
           style={{ color: 'var(--accent)' }}
           onClick={onNewSession}
         >
-          <span aria-hidden="true">+</span>
+          <TerminalIcon />
           <span className="truncate">New session</span>
         </button>
       </div>
@@ -140,10 +157,12 @@ export function AppRail({
         <button
           type="button"
           aria-label="Home"
-          className={itemClass}
-          style={{ color: section === 'home' ? 'var(--ink)' : 'var(--ink-muted)' }}
+          data-active={section === 'home' ? 'true' : undefined}
+          className={`${itemClass} flex-1`}
+          style={{ color: section === 'home' ? undefined : 'var(--ink-muted)' }}
           onClick={onHome}
         >
+          <HomeIcon />
           <span className="truncate font-medium">Home</span>
         </button>
         <div className="flex items-center gap-[var(--space-1)]">
@@ -151,31 +170,28 @@ export function AppRail({
             type="button"
             aria-label="Add project"
             title="Add project"
-            className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-base leading-none"
+            className={iconButtonClass}
             style={{ color: 'var(--ink-muted)' }}
             onClick={onAddProject}
           >
-            +
+            <PlusIcon />
           </button>
           {onCollapse && (
             <button
               type="button"
               aria-label="Hide sidebar"
               title="Hide sidebar"
-              className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[var(--space-1)] text-sm leading-none"
+              className={iconButtonClass}
               style={{ color: 'var(--ink-muted)' }}
               onClick={onCollapse}
             >
-              «
+              <PanelLeftIcon />
             </button>
           )}
         </div>
       </div>
 
-      <h2
-        className="mb-[var(--space-1)] px-[var(--space-2)] text-xs font-medium uppercase tracking-wide"
-        style={{ color: 'var(--ink-faint)' }}
-      >
+      <h2 className="section-label mb-[var(--space-1)] px-[var(--space-2)]">
         Projects
       </h2>
       <button
@@ -184,7 +200,7 @@ export function AppRail({
         style={{ color: 'var(--ink-muted)' }}
         onClick={onAddProject}
       >
-        <span aria-hidden="true">+</span>
+        <PlusIcon />
         <span className="truncate">Add project</span>
       </button>
 
@@ -204,26 +220,26 @@ export function AppRail({
                     type="button"
                     aria-label={`Toggle folders for ${project.name}`}
                     aria-expanded={expanded}
-                    className="shrink-0 rounded-[var(--radius-sm)] px-[var(--space-1)] text-xs"
+                    className={iconButtonClass}
                     style={{ color: 'var(--ink-muted)' }}
                     onClick={() =>
                       setExpandedProjectId(expanded ? null : project.id)
                     }
                   >
-                    {expanded ? '▾' : '▸'}
+                    {expanded ? <ChevronDownIcon /> : <ChevronRightIcon />}
                   </button>
                   <button
                     type="button"
-                    className={itemClass}
+                    className={`${itemClass} flex-1`}
                     title={project.path}
+                    data-active={selected ? 'true' : undefined}
                     style={{
-                      backgroundColor: selected ? 'var(--surface)' : 'transparent',
-                      color: selected ? 'var(--ink)' : 'var(--ink-muted)',
+                      color: selected ? undefined : 'var(--ink-muted)',
                     }}
                     onClick={() => onSelectProject(project.id)}
                   >
                     <span
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-xs uppercase"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-md)] text-xs uppercase"
                       style={{
                         backgroundColor: 'var(--accent-soft)',
                         color: 'var(--accent)',
@@ -238,7 +254,7 @@ export function AppRail({
                   <button
                     type="button"
                     aria-label={`Remove project ${project.name}`}
-                    className="shrink-0 rounded-[var(--radius-sm)] px-[var(--space-1)] text-xs"
+                    className={iconButtonClass}
                     style={{ color: 'var(--ink-muted)' }}
                     onClick={() => {
                       if (
@@ -250,7 +266,7 @@ export function AppRail({
                       }
                     }}
                   >
-                    ×
+                    <CloseIcon />
                   </button>
                 </div>
 
@@ -264,7 +280,7 @@ export function AppRail({
                           <li key={folder.id}>
                             <input
                               aria-label={`Rename folder ${folder.name}`}
-                              className="w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
+                              className={inputClass}
                               style={{
                                 borderColor: 'var(--edge)',
                                 backgroundColor: 'var(--bg)',
@@ -289,22 +305,19 @@ export function AppRail({
                       return (
                         <li
                           key={folder.id}
-                          className="flex items-center gap-[var(--space-1)]"
+                          className="relative flex items-center gap-[var(--space-1)]"
                         >
                           <button
                             type="button"
                             aria-label={folder.name}
-                            className="flex min-w-0 flex-1 items-center gap-[var(--space-2)] rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                            data-active={active ? 'true' : undefined}
+                            className={`${itemClass} flex-1`}
                             style={{
-                              backgroundColor: active
-                                ? 'var(--surface)'
-                                : 'transparent',
-                              color: active
-                                ? 'var(--accent)'
-                                : 'var(--ink-muted)',
+                              color: active ? undefined : 'var(--ink-muted)',
                             }}
                             onClick={() => onSelectFolder(project.id, folder.id)}
                           >
+                            <FolderIcon />
                             <span className="min-w-0 flex-1 truncate">
                               {folder.name}
                             </span>
@@ -322,7 +335,7 @@ export function AppRail({
                             aria-label={`Folder actions for ${folder.name}`}
                             aria-haspopup="menu"
                             aria-expanded={menuFolderId === folder.id}
-                            className="shrink-0 rounded-[var(--radius-sm)] px-[var(--space-1)] leading-none"
+                            className={iconButtonClass}
                             style={{ color: 'var(--ink-muted)' }}
                             onClick={() =>
                               setMenuFolderId(
@@ -330,12 +343,12 @@ export function AppRail({
                               )
                             }
                           >
-                            ⋯
+                            <DotsIcon />
                           </button>
                           {menuFolderId === folder.id && (
                             <div
                               role="menu"
-                              className="absolute z-20 min-w-[8.5rem] rounded-[var(--radius-md)] border p-[var(--space-1)]"
+                              className="absolute right-0 top-full z-20 min-w-[8.5rem] rounded-[var(--radius-md)] border p-[var(--space-1)]"
                               style={{
                                 backgroundColor: 'var(--surface)',
                                 borderColor: 'var(--edge)',
@@ -384,15 +397,12 @@ export function AppRail({
                       <li>
                         <button
                           type="button"
-                          className="flex w-full items-center rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-sm"
+                          data-active={folderFilter === 'unfiled' ? 'true' : undefined}
+                          className={itemClass}
                           style={{
-                            backgroundColor:
-                              folderFilter === 'unfiled'
-                                ? 'var(--surface)'
-                                : 'transparent',
                             color:
                               folderFilter === 'unfiled'
-                                ? 'var(--accent)'
+                                ? undefined
                                 : 'var(--ink-muted)',
                           }}
                           onClick={() => onSelectUnfiled(project.id)}
@@ -406,7 +416,7 @@ export function AppRail({
                       {newFolderFor === project.id ? (
                         <input
                           aria-label="Folder name"
-                          className="w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm outline-none focus:border-[var(--accent)]"
+                          className={inputClass}
                           style={{
                             borderColor: 'var(--edge)',
                             backgroundColor: 'var(--bg)',
@@ -437,7 +447,7 @@ export function AppRail({
                         <button
                           type="button"
                           aria-label={`New folder in ${project.name}`}
-                          className="w-full rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left text-xs"
+                          className={`${itemClass} text-xs`}
                           style={{ color: 'var(--ink-faint)' }}
                           onClick={() => {
                             setFolderError(null)
@@ -485,19 +495,23 @@ export function AppRail({
       >
         <button
           type="button"
-          className={itemClass}
+          aria-label="Settings"
+          className="shell-button w-full justify-start"
           style={{ color: section === 'settings' ? 'var(--ink)' : 'var(--ink-muted)' }}
           onClick={onSettings}
         >
-          Settings
+          <SettingsIcon />
+          <span className="truncate">Settings</span>
         </button>
         <button
           type="button"
-          className={itemClass}
+          aria-label="Help"
+          className="shell-button w-full justify-start"
           style={{ color: section === 'help' ? 'var(--ink)' : 'var(--ink-muted)' }}
           onClick={onHelp}
         >
-          Help
+          <HelpIcon />
+          <span className="truncate">Help</span>
         </button>
         {paneMenu && <div className="flex justify-end">{paneMenu}</div>}
       </div>
