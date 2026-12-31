@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
+import { ErrorBanner } from './ErrorBanner'
 import {
   getOpenCodeConfig,
   getOpenCodeModels,
@@ -100,6 +101,8 @@ export function ChatView({
     deleteMessage,
     isStreaming,
     error,
+    retry,
+    clearError,
     compaction,
     compactionDraft,
   } = chat ?? owned
@@ -339,12 +342,7 @@ export function ChatView({
         )}
         {isOpenCode && usage && <UsageLine usage={usage} />}
         {error && (
-          <div
-            role="alert"
-            className="rounded-[var(--radius-md)] border border-[var(--edge)] bg-[var(--accent-soft)] px-[var(--space-3)] py-[var(--space-2)] text-sm text-[var(--accent)]"
-          >
-            {error}
-          </div>
+          <ErrorBanner message={error} onRetry={() => void retry()} onDismiss={clearError} />
         )}
         </div>
       </div>

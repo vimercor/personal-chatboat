@@ -71,6 +71,8 @@ export interface UseChatResult {
   runConnection: 'idle' | 'connected' | 'reconnecting'
   error: string | null
   load: () => Promise<void>
+  retry: () => Promise<void>
+  clearError: () => void
 }
 
 function isAbortError(err: unknown): boolean {
@@ -119,6 +121,36 @@ export function useChat(
   const pendingAbortRef = useRef<Promise<void> | null>(null)
   // The run that Stop found: its rows stay interrupted even if the abort fails.
   const stoppedRunRef = useRef<string | null>(null)
+  // What Retry re-runs for the current error; reloading when unset.
+  const lastFailedRef = useRef<(() => Promise<void>) | null>(null)
+  const messagesRef = useRef<Message[]>(messages)
+  // Latest redo/load, so a stored retry never runs a stale closure.
+  const redoRef = useRef<((messageId: number) => Promise<void>) | null>(null)
+  const loadRef = useRef<(() => Promise<void>) | null>(null)
+
+  useEffect(() => {
+    messagesRef.current = messages
+  }, [messages])
+
+  /** Redo the failed reply; only the last one, so no later turn is replaced. */
+  const retryStreamFailure = useCallback(async () => {
+    const last = messagesRef.current.filter((message) => message.role !== 'context').at(-1)
+    if (last?.role === 'assistant' && (last.status === 'failed' || last.status === 'interrupted')) {
+      await redoRef.current?.(last.id)
+    } else {
+      await loadRef.current?.()
+    }
+  }, [])
+
+  const settleStream = useCallback(
+    (streamThreadId: number, failed: boolean, retryFailed: () => Promise<void> = retryStreamFailure) => {
+      if (threadIdRef.current !== streamThreadId) return
+      if (failed) lastFailedRef.current = retryFailed
+      // A reply that failed mid-run keeps its own retry: its error still shows.
+      else if (lastFailedRef.current === retryStreamFailure) lastFailedRef.current = null
+    },
+    [retryStreamFailure],
+  )
 
   const trackRun = useCallback((id: string | null) => {
     runIdRef.current = id
@@ -131,6 +163,7 @@ export function useChat(
     // cleanup below — reset streaming/error state for the new thread.
     setIsStreaming(false)
     setError(null)
+    lastFailedRef.current = null
     setToolCalls([])
     setSubagents([])
     setReasoning('')
@@ -165,6 +198,8 @@ export function useChat(
         })
       }
       const replayed = new Set<number>()
+      // Not a failed run, but compaction needs to know to offer itself again.
+      let compactionFailed = false
       // A run may produce several assistant rows (OpenCode multi-block or
       // multi-message turns). Rows are keyed by the backend's messageId, so
       // repeated starts are idempotent and each block updates its own row.
@@ -334,6 +369,7 @@ export function useChat(
             setCompaction((prev) => mergeCompaction(prev, nextLive))
             setCompactionDraft({ running: false, text: '' })
           } else if (event.type === 'COMPACTION_FAILED') {
+            compactionFailed = true
             setError(event.message)
             setCompactionDraft({ running: false, text: '' })
           } else if (event.type === 'USAGE_UPDATED') {
@@ -350,20 +386,20 @@ export function useChat(
               }
               return next
             })
-            return { failed: true }
+            return { failed: true, compactionFailed }
           }
         }
         // A followed run returns, rather than throws, when its signal aborts.
         if (controller?.signal.aborted && !isStale()) markInterrupted()
       } catch (err) {
         // Never mutate the new thread's messages from a stale stream's error path.
-        if (isStale()) return { failed: false }
+        if (isStale()) return { failed: false, compactionFailed }
         if (isAbortError(err)) {
           markInterrupted()
         } else {
           droppedRunRef.current = runIdRef.current
           setError(err instanceof Error ? err.message : 'Chat stream failed')
-          return { failed: true }
+          return { failed: true, compactionFailed }
         }
       } finally {
         // The run is over however it ended (finished, errored, aborted, or the
@@ -372,7 +408,7 @@ export function useChat(
           setSubagents((prev) => closeRunning(prev, Date.now()))
         }
       }
-      return { failed: false }
+      return { failed: false, compactionFailed }
     },
     [threadId, trackRun],
   )
@@ -410,19 +446,23 @@ export function useChat(
       setIsStreaming(true)
       setReasoning('')
       setCompactionDraft({ running: false, text: '' })
-      if (droppedRunRef.current === id) setError(null)
+      if (droppedRunRef.current === id) {
+        setError(null)
+        lastFailedRef.current = null
+      }
       droppedRunRef.current = null
       const events = followRunEvents(id, after, controller.signal, {
         onConnection: (state) => {
           if (controllerRef.current === controller) setRunConnection(state)
         },
       })
-      await runStream(events, threadId, after === 0)
+      const { failed } = await runStream(events, threadId, after === 0)
       // A failed Stop aborts only the subscription; that run is worth rejoining.
       if (!controller.signal.aborted) settledRunRef.current = id
       await finalize(threadId, controller, reload)
+      settleStream(threadId, failed)
     },
-    [finalize, runStream, threadId, trackRun],
+    [finalize, runStream, settleStream, threadId, trackRun],
   )
 
   const load = useCallback(
@@ -498,6 +538,7 @@ export function useChat(
     async (text: string) => {
       if (isStreaming) return
       setError(null)
+      lastFailedRef.current = null
       setReasoning('')
       setToolCalls([])
       setSubagents([])
@@ -522,16 +563,18 @@ export function useChat(
         engine === 'opencode'
           ? streamOpenCodeChat(threadId, text, controller.signal)
           : streamChat(threadId, text, controller.signal)
-      await runStream(stream, threadId)
+      const { failed } = await runStream(stream, threadId)
       await finalize(threadId, controller, load)
+      settleStream(threadId, failed)
     },
-    [engine, finalize, isStreaming, load, runStream, threadId],
+    [engine, finalize, isStreaming, load, runStream, settleStream, threadId],
   )
 
   const redoMessage = useCallback(
     async (messageId: number) => {
       if (isStreaming) return
       setError(null)
+      lastFailedRef.current = null
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
@@ -540,16 +583,18 @@ export function useChat(
         engine === 'opencode'
           ? redoOpenCode(threadId, messageId, controller.signal)
           : redo(messageId, threadId, controller.signal)
-      await runStream(stream, threadId)
+      const { failed } = await runStream(stream, threadId)
       await finalize(threadId, controller, load)
+      settleStream(threadId, failed)
     },
-    [engine, finalize, isStreaming, load, redo, runStream, threadId],
+    [engine, finalize, isStreaming, load, redo, runStream, settleStream, threadId],
   )
 
   const continueMessage = useCallback(
     async (messageId: number) => {
       if (isStreaming) return
       setError(null)
+      lastFailedRef.current = null
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
@@ -558,16 +603,18 @@ export function useChat(
         engine === 'opencode'
           ? continueOpenCode(threadId, messageId, controller.signal)
           : continueMessageApi(messageId, threadId, controller.signal)
-      await runStream(stream, threadId)
+      const { failed } = await runStream(stream, threadId)
       await finalize(threadId, controller, load)
+      settleStream(threadId, failed)
     },
-    [engine, finalize, isStreaming, load, runStream, threadId],
+    [engine, finalize, isStreaming, load, runStream, settleStream, threadId],
   )
 
   const editMessage = useCallback(
     async (messageId: number, content: string) => {
       if (isStreaming) return
       setError(null)
+      lastFailedRef.current = null
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
@@ -576,16 +623,18 @@ export function useChat(
         engine === 'opencode'
           ? editOpenCode(threadId, messageId, content, controller.signal)
           : editMessageApi(messageId, content, threadId, controller.signal)
-      await runStream(stream, threadId)
+      const { failed } = await runStream(stream, threadId)
       await finalize(threadId, controller, load)
+      settleStream(threadId, failed)
     },
-    [engine, finalize, isStreaming, load, runStream, threadId],
+    [engine, finalize, isStreaming, load, runStream, settleStream, threadId],
   )
 
   const runCommand = useCallback(
     async (name: string, text = '') => {
       if (isStreaming) return
       setError(null)
+      lastFailedRef.current = null
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
@@ -602,19 +651,21 @@ export function useChat(
           created_at: new Date().toISOString(),
         },
       ])
-      await runStream(
+      const { failed } = await runStream(
         runOpenCodeCommand(threadId, name, text, controller.signal),
         threadId,
       )
       await finalize(threadId, controller, load)
+      settleStream(threadId, failed)
     },
-    [finalize, isStreaming, load, runStream, threadId],
+    [finalize, isStreaming, load, runStream, settleStream, threadId],
   )
 
   const runSkill = useCallback(
     async (skillId: string, text = '') => {
       if (isStreaming) return
       setError(null)
+      lastFailedRef.current = null
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
@@ -631,29 +682,36 @@ export function useChat(
           created_at: new Date().toISOString(),
         },
       ])
-      await runStream(
+      const { failed } = await runStream(
         runOpenCodeSkill(threadId, skillId, text, controller.signal),
         threadId,
       )
       await finalize(threadId, controller, load)
+      settleStream(threadId, failed)
     },
-    [finalize, isStreaming, load, runStream, threadId],
+    [finalize, isStreaming, load, runStream, settleStream, threadId],
   )
 
   const compact = useCallback(async () => {
     if (isStreaming) return
     setError(null)
+    lastFailedRef.current = null
     setIsStreaming(true)
     setCompactionDraft({ running: false, text: '' })
     const controller = new AbortController()
     controllerRef.current = controller
-    await runStream(compactOpenCode(threadId, controller.signal), threadId)
+    const { failed, compactionFailed } = await runStream(
+      compactOpenCode(threadId, controller.signal),
+      threadId,
+    )
     await finalize(threadId, controller, load)
-  }, [finalize, isStreaming, load, runStream, threadId])
+    settleStream(threadId, failed || compactionFailed, compact)
+  }, [finalize, isStreaming, load, runStream, settleStream, threadId])
 
   const deleteMessage = useCallback(
     async (messageId: number) => {
       setError(null)
+      lastFailedRef.current = null
       try {
         if (engine === 'opencode') {
           await deleteOpenCodeMessage(threadId, messageId)
@@ -663,6 +721,7 @@ export function useChat(
         await load()
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Delete failed')
+        lastFailedRef.current = () => deleteMessage(messageId)
       }
     },
     [engine, load, threadId],
@@ -681,6 +740,7 @@ export function useChat(
         await replyPermissionApi(threadId, requestId, decision)
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Permission reply failed')
+        lastFailedRef.current = () => replyPermission(requestId, decision)
         setPermissions((prev) =>
           prev.map((request) =>
             request.id === requestId
@@ -729,6 +789,7 @@ export function useChat(
         await replyFormApi(threadId, formId, answer)
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Form reply failed')
+        lastFailedRef.current = () => replyForm(formId, answer)
         setForms((prev) =>
           prev.map((form) =>
             form.id === formId
@@ -752,6 +813,7 @@ export function useChat(
         await cancelFormApi(threadId, formId)
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Form cancel failed')
+        lastFailedRef.current = () => cancelForm(formId)
         setForms((prev) =>
           prev.map((form) =>
             form.id === formId ? { ...form, status: 'pending' } : form,
@@ -761,6 +823,20 @@ export function useChat(
     },
     [threadId],
   )
+
+  redoRef.current = redoMessage
+  loadRef.current = load
+
+  const retry = useCallback(async () => {
+    if (isStreaming) return
+    setError(null)
+    await (lastFailedRef.current ?? load)()
+  }, [isStreaming, load])
+
+  const clearError = useCallback(() => {
+    setError(null)
+    lastFailedRef.current = null
+  }, [])
 
   return {
     messages,
@@ -791,5 +867,7 @@ export function useChat(
     runConnection,
     error,
     load,
+    retry,
+    clearError,
   }
 }

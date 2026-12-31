@@ -78,6 +78,8 @@ function makeChat(
     isStreaming: false,
     error: null,
     load: vi.fn().mockResolvedValue(undefined),
+    retry: vi.fn().mockResolvedValue(undefined),
+    clearError: vi.fn(),
     ...overrides,
   }
 }
@@ -877,5 +879,19 @@ describe('ChatView continue', () => {
   it('hides Continue while streaming', () => {
     render(<ChatView threadId={9} chat={makeChat(interrupted(), { isStreaming: true })} />)
     expect(screen.queryByRole('button', { name })).toBeNull()
+  })
+})
+
+describe('ChatView error banner', () => {
+  it('offers Retry and Dismiss for the chat error', () => {
+    const retry = vi.fn(async () => {})
+    const clearError = vi.fn()
+    const chat = makeChat([u('q1')], { error: 'boom', retry, clearError })
+    render(<ChatView threadId={9} chat={chat} />)
+    expect(screen.getByTestId('error-banner').textContent).toContain('boom')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }))
+    expect(clearError).toHaveBeenCalledTimes(1)
   })
 })

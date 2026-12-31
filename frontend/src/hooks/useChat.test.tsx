@@ -1349,3 +1349,193 @@ describe('useChat', () => {
     expect(result.current.isStreaming).toBe(false)
   })
 })
+
+describe('useChat error retry', () => {
+  const FAILED_ROWS: Message[] = [
+    msg({ id: 11, role: 'user', content: 'hi there' }),
+    msg({ id: 12, content: 'half a', status: 'failed' }),
+  ]
+  const FAIL: ChatEvent[] = [
+    { type: 'RUN_STARTED', runId: 'r1' },
+    { type: 'TEXT_MESSAGE_START', messageId: 12 },
+    { type: 'RUN_ERROR', message: 'provider down' },
+  ]
+  const OPENCODE_STATE = { tool_calls: [], permissions: [], forms: [], usage: null }
+
+  async function failedSend(rows: Message[] = FAILED_ROWS) {
+    vi.mocked(getMessages).mockResolvedValue(rows)
+    vi.mocked(streamChat).mockImplementation(() => gen(FAIL))
+    const hook = renderHook(() => useChat(1))
+    await waitFor(() => expect(hook.result.current.messages).toHaveLength(rows.length))
+    await act(async () => {
+      await hook.result.current.send('hi there')
+    })
+    expect(hook.result.current.error).toBe('provider down')
+    return hook
+  }
+
+  it('retry redoes the failed reply instead of sending again', async () => {
+    const { result } = await failedSend()
+    vi.mocked(redo).mockImplementation(() => gen(STREAM_OK))
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(redo).toHaveBeenCalledWith(12, 1, expect.any(AbortSignal))
+    expect(streamChat).toHaveBeenCalledTimes(1)
+    expect(result.current.error).toBeNull()
+  })
+
+  it('retry uses the fresh row id after a failed retry', async () => {
+    const { result } = await failedSend()
+    vi.mocked(getMessages).mockResolvedValue([
+      FAILED_ROWS[0],
+      msg({ id: 13, status: 'interrupted' }),
+    ])
+    vi.mocked(redo).mockImplementation(() => gen([{ type: 'RUN_ERROR', message: 'still down' }]))
+
+    await act(async () => {
+      await result.current.retry()
+    })
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(vi.mocked(redo).mock.calls.map((call) => call[0])).toEqual([12, 13])
+    expect(result.current.error).toBe('still down')
+  })
+
+  it('retry redoes the failed OpenCode reply', async () => {
+    vi.mocked(getOpenCodeState).mockResolvedValue(OPENCODE_STATE)
+    vi.mocked(getMessages).mockResolvedValue(FAILED_ROWS)
+    vi.mocked(runOpenCodeCommand).mockImplementation(() => gen(FAIL))
+    vi.mocked(redoOpenCode).mockReset()
+    vi.mocked(redoOpenCode).mockImplementation(() => gen(STREAM_OK))
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await result.current.runCommand('init')
+    })
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(redoOpenCode).toHaveBeenCalledWith(1, 12, expect.any(AbortSignal))
+    expect(runOpenCodeCommand).toHaveBeenCalledTimes(1)
+    expect(result.current.error).toBeNull()
+  })
+
+  it('retry reloads rather than redoing an older reply behind a newer user turn', async () => {
+    const { result } = await failedSend([
+      ...FAILED_ROWS,
+      msg({ id: 14, role: 'user', content: 'another' }),
+    ])
+    const loads = vi.mocked(getMessages).mock.calls.length
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(redo).not.toHaveBeenCalled()
+    expect(getMessages).toHaveBeenCalledTimes(loads + 1)
+    expect(result.current.error).toBeNull()
+  })
+
+  it('clearError clears the error and leaves retry to reload', async () => {
+    const { result } = await failedSend()
+    const loads = vi.mocked(getMessages).mock.calls.length
+
+    act(() => result.current.clearError())
+    expect(result.current.error).toBeNull()
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(redo).not.toHaveBeenCalled()
+    expect(getMessages).toHaveBeenCalledTimes(loads + 1)
+  })
+
+  it.each([
+    ['RUN_ERROR', { type: 'RUN_ERROR', message: 'nope' } as ChatEvent],
+    ['COMPACTION_FAILED', { type: 'COMPACTION_FAILED', message: 'nope' } as ChatEvent],
+  ])('retry compacts again after %s', async (_name, event) => {
+    vi.mocked(getOpenCodeState).mockResolvedValue(OPENCODE_STATE)
+    vi.mocked(compactOpenCode).mockImplementation(() => gen([event]))
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await result.current.compact()
+    })
+    expect(result.current.error).toBe('nope')
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(compactOpenCode).toHaveBeenCalledTimes(2)
+  })
+
+  it('retry repeats a failed permission reply with the same arguments', async () => {
+    vi.mocked(replyPermission).mockRejectedValueOnce(new Error('reply lost')).mockResolvedValue(undefined)
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await result.current.replyPermission('p1', 'once')
+    })
+    expect(result.current.error).toBe('reply lost')
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(vi.mocked(replyPermission).mock.calls).toEqual([
+      [1, 'p1', 'once'],
+      [1, 'p1', 'once'],
+    ])
+    expect(result.current.error).toBeNull()
+  })
+
+  it('keeps a reply retry when the surrounding run then succeeds', async () => {
+    const manual = manualGen()
+    vi.mocked(streamChat).mockReturnValue(manual.stream)
+    vi.mocked(replyPermission).mockRejectedValueOnce(new Error('reply lost')).mockResolvedValue(undefined)
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi')
+    })
+    await act(async () => {
+      await result.current.replyPermission('p1', 'once')
+    })
+    await act(async () => {
+      manual.finish()
+      await pending
+    })
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(replyPermission).toHaveBeenCalledTimes(2)
+  })
+
+  it('retry repeats a failed delete', async () => {
+    vi.mocked(getOpenCodeState).mockResolvedValue(OPENCODE_STATE)
+    vi.mocked(deleteOpenCodeMessage).mockRejectedValueOnce(new Error('locked')).mockResolvedValue(undefined)
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await result.current.deleteMessage(12)
+    })
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(deleteOpenCodeMessage).toHaveBeenCalledTimes(2)
+    expect(result.current.error).toBeNull()
+  })
+})

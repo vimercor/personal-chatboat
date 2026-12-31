@@ -14,6 +14,7 @@ import type {
 } from '@assistant-ui/react'
 import { enhancePrompt } from '../api/chat'
 import type { UseChatResult } from '../hooks/useChat'
+import { ErrorBanner } from '../components/ErrorBanner'
 import {
   ChatHeader,
   CompactionBlock,
@@ -705,12 +706,11 @@ export function AuiChatView({
               )}
               {chat.usage && <UsageLine usage={chat.usage} />}
               {chat.error && (
-                <div
-                  role="alert"
-                  className="rounded-[var(--radius-md)] border border-[var(--edge)] bg-[var(--accent-soft)] px-[var(--space-3)] py-[var(--space-2)] text-sm text-[var(--accent)]"
-                >
-                  {chat.error}
-                </div>
+                <ErrorBanner
+                  message={chat.error}
+                  onRetry={() => void chat.retry()}
+                  onDismiss={chat.clearError}
+                />
               )}
             </div>
             <div className="pointer-events-none sticky bottom-[var(--space-4)] z-10 flex justify-end px-[var(--space-4)]">

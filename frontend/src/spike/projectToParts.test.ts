@@ -33,6 +33,8 @@ function mockChat(overrides: Partial<UseChatResult> = {}): UseChatResult {
     isStreaming: false,
     error: null,
     load: async () => {},
+    retry: async () => {},
+    clearError: () => {},
     ...overrides,
   }
 }

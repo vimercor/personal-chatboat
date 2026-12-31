@@ -39,6 +39,8 @@ function mockChat(overrides: Partial<UseChatResult> = {}): UseChatResult {
     isStreaming: false,
     error: null,
     load: async () => {},
+    retry: async () => {},
+    clearError: () => {},
     ...overrides,
   }
 }
@@ -542,5 +544,19 @@ describe('resolveReloadTarget', () => {
 
   it('returns null when there are no messages', () => {
     expect(resolveReloadTarget([], '1')).toBeNull()
+  })
+})
+
+describe('AuiChatView error banner', () => {
+  it('offers Retry and Dismiss for the chat error', () => {
+    const retry = vi.fn(async () => {})
+    const clearError = vi.fn()
+    const chat = mockChat({ error: 'boom', retry, clearError })
+    render(<AuiChatView threadId={1} chat={chat} />)
+    expect(screen.getByTestId('error-banner').textContent).toContain('boom')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }))
+    expect(clearError).toHaveBeenCalledTimes(1)
   })
 })
