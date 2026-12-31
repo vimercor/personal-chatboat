@@ -57,6 +57,7 @@ function makeChat(
     permissions: [],
     forms: [],
     usage: null,
+    contextTokens: null,
     send: vi.fn().mockResolvedValue(undefined),
     redoMessage: vi.fn().mockResolvedValue(undefined),
     editMessage: vi.fn().mockResolvedValue(undefined),

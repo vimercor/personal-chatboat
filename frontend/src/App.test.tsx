@@ -560,6 +560,96 @@ describe('App', () => {
     })
   })
 
+  it('shows OpenCode context usage from state and model window, and clears on thread switch', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const {
+      getOpenCodeModels,
+      getOpenCodeSession,
+      getOpenCodeState,
+    } = await import('./api/opencode')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    const secondThread: Thread = {
+      id: 21,
+      agent_id: 2,
+      title: 'Second code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread, secondThread])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeState).mockImplementation(async (tid: number) => ({
+      tool_calls: [],
+      permissions: [],
+      forms: [],
+      usage: null,
+      contextTokens: tid === 20 ? 1200 : null,
+    }))
+    vi.mocked(getOpenCodeModels).mockResolvedValue({
+      models: [
+        {
+          id: 'model-1',
+          name: 'Model One',
+          providerID: 'provider',
+          modelID: 'model-1',
+          contextWindow: 128000,
+        },
+      ],
+    })
+    vi.mocked(getOpenCodeSession).mockImplementation(async (tid: number) => ({
+      thread_id: tid,
+      agent: 'plan',
+      workspace: '/sandbox',
+      model: tid === 20 ? 'model-1' : null,
+    }))
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('Code session'))
+
+    const ring = await screen.findByRole('button', { name: 'Context usage' })
+    await waitFor(() => expect(ring.textContent).toBe('1%'))
+    await userEvent.click(ring)
+    expect(
+      screen.getByRole('region', { name: 'Context breakdown' }).textContent,
+    ).toContain('1.2k / 128.0k · 1%')
+
+    // Switch threads: the new thread has no token count or model window, so
+    // neither the old thread's tokens nor its percentage may remain.
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    await userEvent.click(within(trail).getByRole('button', { name: 'Home' }))
+    await userEvent.click(await screen.findByText('Second code session'))
+    await waitFor(() => {
+      const nextRing = screen.getByRole('button', { name: 'Context usage' })
+      expect(nextRing.textContent).not.toContain('%')
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Context usage' }))
+    const panel = screen.getByRole('region', { name: 'Context breakdown' })
+    expect(panel.textContent).toContain('0')
+    expect(panel.textContent).not.toContain('128.0k')
+
+    // Restore defaults for other tests sharing these module mocks.
+    vi.mocked(getOpenCodeModels).mockResolvedValue({ models: [] })
+    vi.mocked(getOpenCodeSession).mockResolvedValue({
+      thread_id: 10,
+      agent: 'plan',
+      workspace: '/sandbox',
+      model: null,
+    })
+    vi.mocked(getOpenCodeState).mockResolvedValue({
+      tool_calls: [],
+      permissions: [],
+      forms: [],
+      usage: null,
+    })
+  })
+
   it('routes a known slash command draft to runCommand with its arguments', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads, getMessages } = await import('./api/threads')

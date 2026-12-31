@@ -39,6 +39,7 @@ export interface UseChatResult {
   permissions: PermissionRequest[]
   forms: FormRequest[]
   usage: Usage | null
+  contextTokens: number | null
   compaction: Compaction | null
   compactionDraft: CompactionDraft
   compact: () => Promise<void>
@@ -79,6 +80,7 @@ export function useChat(
   const [permissions, setPermissions] = useState<PermissionRequest[]>([])
   const [forms, setForms] = useState<FormRequest[]>([])
   const [usage, setUsage] = useState<Usage | null>(null)
+  const [contextTokens, setContextTokens] = useState<number | null>(null)
   const [compaction, setCompaction] = useState<Compaction | null>(null)
   const [compactionDraft, setCompactionDraft] = useState<CompactionDraft>({ running: false, text: '' })
   const [isStreaming, setIsStreaming] = useState(false)
@@ -101,6 +103,7 @@ export function useChat(
     setPermissions([])
     setForms([])
     setUsage(null)
+    setContextTokens(null)
     setCompaction(null)
     setCompactionDraft({ running: false, text: '' })
   }, [threadId])
@@ -120,11 +123,17 @@ export function useChat(
           setPermissions(state.permissions)
           setForms(state.forms ?? [])
           setUsage(state.usage ?? null)
+          setContextTokens(state.contextTokens ?? null)
           setCompaction((prev) => mergeCompaction(prev, state.compaction ?? null))
+        } else {
+          setContextTokens(null)
         }
       }
     } catch {
       // Keep whatever rows we have; the API layer surfaces typed errors.
+      if (seq === loadSeqRef.current && threadIdRef.current === threadId) {
+        setContextTokens(null)
+      }
     }
   }, [engine, threadId])
 
@@ -584,6 +593,7 @@ export function useChat(
     permissions,
     forms,
     usage,
+    contextTokens,
     compaction,
     compactionDraft,
     compact,

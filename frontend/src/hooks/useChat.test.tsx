@@ -674,6 +674,35 @@ describe('useChat', () => {
     await waitFor(() => expect(result.current.compaction?.summary).toBe('from server'))
   })
 
+  it('test_opencode_context_tokens_loaded_and_cleared_on_thread_switch', async () => {
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeState).mockImplementation(async (tid: number) => ({
+      tool_calls: [],
+      permissions: [],
+      forms: [],
+      usage: null,
+      contextTokens: tid === 1 ? 1200 : null,
+    }))
+
+    const { result, rerender } = renderHook(
+      ({ tid }: { tid: number }) => useChat(tid, 'opencode'),
+      { initialProps: { tid: 1 } },
+    )
+    await waitFor(() => expect(result.current.contextTokens).toBe(1200))
+
+    rerender({ tid: 2 })
+    await waitFor(() => expect(result.current.contextTokens).toBeNull())
+  })
+
+  it('test_opencode_context_tokens_cleared_when_state_load_fails', async () => {
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getOpenCodeState).mockRejectedValueOnce(new Error('offline'))
+
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(getOpenCodeState).toHaveBeenCalledWith(1))
+    expect(result.current.contextTokens).toBeNull()
+  })
+
   it('test_subagent_events_build_runs', async () => {
     vi.mocked(streamChat).mockImplementation(() =>
       gen([

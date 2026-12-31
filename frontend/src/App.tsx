@@ -820,9 +820,14 @@ export default function App() {
     },
     [activeThreadId],
   )
-  // Active model context window, reported by OpenCodeControls; Task 7 wires
-  // it into the composer's ContextRing.
-  const [, setOpenCodeContextWindow] = useState<number | null>(null)
+  // Active model context window, reported by OpenCodeControls for the
+  // composer's ContextRing. Clear it on thread switch so the previous
+  // session's window never shows against the new thread's token count.
+  const [openCodeContextWindow, setOpenCodeContextWindow] =
+    useState<number | null>(null)
+  useEffect(() => {
+    setOpenCodeContextWindow(null)
+  }, [activeThreadId])
   const agentName =
     engine === 'opencode'
       ? openCodeAgent?.threadId === activeThreadId
@@ -1111,6 +1116,14 @@ export default function App() {
                 chat.compactionDraft.running
               }
               compacting={chat.compactionDraft.running}
+              contextUsage={
+                engine === 'opencode'
+                  ? {
+                      used: chat.contextTokens ?? 0,
+                      limit: openCodeContextWindow,
+                    }
+                  : undefined
+              }
               {...composerStopProps(USE_AUI_CHAT, chat.isStreaming, handleAbort)}
               toolbar={
                 engine === 'opencode' ? (
