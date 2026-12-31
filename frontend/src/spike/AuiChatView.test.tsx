@@ -82,6 +82,7 @@ describe('AuiChatView', () => {
       ],
     })
     render(<AuiChatView threadId={1} chat={chat} />)
+    fireEvent.click(screen.getByRole('button', { name: /Thinking/ }))
     expect(screen.getByText('read_file')).toBeTruthy()
   })
 
@@ -110,6 +111,8 @@ describe('AuiChatView', () => {
     render(<AuiChatView threadId={1} chat={chat} />)
     expect(screen.getByText('text').tagName).toBe('STRONG')
     expect(screen.getByTestId('thinking-block')).toBeTruthy()
+    expect(screen.queryByText('step by step')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Thinking/ }))
     expect(screen.getByText('step by step')).toBeTruthy()
   })
 
@@ -143,6 +146,7 @@ describe('AuiChatView', () => {
     })
     render(<AuiChatView threadId={1} chat={chat} />)
     expect(screen.getAllByTestId('thinking-block')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: /Thinking/ }))
     expect(screen.getAllByText('thinking about the second question')).toHaveLength(1)
   })
 
@@ -171,11 +175,14 @@ describe('AuiChatView', () => {
     render(<AuiChatView threadId={1} chat={chat} />)
     const blocks = screen.getAllByTestId('thinking-block')
     expect(blocks).toHaveLength(1)
-    expect(blocks[0].textContent).toContain('weighing options')
-    expect(blocks[0].textContent).toContain('read_file')
 
     const toggle = screen.getByRole('button', { name: /Thinking/ })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('weighing options')).toBeNull()
+    fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(blocks[0].textContent).toContain('weighing options')
+    expect(blocks[0].textContent).toContain('read_file')
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('weighing options')).toBeNull()

@@ -18,7 +18,6 @@ import {
   CompactionBlock,
   UsageLine,
 } from '../components/ChatView'
-import { ThinkingBlock } from '../components/ThinkingBlock'
 import { useCopy } from '../hooks/useCopy'
 import { prefersReducedMotion } from '../lib/reducedMotion'
 import { ChainOfThought } from './ChainOfThought'
@@ -58,6 +57,18 @@ const groupThoughtBy = groupPartByType({
   'tool-call': ['group-chainOfThought', 'group-tool'],
 })
 
+/** Reasoning text inside a chain-of-thought accordion. */
+function ReasoningText({ text }: { text: string }) {
+  return (
+    <pre
+      className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed"
+      style={{ color: 'var(--ink-muted)' }}
+    >
+      {text}
+    </pre>
+  )
+}
+
 /** Assistant message parts: chain-of-thought accordion, then final text. */
 function AssistantParts() {
   return (
@@ -76,14 +87,7 @@ function AssistantParts() {
           case 'text':
             return <MarkdownTextRenderer {...part} />
           case 'reasoning':
-            return (
-              <pre
-                className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed"
-                style={{ color: 'var(--ink-muted)' }}
-              >
-                {part.text}
-              </pre>
-            )
+            return <ReasoningText text={part.text} />
           case 'tool-call':
             return part.toolUI ?? <ToolCallRenderer {...part} />
           case 'indicator':
@@ -482,10 +486,9 @@ export function AuiChatView({
                 }}
               </ThreadPrimitive.Messages>
               {standaloneReasoning && (
-                <ThinkingBlock
-                  text={chat.reasoning}
-                  streaming={chat.isStreaming}
-                />
+                <ChainOfThought streaming={chat.isStreaming}>
+                  <ReasoningText text={chat.reasoning} />
+                </ChainOfThought>
               )}
               {chat.compaction && (
                 <CompactionBlock compaction={chat.compaction} />
