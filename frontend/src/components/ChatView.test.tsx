@@ -357,7 +357,8 @@ describe('ChatView', () => {
       />,
     )
     expect(screen.getByText(/\$0\.0012/)).toBeTruthy()
-    expect(screen.getByText(/10 in \/ 4 out tokens/)).toBeTruthy()
+    expect(screen.getByText(/10 in \/ 4 out/)).toBeTruthy()
+    expect(screen.getByTestId('cost-meter').textContent).toBe('$0.001210 in / 4 out')
   })
 
   it('lets you edit an older user message after showing what gets replaced', async () => {

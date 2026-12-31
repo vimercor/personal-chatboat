@@ -145,6 +145,7 @@ describe('AuiChatView', () => {
     expect(screen.getByTestId('compaction-block')).toBeTruthy()
     expect(screen.getByTestId('compaction-live')).toBeTruthy()
     expect(screen.getByText(/\$0\.0123/)).toBeTruthy()
+    expect(screen.getByTestId('cost-meter').textContent).toBe('$0.0123')
   })
 
   it('renders streamed reasoning once when a new user row precedes the assistant row', () => {
