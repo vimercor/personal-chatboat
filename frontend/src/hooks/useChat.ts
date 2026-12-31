@@ -115,8 +115,11 @@ export function useChat(
   const runIdRef = useRef<string | null>(null)
   // A run already followed as far as it goes: reloading must not rejoin it.
   const settledRunRef = useRef<string | null>(null)
+  // A run whose follow failed: its own reload must not auto-loop, but Retry may rejoin it.
+  const failedFollowRunRef = useRef<string | null>(null)
   // A run whose stream broke, so rejoining it can drop the stale error.
-  const droppedRunRef = useRef<string | null>(null)
+  // `true` means the stream broke before RUN_STARTED revealed the run id.
+  const droppedRunRef = useRef<string | true | null>(null)
   // A Stop issued before RUN_STARTED, still looking up and aborting its run.
   const pendingAbortRef = useRef<Promise<void> | null>(null)
   // The run that Stop found: its rows stay interrupted even if the abort fails.
@@ -422,7 +425,7 @@ export function useChat(
         if (isAbortError(err)) {
           markInterrupted()
         } else {
-          droppedRunRef.current = runIdRef.current
+          droppedRunRef.current = runIdRef.current ?? true
           setError(err instanceof Error ? err.message : 'Chat stream failed')
           return { failed: true, compactionFailed }
         }
@@ -471,7 +474,7 @@ export function useChat(
       setIsStreaming(true)
       setReasoning('')
       setCompactionDraft({ running: false, text: '' })
-      if (droppedRunRef.current === id) {
+      if (droppedRunRef.current === id || droppedRunRef.current === true) {
         setError(null)
         lastFailedRef.current = null
       }
@@ -483,9 +486,24 @@ export function useChat(
       })
       const { failed } = await runStream(events, threadId, after === 0)
       // A failed Stop aborts only the subscription; that run is worth rejoining.
-      if (!controller.signal.aborted) settledRunRef.current = id
+      if (!controller.signal.aborted) {
+        if (failed) {
+          failedFollowRunRef.current = id
+        } else {
+          settledRunRef.current = id
+          failedFollowRunRef.current = null
+        }
+      }
       await finalize(threadId, controller, reload)
-      settleStream(threadId, failed)
+      if (failed) {
+        settleStream(threadId, true, async () => {
+          if (failedFollowRunRef.current === id) failedFollowRunRef.current = null
+          lastFailedRef.current = null
+          await reload()
+        })
+      } else {
+        settleStream(threadId, false)
+      }
     },
     [finalize, runStream, settleStream, threadId, trackRun],
   )
@@ -506,15 +524,26 @@ export function useChat(
           // A stream of our own is already writing these rows: leave them be.
           const detached = controllerRef.current === null
           const active = run?.status === 'running' ? run : null
+          const failureSettled = active !== null && active.runId === failedFollowRunRef.current
           const rejoin =
-            detached && active && active.runId !== settledRunRef.current ? active : null
+            detached &&
+            active &&
+            !failureSettled &&
+            active.runId !== settledRunRef.current
+              ? active
+              : null
           setMessages(
             rows.map((row) => {
               if (row.role !== 'assistant' || row.status !== 'streaming') return row
               // The replay rebuilds the content from the first delta.
               if (rejoin) return { ...row, content: '' }
               // No run is writing this row any more: a stale remnant.
-              if (detached && (!active || active.runId === stoppedRunRef.current)) return { ...row, status: 'interrupted' }
+              if (
+                detached &&
+                (!active || active.runId === stoppedRunRef.current || failureSettled)
+              ) {
+                return { ...row, status: 'interrupted' }
+              }
               return row
             }),
           )
@@ -551,6 +580,7 @@ export function useChat(
       controllerRef.current?.abort()
       controllerRef.current = null
       settledRunRef.current = null
+      failedFollowRunRef.current = null
       droppedRunRef.current = null
       stoppedRunRef.current = null
       trackRun(null)
@@ -643,7 +673,7 @@ export function useChat(
       if (isStreaming) return
       setError(null)
       lastFailedRef.current = null
-      priorReplyRef.current = null
+      priorReplyRef.current = tailReply()?.id ?? null
       setReasoning('')
       setIsStreaming(true)
       const controller = new AbortController()
@@ -656,7 +686,7 @@ export function useChat(
       await finalize(threadId, controller, load)
       settleStream(threadId, failed)
     },
-    [engine, finalize, isStreaming, load, runStream, settleStream, threadId],
+    [engine, finalize, isStreaming, load, runStream, settleStream, tailReply, threadId],
   )
 
   const runCommand = useCallback(

@@ -12,7 +12,7 @@ function msg(
   overrides: Partial<Message> & Pick<Message, 'id' | 'role'>,
 ): Message {
   return {
-    thread_id: 1,
+    thread_id: 7,
     content: '',
     status: 'complete',
     created_at: '2026-01-01T00:00:00Z',
@@ -23,6 +23,10 @@ function msg(
 const userMessage = msg({ id: 1, role: 'user', content: 'Hello' })
 const assistantMessage = msg({ id: 2, role: 'assistant', content: 'Hi there' })
 const completedTurn: Message[] = [userMessage, assistantMessage]
+const threadEightTurn: Message[] = [
+  msg({ id: 21, thread_id: 8, role: 'user', content: 'Hello' }),
+  msg({ id: 22, thread_id: 8, role: 'assistant', content: 'Hi there' }),
+]
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -180,7 +184,7 @@ describe('useFollowUps', () => {
       expect(result.current.suggestions).toEqual(['From thread seven']),
     )
 
-    rerender({ threadId: 8, messages: completedTurn })
+    rerender({ threadId: 8, messages: threadEightTurn })
     expect(result.current.suggestions).toEqual([])
     expect(fetchSuggestions).toHaveBeenCalledTimes(2)
     expect(fetchSuggestions).toHaveBeenLastCalledWith(8, expect.any(AbortSignal))
@@ -189,6 +193,31 @@ describe('useFollowUps', () => {
       second.resolve(['From thread eight'])
     })
     expect(result.current.suggestions).toEqual(['From thread eight'])
+  })
+
+  it('does not fetch for a new thread while showing the old thread messages', async () => {
+    fetchSuggestions.mockResolvedValue(['For thread eight'])
+    const { result, rerender } = renderHook(
+      ({ threadId, messages }) => useFollowUps(threadId, messages, false),
+      { initialProps: { threadId: 7, messages: completedTurn } },
+    )
+    await waitFor(() =>
+      expect(result.current.suggestions).toEqual(['For thread eight']),
+    )
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1)
+
+    // Thread switch: the old thread's rows are still in state for a render.
+    rerender({ threadId: 8, messages: completedTurn })
+    await flush()
+    expect(fetchSuggestions).toHaveBeenCalledTimes(1)
+    expect(result.current.suggestions).toEqual([])
+
+    rerender({ threadId: 8, messages: threadEightTurn })
+    expect(fetchSuggestions).toHaveBeenCalledTimes(2)
+    expect(fetchSuggestions).toHaveBeenLastCalledWith(8, expect.any(AbortSignal))
+    await waitFor(() =>
+      expect(result.current.suggestions).toEqual(['For thread eight']),
+    )
   })
 
   it('aborts an in-flight request and ignores its stale response', async () => {
@@ -204,7 +233,7 @@ describe('useFollowUps', () => {
     const firstSignal = fetchSuggestions.mock.calls[0][1] as AbortSignal
     expect(firstSignal.aborted).toBe(false)
 
-    rerender({ threadId: 8, messages: completedTurn })
+    rerender({ threadId: 8, messages: threadEightTurn })
     expect(firstSignal.aborted).toBe(true)
 
     await act(async () => {

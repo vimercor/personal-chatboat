@@ -24,8 +24,10 @@ export function useFollowUps(
   )
   const [dismissedKey, setDismissedKey] = useState<string | null>(null)
 
-  const last = lastNonContextMessage(messages)
-  const hasUser = messages.some((message) => message.role === 'user')
+  // Ignore rows left over from the previous thread while a switch loads.
+  const threadMessages = messages.filter((message) => message.thread_id === threadId)
+  const last = lastNonContextMessage(threadMessages)
+  const hasUser = threadMessages.some((message) => message.role === 'user')
   const eligible =
     threadId > 0 &&
     !isStreaming &&

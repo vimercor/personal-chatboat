@@ -332,7 +332,8 @@ export function ChatView({
                 onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
                 canContinue={isLast && !isStreaming}
                 onContinue={
-                  message.role === 'assistant' && message.status === 'interrupted'
+                  message.role === 'assistant' &&
+                  (message.status === 'interrupted' || message.status === 'failed')
                     ? () => void continueMessage(message.id)
                     : undefined
                 }

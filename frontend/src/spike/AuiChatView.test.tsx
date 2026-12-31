@@ -591,7 +591,14 @@ describe('AuiChatView continue', () => {
     expect(continueMessage).toHaveBeenCalledWith(2)
   })
 
-  it.each(['complete', 'streaming', 'failed'] as const)('hides Continue on a %s reply', (status) => {
+  it('offers Continue on a failed reply and resumes it', () => {
+    const continueMessage = vi.fn(async () => {})
+    render(<AuiChatView threadId={1} chat={mockChat({ messages: rows('failed'), continueMessage })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue response' }))
+    expect(continueMessage).toHaveBeenCalledWith(2)
+  })
+
+  it.each(['complete', 'streaming'] as const)('hides Continue on a %s reply', (status) => {
     render(<AuiChatView threadId={1} chat={mockChat({ messages: rows(status) })} />)
     expect(screen.queryByRole('button', { name: 'Continue response' })).toBeNull()
   })

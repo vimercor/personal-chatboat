@@ -964,6 +964,19 @@ describe('ChatView continue', () => {
     expect(chat.continueMessage).toHaveBeenCalledWith(messages[1].id)
   })
 
+  it('offers Continue on a failed reply and triggers continueMessage', async () => {
+    const messages = [u('q1'), { ...a('partial'), status: 'failed' as const }]
+    const chat = makeChat(messages)
+    render(<ChatView threadId={9} chat={chat} />)
+    await userEvent.click(screen.getByRole('button', { name }))
+    expect(chat.continueMessage).toHaveBeenCalledWith(messages[1].id)
+  })
+
+  it('hides Continue on a complete reply', () => {
+    render(<ChatView threadId={9} chat={makeChat([u('q1'), a('done')])} />)
+    expect(screen.queryByRole('button', { name })).toBeNull()
+  })
+
   it('hides Continue on an interrupted reply that is not last', () => {
     render(<ChatView threadId={9} chat={makeChat([...interrupted(), u('q2')])} />)
     expect(screen.queryByRole('button', { name })).toBeNull()

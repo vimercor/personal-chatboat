@@ -194,7 +194,10 @@ export function MessageRow({
   const showEdit = isUser && canEdit === true && onEdit !== undefined
   const showFork = canFork === true && onFork !== undefined && !editing
   const showContinue =
-    !isUser && message.status === 'interrupted' && canContinue === true && onContinue !== undefined
+    !isUser &&
+    (message.status === 'interrupted' || message.status === 'failed') &&
+    canContinue === true &&
+    onContinue !== undefined
   const streaming = message.status === 'streaming'
   const shortTime = formatTime(message.created_at)
   const fullTime = formatFullTime(message.created_at)

@@ -402,14 +402,26 @@ describe('MessageRow continue', () => {
     expect(onContinue).toHaveBeenCalledOnce()
   })
 
-  it('hides Continue unless the row is an interrupted reply that can continue', () => {
+  it('renders Continue on a failed assistant row and calls onContinue', async () => {
+    const onContinue = vi.fn()
+    render(
+      <MessageRow message={msg({ status: 'failed' })} canRedo={false} canContinue onContinue={onContinue} />,
+    )
+    await userEvent.click(screen.getByRole('button', { name }))
+    expect(onContinue).toHaveBeenCalledOnce()
+  })
+
+  it('hides Continue unless the row is an interrupted or failed reply that can continue', () => {
     const onContinue = vi.fn()
     const cases = [
       <MessageRow message={msg()} canRedo={false} canContinue onContinue={onContinue} />,
       <MessageRow message={msg({ status: 'streaming' })} canRedo={false} canContinue onContinue={onContinue} />,
       <MessageRow message={msg({ role: 'user', status: 'interrupted' })} canRedo={false} canContinue onContinue={onContinue} />,
+      <MessageRow message={msg({ role: 'user', status: 'failed' })} canRedo={false} canContinue onContinue={onContinue} />,
       <MessageRow message={msg({ status: 'interrupted' })} canRedo={false} onContinue={onContinue} />,
       <MessageRow message={msg({ status: 'interrupted' })} canRedo={false} canContinue />,
+      <MessageRow message={msg({ status: 'failed' })} canRedo={false} onContinue={onContinue} />,
+      <MessageRow message={msg({ status: 'failed' })} canRedo={false} canContinue />,
     ]
     for (const element of cases) {
       const { unmount } = render(element)

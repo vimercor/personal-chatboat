@@ -2,13 +2,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderHook, act, waitFor, cleanup } from '@testing-library/react'
 import { useChat } from './useChat'
-import { streamChat, redo, continueMessage } from '../api/chat'
+import { streamChat, redo, continueMessage, editMessage } from '../api/chat'
 import { getMessages } from '../api/threads'
 import { abortRun, followRunEvents, getThreadRun, type ActiveRun } from '../api/runs'
 import {
   compactOpenCode,
   continueOpenCode,
   deleteOpenCodeMessage,
+  editOpenCode,
   getOpenCodeState,
   redoOpenCode,
   replyPermission,
@@ -144,7 +145,9 @@ beforeEach(() => {
   vi.mocked(streamChat).mockReset()
   vi.mocked(redo).mockReset()
   vi.mocked(continueMessage).mockReset()
+  vi.mocked(editMessage).mockReset()
   vi.mocked(continueOpenCode).mockReset()
+  vi.mocked(editOpenCode).mockReset()
   vi.mocked(replyPermission).mockReset()
   vi.mocked(replyForm).mockReset()
   vi.mocked(cancelForm).mockReset()
@@ -1014,7 +1017,7 @@ describe('useChat', () => {
     expect(result.current.messages.map((m) => m.content)).toEqual(['first block', 'second'])
   })
 
-  it('a run followed to its end is not reattached again', async () => {
+  it('a failed follow of an active run waits for Retry before reattaching', async () => {
     vi.mocked(getMessages).mockResolvedValue(STREAMING_ROWS)
     vi.mocked(getThreadRun).mockResolvedValue(activeRun())
     vi.mocked(followRunEvents).mockImplementation(() =>
@@ -1029,7 +1032,99 @@ describe('useChat', () => {
 
     expect(followRunEvents).toHaveBeenCalledTimes(1)
     expect(result.current.runId).toBeNull()
-    expect(result.current.messages[1].status).toBe('streaming')
+    expect(result.current.messages[1].status).toBe('interrupted')
+  })
+
+  it('retry after a failed follow reattaches to the active run and clears the error', async () => {
+    const completedRows = [
+      STREAMING_ROWS[0],
+      msg({ id: 12, content: 'Hello world', status: 'complete' }),
+    ]
+    vi.mocked(getMessages)
+      .mockResolvedValueOnce(STREAMING_ROWS) // mount load
+      .mockResolvedValueOnce(STREAMING_ROWS) // failed-follow reload
+      .mockResolvedValueOnce(STREAMING_ROWS) // retry reload → rejoin
+      .mockResolvedValue(completedRows) // completed-follow reload
+    vi.mocked(getThreadRun)
+      .mockResolvedValueOnce(activeRun()) // mount load
+      .mockResolvedValueOnce(activeRun()) // failed-follow reload
+      .mockResolvedValueOnce(activeRun()) // retry reload
+      .mockResolvedValue(null) // completed-follow reload
+    const manual = manualGen()
+    vi.mocked(followRunEvents)
+      .mockImplementationOnce(() =>
+        (async function* (): AsyncGenerator<ChatEvent> {
+          throw new Error('follow dropped')
+        })(),
+      )
+      .mockReturnValueOnce(manual.stream)
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.error).toBe('follow dropped'))
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+    expect(followRunEvents).toHaveBeenCalledTimes(1)
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.retry()
+    })
+    await waitFor(() => expect(followRunEvents).toHaveBeenCalledTimes(2))
+    expect(result.current.isStreaming).toBe(true)
+    expect(result.current.runId).toBe('r1')
+
+    await act(async () => {
+      manual.push({ type: 'RUN_STARTED', runId: 'r1' })
+      manual.push({ type: 'TEXT_MESSAGE_START', messageId: 12 })
+      manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 12, delta: 'Hello world' })
+      manual.push({ type: 'TEXT_MESSAGE_END', messageId: 12 })
+      manual.push({ type: 'RUN_FINISHED', runId: 'r1' })
+      manual.finish()
+      await pending
+    })
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+    expect(result.current.error).toBeNull()
+    expect(result.current.runId).toBeNull()
+    expect(result.current.messages[1]).toMatchObject({
+      status: 'complete',
+      content: 'Hello world',
+    })
+  })
+
+  it('retry after a failed follow reloads normally when the run has ended', async () => {
+    const endedRows = [
+      STREAMING_ROWS[0],
+      msg({ id: 12, content: 'Hel', status: 'interrupted' }),
+    ]
+    vi.mocked(getMessages)
+      .mockResolvedValueOnce(STREAMING_ROWS) // mount load
+      .mockResolvedValueOnce(STREAMING_ROWS) // failed-follow reload
+      .mockResolvedValueOnce(endedRows) // retry reload
+    vi.mocked(getThreadRun)
+      .mockResolvedValueOnce(activeRun()) // mount load
+      .mockResolvedValueOnce(activeRun()) // failed-follow reload
+      .mockResolvedValueOnce(null) // retry reload: run ended
+    vi.mocked(followRunEvents).mockImplementation(() =>
+      (async function* (): AsyncGenerator<ChatEvent> {
+        throw new Error('follow dropped')
+      })(),
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.error).toBe('follow dropped'))
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+    expect(result.current.messages[1].status).toBe('interrupted')
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(followRunEvents).toHaveBeenCalledTimes(1)
+    expect(result.current.error).toBeNull()
+    expect(result.current.isStreaming).toBe(false)
+    expect(result.current.messages[1]).toMatchObject({
+      status: 'interrupted',
+      content: 'Hel',
+    })
   })
 
   it('a dropped send stream reattaches to the still-running run', async () => {
@@ -1054,6 +1149,65 @@ describe('useChat', () => {
     expect(result.current.isStreaming).toBe(true)
     expect(result.current.runId).toBe('r1')
     expect(result.current.error).toBeNull()
+  })
+
+  it('a stream dropped before RUN_STARTED clears its error once reattached', async () => {
+    vi.mocked(streamChat).mockImplementation(() =>
+      (async function* (): AsyncGenerator<ChatEvent> {
+        throw new Error('network before start')
+      })(),
+    )
+    const manual = manualGen()
+    vi.mocked(followRunEvents).mockReturnValue(manual.stream)
+    let resolveReload!: (rows: Message[]) => void
+    const reloadRows = new Promise<Message[]>((resolve) => {
+      resolveReload = resolve
+    })
+    vi.mocked(getMessages)
+      .mockResolvedValueOnce(FINAL_MESSAGES) // mount load
+      .mockReturnValueOnce(reloadRows) // finalize reload after dropped send
+      .mockResolvedValue([
+        FINAL_MESSAGES[0],
+        msg({ id: 12, content: 'Hello world', status: 'complete' }),
+      ])
+    vi.mocked(getThreadRun)
+      .mockResolvedValueOnce(null) // mount load
+      .mockResolvedValueOnce(activeRun()) // finalize reload finds the active run
+      .mockResolvedValue(null) // completed-follow reload
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = result.current.send('hi there')
+    })
+    await waitFor(() => expect(result.current.error).toBe('network before start'))
+
+    await act(async () => {
+      resolveReload(STREAMING_ROWS)
+    })
+    await waitFor(() => expect(followRunEvents).toHaveBeenCalledTimes(1))
+    await act(async () => {
+      await pending
+    })
+    expect(result.current.error).toBeNull()
+    expect(result.current.isStreaming).toBe(true)
+    expect(result.current.runId).toBe('r1')
+
+    await act(async () => {
+      manual.push({ type: 'RUN_STARTED', runId: 'r1' })
+      manual.push({ type: 'TEXT_MESSAGE_START', messageId: 12 })
+      manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 12, delta: 'Hello world' })
+      manual.push({ type: 'TEXT_MESSAGE_END', messageId: 12 })
+      manual.push({ type: 'RUN_FINISHED', runId: 'r1' })
+      manual.finish()
+    })
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+    expect(result.current.error).toBeNull()
+    expect(result.current.messages[1]).toMatchObject({
+      status: 'complete',
+      content: 'Hello world',
+    })
   })
 
   it('stale streaming row without an active run becomes interrupted', async () => {
@@ -1443,6 +1597,36 @@ describe('useChat error retry', () => {
       ...FAILED_ROWS,
       msg({ id: 14, role: 'user', content: 'another' }),
     ])
+    const loads = vi.mocked(getMessages).mock.calls.length
+
+    await act(async () => {
+      await result.current.retry()
+    })
+
+    expect(redo).not.toHaveBeenCalled()
+    expect(getMessages).toHaveBeenCalledTimes(loads + 1)
+    expect(result.current.error).toBeNull()
+  })
+
+  it('failed edit on an interrupted tail reloads instead of redoing the older reply', async () => {
+    const rows = [
+      FAILED_ROWS[0],
+      msg({ id: 12, content: 'kept partial', status: 'interrupted' }),
+    ]
+    vi.mocked(getMessages).mockResolvedValue(rows)
+    vi.mocked(editMessage).mockImplementation(() =>
+      (async function* (): AsyncGenerator<ChatEvent> {
+        throw new Error('offline')
+      })(),
+    )
+    vi.mocked(redo).mockImplementation(() => gen(STREAM_OK))
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+
+    await act(async () => {
+      await result.current.editMessage(11, 'edited')
+    })
+    expect(result.current.error).toBe('offline')
     const loads = vi.mocked(getMessages).mock.calls.length
 
     await act(async () => {

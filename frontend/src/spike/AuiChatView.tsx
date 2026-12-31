@@ -448,16 +448,18 @@ function AuiMessage({
                 ↻ Redo
               </button>
             )}
-            {original.role === 'assistant' && original.status === 'interrupted' && canContinue && (
-              <button
-                type="button"
-                aria-label="Continue response"
-                className="msg-action"
-                onClick={() => void chat.continueMessage(original.id)}
-              >
-                Continue
-              </button>
-            )}
+            {original.role === 'assistant' &&
+              (original.status === 'interrupted' || original.status === 'failed') &&
+              canContinue && (
+                <button
+                  type="button"
+                  aria-label="Continue response"
+                  className="msg-action"
+                  onClick={() => void chat.continueMessage(original.id)}
+                >
+                  Continue
+                </button>
+              )}
             {canDelete && onDeleteMessage && (
               <button
                 type="button"
