@@ -504,6 +504,39 @@ describe('ChatView', () => {
     ).toBeTruthy()
   })
 
+  it('keeps the reading position when content above grows', () => {
+    const first = u('q1')
+    const reply = a('r1')
+    let growth = 0
+    const spy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const id = this.dataset.messageId
+        const scroller = this.closest<HTMLElement>('[data-testid="chat-scroll"]')
+        const top = id === String(reply.id) ? 200 + growth : 0
+        return { top: id ? top - (scroller?.scrollTop ?? 0) : 0 } as DOMRect
+      })
+    try {
+      const { rerender } = render(
+        <ChatView threadId={9} chat={makeChat([first, reply])} />,
+      )
+      const scroller = screen.getByTestId('chat-scroll')
+      setScrollMetrics(scroller, { scrollTop: 250 })
+      fireEvent.scroll(scroller)
+
+      growth = 120
+      rerender(
+        <ChatView
+          threadId={9}
+          chat={makeChat([first, { ...reply, content: 'r1 and more' }])}
+        />,
+      )
+      expect(scroller.scrollTop).toBe(370)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('re-pins to the bottom when the viewport resizes near the bottom', () => {
     const callbacks: ResizeObserverCallback[] = []
     class MockResizeObserver {

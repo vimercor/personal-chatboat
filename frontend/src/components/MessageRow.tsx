@@ -241,6 +241,7 @@ export function MessageRow({
     return (
       <div
         className="flex w-full max-w-[85%] flex-col gap-2 self-end rounded-[var(--radius-lg)] border border-[var(--edge)] bg-[var(--surface)] px-[var(--space-4)] py-[var(--space-2)]"
+        data-message-id={message.id}
         data-role={message.role}
         data-status="editing"
       >
@@ -296,6 +297,7 @@ export function MessageRow({
   return (
     <div
       className={'msg-row flex flex-col gap-1 group ' + (isUser ? 'items-end' : 'items-start')}
+      data-message-id={message.id}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={cancelLongPress}

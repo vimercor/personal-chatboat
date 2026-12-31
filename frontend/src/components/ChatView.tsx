@@ -21,7 +21,7 @@ import { MessageRow } from './MessageRow'
 import { ThinkingBlock } from './ThinkingBlock'
 import { Breadcrumb, type BreadcrumbItem } from './Breadcrumb'
 import { useInlineEdit } from '../hooks/useInlineEdit'
-import { prefersReducedMotion } from '../lib/reducedMotion'
+import { useStickyScroll } from '../hooks/useStickyScroll'
 import { dayKey, formatRelativeTime } from '../lib/dates'
 import { countLaterMessages, editNoticeText } from '../lib/editNotice'
 import {
@@ -117,14 +117,14 @@ export function ChatView({
   // the OpenCode revert API rather than local row manipulation.
   const isOpenCode = engine === 'opencode'
   const scrollRef = useRef<HTMLDivElement>(null)
-  const [isNearBottom, setIsNearBottom] = useState(true)
-  const isNearBottomRef = useRef(true)
+  const last = messages.at(-1)
+  const { isNearBottom, scrollToBottom } = useStickyScroll(
+    scrollRef,
+    threadId,
+    `${messages.length}:${last?.content.length ?? 0}:${last?.status ?? ''}`,
+  )
   const [announcement, setAnnouncement] = useState('')
   const wasStreaming = useRef(false)
-
-  useEffect(() => {
-    isNearBottomRef.current = isNearBottom
-  }, [isNearBottom])
 
   useEffect(() => {
     if (isStreaming) {
@@ -143,54 +143,6 @@ export function ChatView({
       )
     }
   }, [isStreaming, error, messages])
-
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const onScroll = () => {
-      setIsNearBottom(el.scrollHeight - el.scrollTop - el.clientHeight <= 80)
-    }
-    el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
-  }, [])
-
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el || !isNearBottom) return
-    if (typeof el.scrollTo === 'function') {
-      el.scrollTo({
-        top: el.scrollHeight,
-        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      })
-    }
-  }, [messages, isNearBottom])
-
-  // A window resize changes how many lines fit; stay pinned to the latest
-  // message only when the reader was already at the bottom.
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => {
-      if (!isNearBottomRef.current) return
-      if (typeof el.scrollTo === 'function') {
-        el.scrollTo({ top: el.scrollHeight, behavior: 'auto' })
-      }
-    })
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
-
-  function jumpToLatest() {
-    const el = scrollRef.current
-    if (!el) return
-    if (typeof el.scrollTo === 'function') {
-      el.scrollTo({
-        top: el.scrollHeight,
-        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-      })
-    }
-    setIsNearBottom(true)
-  }
 
   // Any user message is editable: the backend drops it and everything after
   // it, then re-runs with the new text. Rows before the last one show a notice.
@@ -378,7 +330,7 @@ export function ChatView({
             color: 'var(--ink)',
             boxShadow: '0 4px 12px var(--shadow)',
           }}
-          onClick={jumpToLatest}
+          onClick={scrollToBottom}
         >
           ↓ Jump to latest
         </button>

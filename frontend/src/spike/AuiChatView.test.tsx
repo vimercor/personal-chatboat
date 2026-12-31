@@ -240,7 +240,7 @@ describe('AuiChatView', () => {
     expect(screen.queryByRole('button', { name: 'Redo response' })).toBeNull()
   })
 
-  it('renders the chat-scroll viewport with a built-in jump-to-latest control', async () => {
+  it('renders the chat-scroll viewport with a jump-to-latest control', async () => {
     const original = HTMLElement.prototype.scrollTo
     const scrollTo = vi.fn(function (this: HTMLElement, options?: ScrollToOptions) {
       const top = options?.top ?? 0
@@ -269,28 +269,75 @@ describe('AuiChatView', () => {
         value: 0,
       })
 
-      // Loading messages triggers the viewport's initialize scroll-to-bottom.
+      // Loading messages scrolls a pinned reader to the bottom.
       rerender(
         <AuiChatView threadId={1} chat={mockChat({ messages: [first, reply] })} />,
       )
       await waitFor(() => expect(scrollTo).toHaveBeenCalled())
 
-      const jump = screen.getByRole('button', {
-        name: 'Jump to latest message',
-      }) as HTMLButtonElement
-      expect(jump.disabled).toBe(true)
+      const jumpName = { name: 'Jump to latest message' }
+      expect(screen.queryByRole('button', jumpName)).toBeNull()
 
-      // Scrolling away from the bottom enables the jump control.
+      // Scrolling away from the bottom shows the jump control.
       scroller.scrollTop = 0
       fireEvent.scroll(scroller)
-      await waitFor(() => expect(jump.disabled).toBe(false))
+      const jump = await screen.findByRole('button', jumpName)
 
       scrollTo.mockClear()
       fireEvent.click(jump)
       expect(scrollTo).toHaveBeenCalledWith(
         expect.objectContaining({ top: 1000 }),
       )
-      await waitFor(() => expect(jump.disabled).toBe(true))
+      await waitFor(() => expect(screen.queryByRole('button', jumpName)).toBeNull())
+    } finally {
+      HTMLElement.prototype.scrollTo = original
+    }
+  })
+
+  it('follows streamed content only while the reader is at the bottom', async () => {
+    const original = HTMLElement.prototype.scrollTo
+    const seen: string[] = []
+    const scrollTo = vi.fn(function (this: HTMLElement) {
+      seen.push(this.textContent ?? '')
+    })
+    HTMLElement.prototype.scrollTo = scrollTo as unknown as typeof original
+    try {
+      const row = (content: string): Message => ({
+        id: 2, thread_id: 1, role: 'assistant', content,
+        status: 'streaming', created_at: '2026-01-01T00:00:01Z',
+      })
+      const view = (content: string) => (
+        <AuiChatView
+          threadId={1}
+          chat={mockChat({ messages: [row(content)], isStreaming: true })}
+        />
+      )
+      const { rerender, container } = render(view('one'))
+      expect(container.querySelector('[data-message-id="2"]')).toBeTruthy()
+      const scroller = screen.getByTestId('chat-scroll')
+      Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 1000 })
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 })
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        writable: true,
+        value: 600,
+      })
+      fireEvent.scroll(scroller)
+
+      scrollTo.mockClear()
+      seen.length = 0
+      rerender(view('one two'))
+      // The last scroll must see the new row text, not the previous render's.
+      await waitFor(() => expect(seen.at(-1)).toContain('one two'))
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 1000, behavior: 'smooth' })
+
+      scroller.scrollTop = 0
+      fireEvent.scroll(scroller)
+      scrollTo.mockClear()
+      rerender(view('one two three'))
+      await waitFor(() => expect(screen.getByText('one two three')).toBeTruthy())
+      expect(scrollTo).not.toHaveBeenCalled()
+      expect(scroller.scrollTop).toBe(0)
     } finally {
       HTMLElement.prototype.scrollTo = original
     }

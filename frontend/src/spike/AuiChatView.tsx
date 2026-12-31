@@ -4,6 +4,7 @@ import {
   MessagePrimitive,
   ThreadPrimitive,
   groupPartByType,
+  useAuiState,
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type {
@@ -22,9 +23,9 @@ import {
   UsageLine,
 } from '../components/ChatView'
 import { useCopy } from '../hooks/useCopy'
+import { useStickyScroll } from '../hooks/useStickyScroll'
 import { dayKey } from '../lib/dates'
 import { countLaterMessages, editNoticeText } from '../lib/editNotice'
-import { prefersReducedMotion } from '../lib/reducedMotion'
 import { messageTiming } from '../lib/timing'
 import {
   ChainOfThought,
@@ -257,6 +258,7 @@ function AuiMessage({
         )
     return (
       <div
+        data-message-id={original.id}
         className="flex w-full max-w-[85%] flex-col gap-2 self-end rounded-[var(--radius-lg)] border px-[var(--space-4)] py-[var(--space-2)]"
         style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
       >
@@ -354,6 +356,7 @@ function AuiMessage({
     <MessagePrimitive.Root
       key={message.id}
       data-role={message.role}
+      data-message-id={original?.id}
       className={
         'msg-row group my-3 flex min-w-0 flex-col gap-1 ' +
         (isUser ? 'items-end' : 'items-start')
@@ -468,7 +471,64 @@ function AuiMessage({
   )
 }
 
+/**
+ * Jump-to-latest control that also drives the viewport's scrolling. It lives
+ * inside the runtime because rows reach the DOM a commit after `chat` changes.
+ */
+function StickyJump({ threadId, chat }: { threadId: number; chat: UseChatResult }) {
+  const scrollRef = useRef<HTMLElement | null>(null)
+  const rendered = useAuiState((s) => {
+    const parts = s.thread.messages.at(-1)?.content ?? []
+    const size = parts.reduce((total, part) => {
+      if (part.type === 'text' || part.type === 'reasoning') return total + part.text.length
+      return total + (part.type === 'tool-call' && part.result !== undefined ? 2 : 1)
+    }, 0)
+    return `${s.thread.messages.length}:${size}`
+  })
+  const last = chat.messages.at(-1)
+  const { isNearBottom, scrollToBottom } = useStickyScroll(
+    scrollRef,
+    threadId,
+    [
+      rendered,
+      chat.messages.length,
+      last?.content.length ?? 0,
+      last?.status ?? '',
+      chat.reasoning.length,
+      chat.compactionDraft.text.length,
+      chat.error ?? '',
+      chat.usage ? 'usage' : '',
+    ].join(':'),
+  )
+  return (
+    <div
+      ref={(node) => {
+        scrollRef.current = node?.parentElement ?? null
+      }}
+      className="pointer-events-none sticky bottom-[var(--space-4)] z-10 flex justify-end px-[var(--space-4)]"
+    >
+      {!isNearBottom && (
+        <button
+          type="button"
+          aria-label="Jump to latest message"
+          className="pointer-events-auto rounded-[var(--radius-lg)] border px-[var(--space-3)] py-[var(--space-1)] text-xs"
+          style={{
+            borderColor: 'var(--edge)',
+            backgroundColor: 'var(--surface)',
+            color: 'var(--ink)',
+            boxShadow: '0 4px 12px var(--shadow)',
+          }}
+          onClick={scrollToBottom}
+        >
+          ↓ Jump to latest
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function AuiChatView({
+  threadId,
   chat,
   agentName,
   threadTitle,
@@ -664,7 +724,9 @@ export function AuiChatView({
           }}
         >
           <ThreadPrimitive.Viewport
-            autoScroll
+            autoScroll={false}
+            scrollToBottomOnInitialize={false}
+            scrollToBottomOnThreadSwitch={false}
             data-testid="chat-scroll"
             className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
           >
@@ -755,21 +817,7 @@ export function AuiChatView({
                 />
               )}
             </div>
-            <div className="pointer-events-none sticky bottom-[var(--space-4)] z-10 flex justify-end px-[var(--space-4)]">
-              <ThreadPrimitive.ScrollToBottom
-                behavior={prefersReducedMotion() ? 'auto' : 'smooth'}
-                aria-label="Jump to latest message"
-                className="pointer-events-auto rounded-[var(--radius-lg)] border px-[var(--space-3)] py-[var(--space-1)] text-xs disabled:invisible"
-                style={{
-                  borderColor: 'var(--edge)',
-                  backgroundColor: 'var(--surface)',
-                  color: 'var(--ink)',
-                  boxShadow: '0 4px 12px var(--shadow)',
-                }}
-              >
-                ↓ Jump to latest
-              </ThreadPrimitive.ScrollToBottom>
-            </div>
+            <StickyJump threadId={threadId} chat={chat} />
           </ThreadPrimitive.Viewport>
         </ThreadPrimitive.Root>
       </AssistantRuntimeProvider>
