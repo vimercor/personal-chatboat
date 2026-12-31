@@ -148,3 +148,9 @@ class EnhanceResponse(BaseModel):
     """The rewritten text returned by the enhance endpoint."""
 
     text: str
+
+
+class SuggestionsResponse(BaseModel):
+    """Follow-up prompts suggested for a completed assistant turn."""
+
+    suggestions: list[str]

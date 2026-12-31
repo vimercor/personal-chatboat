@@ -21,6 +21,7 @@ from app.api.runs import router as runs_router
 from app.api.search import router as search_router
 from app.api.settings import router as settings_router
 from app.api.setup import router as setup_router
+from app.api.suggestions import router as suggestions_router
 from app.api.threads import router as threads_router
 from app.config import Settings
 from app.db import ensure_initialized, set_db_path
@@ -197,6 +198,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(export_router)
     app.include_router(chat_router)
     app.include_router(runs_router)
+    app.include_router(suggestions_router)
     app.include_router(opencode_router)
     from app.api.models import router as models_router
 
