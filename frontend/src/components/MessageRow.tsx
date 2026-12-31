@@ -160,12 +160,8 @@ function CopyAction({ content }: { content: string }) {
     <button
       type="button"
       aria-label={`Copy message: ${content.slice(0, 40)}`}
-      className={
-        'self-start text-xs transition-colors ' +
-        (copied
-          ? 'text-[var(--accent)]'
-          : 'text-[var(--ink-muted)] hover:text-[var(--accent)] focus-visible:text-[var(--accent)]')
-      }
+      className="msg-action text-xs transition-colors"
+      data-copied={copied}
       onClick={() => void copy(content)}
     >
       {copied ? '✓ Copied' : '📋 Copy'}
@@ -380,63 +376,66 @@ export function MessageRow({
       </div>
       <div
         className={
-          'flex items-center gap-[var(--space-2)] ' +
-          (isUser ? 'self-end' : 'self-start')
+          'flex flex-wrap items-center gap-[var(--space-2)] ' +
+          (isUser ? 'self-end justify-end' : 'self-start')
         }
       >
-        <CopyAction content={message.content} />
+        <div className="msg-actions flex flex-wrap items-center gap-[var(--space-2)] text-xs">
+          <CopyAction content={message.content} />
+          {showEdit && (
+            <button
+              type="button"
+              aria-label="Edit message"
+              className="msg-action text-xs transition-colors"
+              onClick={() => setEditing(true)}
+            >
+              ✏️ Edit
+            </button>
+          )}
+          {showFork && (
+            <button
+              type="button"
+              aria-label={`Fork conversation from here (${message.role} message)`}
+              title="Fork: new thread continuing from this point"
+              className="msg-action text-xs transition-colors"
+              onClick={onFork}
+            >
+              ⑂ Fork
+            </button>
+          )}
+          {showContinue && (
+            <button
+              type="button"
+              aria-label="Continue response"
+              onClick={onContinue}
+              className="msg-action text-xs transition-colors"
+            >
+              Continue
+            </button>
+          )}
+          {showRedo && (
+            <button
+              type="button"
+              aria-label="Redo response"
+              onClick={onRedo}
+              className="msg-action text-xs transition-colors"
+            >
+              ↻ Redo
+            </button>
+          )}
+        </div>
         {shortTime && (
           <time
             dateTime={message.created_at}
             title={fullTime ?? undefined}
-            className="text-xs"
+            // Assistant rows lead with the time so it doesn't float after hidden actions.
+            className={'text-xs' + (isUser ? '' : ' order-first')}
             style={{ color: 'var(--ink-faint)' }}
           >
             {shortTime}
           </time>
         )}
       </div>
-      {showEdit && (
-        <button
-          type="button"
-          aria-label="Edit message"
-          className="self-end text-xs text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:text-[var(--accent)]"
-          onClick={() => setEditing(true)}
-        >
-          ✏️ Edit
-        </button>
-      )}
-      {showFork && (
-        <button
-          type="button"
-          aria-label={`Fork conversation from here (${message.role} message)`}
-          title="Fork: new thread continuing from this point"
-          className="text-xs text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:text-[var(--accent)]"
-          onClick={onFork}
-        >
-          ⑂ Fork
-        </button>
-      )}
-      {showContinue && (
-        <button
-          type="button"
-          aria-label="Continue response"
-          onClick={onContinue}
-          className="text-xs text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:text-[var(--accent)]"
-        >
-          Continue
-        </button>
-      )}
-      {showRedo && (
-        <button
-          type="button"
-          aria-label="Redo response"
-          onClick={onRedo}
-          className="text-xs text-[var(--ink-muted)] transition-colors hover:text-[var(--accent)] focus-visible:text-[var(--accent)]"
-        >
-          ↻ Redo
-        </button>
-      )}
     </div>
   )
 }

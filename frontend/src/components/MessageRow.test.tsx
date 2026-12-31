@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { readFileSync } from 'node:fs'
 import { MessageRow } from './MessageRow'
 import type { Message } from '../types'
 
@@ -391,5 +392,60 @@ describe('MessageRow continue', () => {
       expect(screen.queryByRole('button', { name })).toBeNull()
       unmount()
     }
+  })
+})
+
+describe('MessageRow action hover grouping', () => {
+  function expectGrouped(name: string) {
+    const button = screen.getByRole('button', { name })
+    expect(button.classList.contains('msg-action')).toBe(true)
+    expect(button.closest('.msg-actions')).not.toBeNull()
+  }
+
+  it('groups user actions and keeps the time outside the action bar', () => {
+    render(
+      <MessageRow
+        message={msg({ role: 'user', content: 'hi' })}
+        canRedo={false}
+        canEdit
+        onEdit={vi.fn()}
+        canFork
+        onFork={vi.fn()}
+      />,
+    )
+    expectGrouped('Copy message: hi')
+    expectGrouped('Edit message')
+    expectGrouped('Fork conversation from here (user message)')
+    const time = document.querySelector('time') as HTMLElement
+    expect(time).not.toBeNull()
+    expect(time.closest('.msg-actions')).toBeNull()
+  })
+
+  it('groups assistant actions without hiding the menu trigger', () => {
+    render(
+      <MessageRow
+        message={msg({ status: 'interrupted' })}
+        canRedo
+        onRedo={vi.fn()}
+        canContinue
+        onContinue={vi.fn()}
+      />,
+    )
+    expectGrouped('Redo response')
+    expectGrouped('Continue response')
+    const trigger = screen.getByRole('button', { name: 'Message actions' })
+    expect(trigger.closest('.msg-actions')).toBeNull()
+  })
+
+  it('styles the action bar to reveal on hover, focus and touch', () => {
+    const css = readFileSync('src/index.css', 'utf8')
+    expect(css).toMatch(/\.msg-actions \{\s*opacity: 0;\s*transition: opacity 120ms ease;/)
+    expect(css).toMatch(
+      /\.msg-row:hover \.msg-actions,\s*\.msg-row:focus-within \.msg-actions,\s*\.msg-actions\[data-open='true'\],\s*\.msg-actions:focus-within \{\s*opacity: 1;/,
+    )
+    expect(css).toMatch(
+      /@media \(hover: none\), \(pointer: coarse\) \{\s*\.msg-actions \{\s*opacity: 1;/,
+    )
+    expect(css).toMatch(/prefers-reduced-motion[\s\S]*?\.msg-actions[^{}]*\{\s*transition: none;/)
   })
 })

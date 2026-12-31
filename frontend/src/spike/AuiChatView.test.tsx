@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import { AuiChatView, resolveReloadTarget } from './AuiChatView'
 import { enhancePrompt } from '../api/chat'
@@ -597,5 +597,52 @@ describe('AuiChatView empty thread', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start with: Explain a snippet' }))
     expect(onStarter).toHaveBeenCalledWith(STARTERS[0].prompt)
     expect(send).not.toHaveBeenCalled()
+  })
+})
+
+describe('AuiChatView message actions hover', () => {
+  const messages: Message[] = [
+    { id: 1, thread_id: 1, role: 'user', content: 'hello', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+    { id: 2, thread_id: 1, role: 'assistant', content: 'hi there', status: 'complete', created_at: '2026-01-01T00:00:01Z' },
+  ]
+
+  it('groups every action in a focusable hover-reveal action bar', () => {
+    const { container } = render(
+      <AuiChatView
+        threadId={1}
+        chat={mockChat({ messages })}
+        onReply={vi.fn()}
+        onForkThread={vi.fn()}
+        onDeleteMessage={vi.fn()}
+      />,
+    )
+    const bars = container.querySelectorAll('.msg-row .msg-actions')
+    expect(bars).toHaveLength(2)
+    const expected = [
+      ['Copy message: hello', 'Reply', 'Edit message', 'Fork conversation from here (user message)', 'Delete message'],
+      ['Copy message: hi there', 'Reply', 'Fork conversation from here (assistant message)', 'Redo response', 'Delete message'],
+    ]
+    expected.forEach((names, index) => {
+      const bar = within(bars[index] as HTMLElement)
+      for (const name of names) {
+        const button = bar.getByRole('button', { name })
+        expect(button.classList.contains('msg-action')).toBe(true)
+        expect(button.style.color).toBe('')
+        button.focus()
+        expect(document.activeElement).toBe(button)
+      }
+    })
+  })
+
+  it('puts the Continue action in the action bar too', () => {
+    render(
+      <AuiChatView
+        threadId={1}
+        chat={mockChat({ messages: [messages[0], { ...messages[1], status: 'interrupted' }] })}
+      />,
+    )
+    const button = screen.getByRole('button', { name: 'Continue response' })
+    expect(button.classList.contains('msg-action')).toBe(true)
+    expect(button.closest('.msg-actions')).not.toBeNull()
   })
 })

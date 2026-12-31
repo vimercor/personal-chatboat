@@ -168,8 +168,8 @@ function CopyAction({ content }: { content: string }) {
     <button
       type="button"
       aria-label={`Copy message: ${content.slice(0, 40)}`}
-      className="text-xs"
-      style={{ color: copied ? 'var(--accent)' : 'var(--ink-muted)' }}
+      className="msg-action text-xs"
+      data-copied={copied}
       onClick={() => void copy(content)}
     >
       {copied ? '✓ Copied' : '📋 Copy'}
@@ -366,12 +366,12 @@ function AuiMessage({
         </div>
       </div>
       {original && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="msg-actions flex flex-wrap items-center gap-[var(--space-2)] text-xs">
           <CopyAction content={original.content} />
           {onReply && !busy && original.content !== '' && (
             <button
               type="button"
-              style={{ color: 'var(--ink-muted)' }}
+              className="msg-action"
               onClick={() => onReply(original.content)}
             >
               Reply
@@ -381,7 +381,7 @@ function AuiMessage({
             <button
               type="button"
               aria-label="Edit message"
-              style={{ color: 'var(--ink-muted)' }}
+              className="msg-action"
               onClick={() => setEditing(true)}
             >
               ✏️ Edit
@@ -391,7 +391,7 @@ function AuiMessage({
             <button
               type="button"
               aria-label={`Fork conversation from here (${original.role} message)`}
-              style={{ color: 'var(--ink-muted)' }}
+              className="msg-action"
               onClick={() => void onForkThread(original.id)}
             >
               ⑂ Fork
@@ -401,7 +401,7 @@ function AuiMessage({
             <button
               type="button"
               aria-label="Redo response"
-              style={{ color: 'var(--ink-muted)' }}
+              className="msg-action"
               onClick={() => void chat.redoMessage(original.id)}
             >
               ↻ Redo
@@ -411,7 +411,7 @@ function AuiMessage({
             <button
               type="button"
               aria-label="Continue response"
-              style={{ color: 'var(--ink-muted)' }}
+              className="msg-action"
               onClick={() => void chat.continueMessage(original.id)}
             >
               Continue
@@ -421,7 +421,7 @@ function AuiMessage({
             <button
               type="button"
               aria-label="Delete message"
-              style={{ color: 'var(--ink-muted)' }}
+              className="msg-action"
               onClick={() => {
                 if (
                   window.confirm('Delete this message and everything after it?')
