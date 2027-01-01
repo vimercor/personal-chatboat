@@ -13,7 +13,11 @@ from typing import Any
 from app.models import Thread
 from app.providers import opencode
 from app.services import opencode_bus, opencode_state
-from app.services.chat import _finish_message, _insert_message, _update_message
+from app.services.chat import (
+    _finish_message,
+    _insert_message,
+    _StreamingMessageWriter,
+)
 from app.services.opencode_threads import (
     OpenCodeThreadNotFoundError,
     _model_ref,
@@ -322,6 +326,12 @@ async def stream_run(
     row_order: list[str] = []
     blocks: dict[str, str] = {}
     message_blocks: dict[str, list[str]] = {}
+    # One coalescing writer per local assistant row; content is rebuilt from
+    # ``blocks`` only when a flush is actually due.
+    writers: dict[int, _StreamingMessageWriter] = {}
+    # Last persisted payload per tool call id, so repeated running/terminal
+    # events never re-serialize or rewrite unchanged input/output JSON.
+    tool_call_state: dict[str, tuple[str, str, Any, Any, Any]] = {}
     # Tool names arrive in ``session.tool.input.started``; ``session.tool.called``
     # carries only the id. Keep the mapping so the card can be labelled.
     tool_names: dict[str, str] = {}
@@ -384,6 +394,51 @@ async def stream_run(
     def row_content(message_key: str) -> str:
         keys = message_blocks.get(message_key, [])
         return "\n\n".join(blocks[key] for key in keys if blocks.get(key))
+
+    def writer_for(row_id: int) -> _StreamingMessageWriter:
+        writer = writers.get(row_id)
+        if writer is None:
+            writer = _StreamingMessageWriter(conn, row_id)
+            writers[row_id] = writer
+        return writer
+
+    def persist_tool_call(
+        tool_id: str,
+        name: str,
+        status: str,
+        *,
+        input: Any = None,
+        output: Any = None,
+        error: Any = None,
+    ) -> None:
+        """Write a tool call only when its status or payload actually changes."""
+        previous = tool_call_state.get(tool_id)
+        if previous is not None:
+            prev_name, prev_status, prev_input, prev_output, prev_error = previous
+            next_input = prev_input if input is None else input
+            next_output = prev_output if output is None else output
+            next_error = prev_error if error is None else error
+            if (
+                name == prev_name
+                and status == prev_status
+                and next_input == prev_input
+                and next_output == prev_output
+                and next_error == prev_error
+            ):
+                return
+        else:
+            next_input, next_output, next_error = input, output, error
+        tool_call_state[tool_id] = (name, status, next_input, next_output, next_error)
+        opencode_state.upsert_tool_call(
+            conn,
+            thread_id,
+            tool_id,
+            name,
+            status,
+            input=input,
+            output=output,
+            error=error,
+        )
 
     def start_event(row_id: int) -> dict[str, Any]:
         return {
@@ -527,9 +582,7 @@ async def stream_run(
                     if not tool_id:
                         continue
                     name = tool_names.get(str(tool_id), "tool")
-                    opencode_state.upsert_tool_call(
-                        conn,
-                        thread_id,
+                    persist_tool_call(
                         str(tool_id),
                         name,
                         "running",
@@ -548,9 +601,7 @@ async def stream_run(
                     tool_id = data.get("id")
                     if not tool_id:
                         continue
-                    opencode_state.upsert_tool_call(
-                        conn,
-                        thread_id,
+                    persist_tool_call(
                         str(tool_id),
                         tool_names.get(str(tool_id), "tool"),
                         "success",
@@ -569,9 +620,7 @@ async def stream_run(
                     tool_id = data.get("id")
                     if not tool_id:
                         continue
-                    opencode_state.upsert_tool_call(
-                        conn,
-                        thread_id,
+                    persist_tool_call(
                         str(tool_id),
                         tool_names.get(str(tool_id), "tool"),
                         "failed",
@@ -704,7 +753,9 @@ async def stream_run(
                     if block_key not in message_blocks[message_key]:
                         message_blocks[message_key].append(block_key)
                     blocks[block_key] = blocks.get(block_key, "") + delta
-                    _update_message(conn, row_id, row_content(message_key), "streaming")
+                    writer_for(row_id).maybe_flush(
+                        lambda key=message_key: row_content(key)
+                    )
                     yield {
                         **base,
                         "type": "TEXT_MESSAGE_CONTENT",
@@ -730,13 +781,16 @@ async def stream_run(
                         message_blocks[message_key].append(block_key)
                     previous = blocks.get(block_key, "")
                     blocks[block_key] = text
-                    _update_message(conn, row_id, row_content(message_key), "streaming")
+                    new_content = row_content(message_key)
+                    writer_for(row_id).maybe_flush(
+                        new_content, status="streaming", force=True
+                    )
                     if text != previous:
                         yield {
                             **base,
                             "type": "TEXT_MESSAGE_REPLACE",
                             "messageId": row_id,
-                            "text": row_content(message_key),
+                            "text": new_content,
                         }
                     continue
 

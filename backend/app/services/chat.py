@@ -14,7 +14,7 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -370,6 +370,54 @@ def _update_message(conn: sqlite3.Connection, message_id: int, content: str, sta
     conn.commit()
 
 
+# In-flight streaming content is written to the row at most once per interval.
+# The terminal ``_finish_message`` write always persists the exact final content.
+STREAM_FLUSH_INTERVAL_SECONDS = 0.5
+_monotonic = time.monotonic
+
+
+class _StreamingMessageWriter:
+    """Coalesce intermediate streaming writes for one assistant message row.
+
+    The first flush writes immediately so live readers see text as soon as it
+    starts; subsequent flushes wait until at least *interval* has elapsed.
+    Passing a callable defers rebuilding derived content until a flush is due.
+    """
+
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        message_id: int,
+        *,
+        interval: float = STREAM_FLUSH_INTERVAL_SECONDS,
+        clock: Callable[[], float] | None = None,
+    ) -> None:
+        self._conn = conn
+        self._message_id = message_id
+        self._interval = interval
+        self._clock = clock or _monotonic
+        self._last_flush: float | None = None
+
+    def maybe_flush(
+        self,
+        content: str | Callable[[], str],
+        status: str = "streaming",
+        *,
+        force: bool = False,
+    ) -> bool:
+        now = self._clock()
+        if (
+            not force
+            and self._last_flush is not None
+            and now - self._last_flush < self._interval
+        ):
+            return False
+        text = content() if callable(content) else content
+        _update_message(self._conn, self._message_id, text, status)
+        self._last_flush = now
+        return True
+
+
 def _elapsed_ms(start: float | None, end: float | None) -> int | None:
     if start is None or end is None:
         return None
@@ -689,6 +737,7 @@ async def stream_run(
     }
 
     content = ""
+    writer = _StreamingMessageWriter(conn, message_id)
 
     def finish(status: str) -> dict[str, object]:
         return _finish_message(
@@ -736,7 +785,7 @@ async def stream_run(
                             first_token_mono = time.monotonic()
                         content += event.text
                         round_text += event.text
-                        _update_message(conn, message_id, content, "streaming")
+                        writer.maybe_flush(content)
                         yield {
                             **base,
                             "type": "TEXT_MESSAGE_CONTENT",
@@ -871,6 +920,7 @@ async def continue_run(
         (started_at, assistant_message_id),
     )
     conn.commit()
+    writer = _StreamingMessageWriter(conn, assistant_message_id)
 
     def finish(status: str) -> dict[str, object]:
         return _finish_message(
@@ -905,7 +955,7 @@ async def continue_run(
                 if first_token_mono is None:
                     first_token_mono = time.monotonic()
                 content += event.text
-                _update_message(conn, assistant_message_id, content, "streaming")
+                writer.maybe_flush(content)
                 yield {
                     **base,
                     "type": "TEXT_MESSAGE_CONTENT",

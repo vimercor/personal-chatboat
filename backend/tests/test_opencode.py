@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 import app.api.opencode as opencode_module
 import app.providers.opencode as opencode
+import app.services.chat as chat_service
 from app.config import Settings
 from app.db import get_db, init_db
 from app.main import create_app
@@ -4866,3 +4867,216 @@ def test_continue_unknown_thread_and_server_down(
         "SELECT COUNT(*) FROM messages WHERE thread_id = ?", (thread["id"],)
     ).fetchone()[0]
     assert count == 1
+
+
+def test_stream_run_coalesces_text_delta_writes(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    thread = _create_thread(client)
+    tokens = [f"t{i} " for i in range(200)]
+    events = [
+        {"type": "server.connected", "data": {}},
+        *[
+            _text_event("session.text.delta", "msg_1", 0, delta=token)
+            for token in tokens
+        ],
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    updates: list[str] = []
+    finishes: list[str] = []
+    original_update = chat_service._update_message
+    original_finish = opencode_chat._finish_message
+
+    def spy_update(conn_arg, message_id, content, status):
+        updates.append(content)
+        return original_update(conn_arg, message_id, content, status)
+
+    def spy_finish(conn_arg, message_id, content, status, **kwargs):
+        finishes.append(content)
+        return original_finish(conn_arg, message_id, content, status, **kwargs)
+
+    monkeypatch.setattr(chat_service, "_update_message", spy_update)
+    monkeypatch.setattr(opencode_chat, "_finish_message", spy_finish)
+    emitted = _collect_run(conn, thread["id"])
+
+    # One immediate first-token write plus the terminal finish, never per token.
+    assert len(updates) == 1
+    assert len(finishes) == 1
+    assert len(updates) + len(finishes) < len(tokens) // 10
+    assert [e["type"] for e in emitted].count("TEXT_MESSAGE_CONTENT") == len(tokens)
+    row = conn.execute(
+        "SELECT content, status FROM messages"
+        " WHERE thread_id = ? AND role = 'assistant'",
+        (thread["id"],),
+    ).fetchone()
+    assert row["status"] == "complete"
+    assert row["content"] == "".join(tokens)
+
+
+def test_stream_run_flushes_text_on_interval_while_streaming(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    thread = _create_thread(client)
+    clock = {"now": 100.0}
+    monkeypatch.setattr(
+        chat_service, "_monotonic", lambda: clock["now"], raising=False
+    )
+
+    class _TimedSubscribe:
+        """Yield events directly (no bus) so each event advances the fake clock."""
+
+        def __init__(self, items: list[tuple[float, dict]]) -> None:
+            self.items = items
+
+        async def __aenter__(self):
+            async def gen():
+                for at, event in self.items:
+                    clock["now"] = at
+                    yield event
+
+            return gen()
+
+        async def __aexit__(self, *args) -> bool:
+            return False
+
+    events = [
+        (100.0, {"type": "server.connected", "data": {}}),
+        (100.0, _text_event("session.text.delta", "msg_1", 0, delta="a")),
+        (100.1, _text_event("session.text.delta", "msg_1", 0, delta="b")),
+        (100.6, _text_event("session.text.delta", "msg_1", 0, delta="c")),
+        (100.7, {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}}),
+    ]
+    monkeypatch.setattr(
+        opencode_chat.opencode_bus,
+        "subscribe",
+        lambda session_id: _TimedSubscribe(events),
+    )
+
+    observed: list[tuple[str, str]] = []
+
+    async def exercise() -> None:
+        stream = opencode_chat.stream_run(conn, thread["id"], "hello")
+        try:
+            async for event in stream:
+                if event["type"] == "TEXT_MESSAGE_CONTENT":
+                    row = conn.execute(
+                        "SELECT content, status FROM messages WHERE id = ?",
+                        (event["messageId"],),
+                    ).fetchone()
+                    observed.append((row["content"], row["status"]))
+        finally:
+            await stream.aclose()
+
+    asyncio.run(exercise())
+
+    assert observed == [
+        ("a", "streaming"),
+        ("a", "streaming"),
+        ("abc", "streaming"),
+    ]
+    row = conn.execute(
+        "SELECT content, status FROM messages"
+        " WHERE thread_id = ? AND role = 'assistant'",
+        (thread["id"],),
+    ).fetchone()
+    assert (row["content"], row["status"]) == ("abc", "complete")
+
+
+def test_tool_call_events_coalesce_redundant_writes(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "session.tool.input.started",
+            "data": {"sessionID": "ses_test", "id": "call_1", "name": "shell"},
+        },
+        {
+            "type": "session.tool.called",
+            "data": {
+                "sessionID": "ses_test",
+                "id": "call_1",
+                "input": {"command": "echo hi"},
+            },
+        },
+        {
+            "type": "session.tool.called",
+            "data": {
+                "sessionID": "ses_test",
+                "id": "call_1",
+                "input": {"command": "echo hi"},
+            },
+        },
+        {
+            "type": "session.tool.called",
+            "data": {"sessionID": "ses_test", "id": "call_1"},
+        },
+        {
+            "type": "session.tool.success",
+            "data": {"sessionID": "ses_test", "id": "call_1", "content": "hi"},
+        },
+        {
+            "type": "session.tool.success",
+            "data": {"sessionID": "ses_test", "id": "call_1", "content": "hi"},
+        },
+        {
+            "type": "session.tool.input.started",
+            "data": {"sessionID": "ses_test", "id": "call_2", "name": "read"},
+        },
+        {
+            "type": "session.tool.called",
+            "data": {"sessionID": "ses_test", "id": "call_2", "input": {"path": "a"}},
+        },
+        {
+            "type": "session.tool.called",
+            "data": {"sessionID": "ses_test", "id": "call_2", "input": {"path": "a"}},
+        },
+        {
+            "type": "session.tool.failed",
+            "data": {"sessionID": "ses_test", "id": "call_2", "error": "boom"},
+        },
+        {
+            "type": "session.tool.failed",
+            "data": {"sessionID": "ses_test", "id": "call_2", "error": "boom"},
+        },
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    writes: list[tuple[str, str]] = []
+    original = opencode_state.upsert_tool_call
+
+    def spy(conn_arg, thread_id, tool_id, name, status, **kwargs):
+        writes.append((tool_id, status))
+        return original(conn_arg, thread_id, tool_id, name, status, **kwargs)
+
+    monkeypatch.setattr(opencode_state, "upsert_tool_call", spy)
+
+    _collect_run(conn, thread["id"])
+
+    assert writes == [
+        ("call_1", "running"),
+        ("call_1", "success"),
+        ("call_2", "running"),
+        ("call_2", "failed"),
+    ]
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert [
+        (call["id"], call["status"], call["input"], call["output"], call["error"])
+        for call in state["tool_calls"]
+    ] == [
+        ("call_1", "success", {"command": "echo hi"}, "hi", None),
+        ("call_2", "failed", {"path": "a"}, None, "boom"),
+    ]

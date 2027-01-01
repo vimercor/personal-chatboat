@@ -1153,3 +1153,109 @@ def test_aborted_run_persists_message_timing(
     assert assistant.status == "interrupted"
     assert assistant.finished_at is not None
     assert 0 <= assistant.first_token_ms <= assistant.duration_ms
+
+
+# --- Streaming write coalescing (R1) ---------------------------------------
+
+
+def test_stream_run_coalesces_streaming_database_writes(
+    conn: sqlite3.Connection, thread_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tokens = [f"t{i} " for i in range(200)]
+
+    async def many_tokens(
+        messages: list[dict[str, str]], model: str, **_kwargs: object
+    ) -> AsyncIterator[TextDelta]:
+        for token in tokens:
+            yield TextDelta(token)
+
+    _patch_stream(monkeypatch, many_tokens)
+    updates: list[str] = []
+    finishes: list[str] = []
+    original_update = chat._update_message
+    original_finish = chat._finish_message
+
+    def spy_update(conn_arg, message_id, content, status):
+        updates.append(content)
+        return original_update(conn_arg, message_id, content, status)
+
+    def spy_finish(conn_arg, message_id, content, status, **kwargs):
+        finishes.append(content)
+        return original_finish(conn_arg, message_id, content, status, **kwargs)
+
+    monkeypatch.setattr(chat, "_update_message", spy_update)
+    monkeypatch.setattr(chat, "_finish_message", spy_finish)
+    events = _collect(stream_run(conn, thread_id, "hi there"))
+
+    # One immediate first-token write plus the terminal finish, never per token.
+    assert len(updates) == 1
+    assert len(finishes) == 1
+    assert len(updates) + len(finishes) < len(tokens) // 10
+    assert [e["type"] for e in events].count("TEXT_MESSAGE_CONTENT") == len(tokens)
+    assistant = _assistant_row(conn, thread_id)
+    assert assistant.status == "complete"
+    assert assistant.content == "".join(tokens)
+
+
+def test_stream_run_flushes_on_interval_and_keeps_streaming_status(
+    conn: sqlite3.Connection, thread_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = {"now": 100.0}
+    monkeypatch.setattr(chat, "_monotonic", lambda: clock["now"], raising=False)
+
+    async def timed_tokens(
+        messages: list[dict[str, str]], model: str, **_kwargs: object
+    ) -> AsyncIterator[TextDelta]:
+        for at, token in [(100.0, "a"), (100.1, "b"), (100.6, "c"), (100.7, "d")]:
+            clock["now"] = at
+            yield TextDelta(token)
+
+    _patch_stream(monkeypatch, timed_tokens)
+    observed: list[tuple[str, str]] = []
+
+    async def run() -> None:
+        async for event in stream_run(conn, thread_id, "hi there"):
+            if event["type"] == "TEXT_MESSAGE_CONTENT":
+                row = _assistant_row(conn, thread_id)
+                observed.append((row.content, row.status))
+
+    asyncio.run(run())
+
+    # First token flushes immediately; the next token inside the interval does
+    # not; the token after the interval flushes everything so far.
+    assert observed == [
+        ("a", "streaming"),
+        ("a", "streaming"),
+        ("abc", "streaming"),
+        ("abc", "streaming"),
+    ]
+    assistant = _assistant_row(conn, thread_id)
+    assert (assistant.content, assistant.status) == ("abcd", "complete")
+
+
+def test_aborted_stream_persists_unflushed_partial(
+    conn: sqlite3.Connection, thread_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = {"now": 100.0}
+    monkeypatch.setattr(chat, "_monotonic", lambda: clock["now"], raising=False)
+
+    async def burst(
+        messages: list[dict[str, str]], model: str, **_kwargs: object
+    ) -> AsyncIterator[TextDelta]:
+        yield TextDelta("a")
+        yield TextDelta("b")
+        await asyncio.Event().wait()
+
+    _patch_stream(monkeypatch, burst)
+
+    async def run() -> None:
+        gen = stream_run(conn, thread_id, "hi there")
+        async for event in gen:
+            if event["type"] == "TEXT_MESSAGE_CONTENT" and event["delta"] == "b":
+                break
+        await gen.aclose()
+
+    asyncio.run(run())
+
+    assistant = _assistant_row(conn, thread_id)
+    assert (assistant.content, assistant.status) == ("ab", "interrupted")
