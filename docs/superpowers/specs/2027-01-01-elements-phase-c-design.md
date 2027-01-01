@@ -165,7 +165,7 @@ Frontend:
 
 ### C5 ChangesList — file-tree + churn
 
-Backend (`GET /api/opencode/threads/{thread_id}/git/status`):
+Backend (`GET /api/opencode/git/status?thread_id={thread_id}`):
 
 - Each file entry gains optional `additions?: number`, `deletions?: number`.
   Tracked files: parse `git diff --numstat HEAD --` (absent/null for binary);
