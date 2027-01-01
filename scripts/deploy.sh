@@ -25,7 +25,7 @@ DEPLOY_ENV="${XDG_CONFIG_HOME:-$HOME/.config}/personal-chatbot/deploy.env"
 # per-host deploy.env file.
 _override_names=()
 _override_values=()
-for _var in DEPLOY_UNITS DEPLOY_PORT DEPLOY_URL DEPLOY_OPENCODE_UNITS; do
+for _var in DEPLOY_UNITS DEPLOY_PORT DEPLOY_URL DEPLOY_OPENCODE_UNITS VERSION; do
   if [[ -v $_var ]]; then
     _override_names+=("$_var")
     _override_values+=("${!_var}")
@@ -82,6 +82,7 @@ EOF
 build_only=0
 restart_only=0
 dry_run=0
+deployed=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --build-only) build_only=1 ;;
@@ -179,6 +180,7 @@ if [ "$dry_run" -eq 0 ] && [ "$restart_only" -eq 0 ]; then
   sudo -v || die "sudo authentication failed; run this script from a terminal"
   info "installing $DEB"
   sudo apt-get install -y "$DEB"
+  deployed=1
 fi
 
 info "reloading user units"
@@ -246,7 +248,7 @@ if [ "$dry_run" -eq 1 ]; then
   exit 0
 fi
 
-if [ -n "${VERSION:-}" ]; then
+if [ "$deployed" -eq 1 ] && [ -n "${VERSION:-}" ]; then
   printf '\nDeployed personal-chatbot %s\n  local:  %s\n  public: %s\n' \
     "$VERSION" "$local_url" "$DEPLOY_URL"
 else

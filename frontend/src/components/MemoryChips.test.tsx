@@ -92,6 +92,27 @@ describe('MemoryChips', () => {
     expect(screen.getByRole('button', { name: '+2 more' })).toBeTruthy()
   })
 
+  it('gives remove and expand buttons a visible focus ring', () => {
+    const many: MemoryEntry[] = Array.from({ length: 7 }, (_, index) => ({
+      scope: 'agent',
+      file: 'MEMORY.md',
+      index,
+      text: `Entry ${index + 1}`,
+    }))
+    render(<MemoryChips entries={many} onRemove={vi.fn()} />)
+
+    const remove = screen.getByRole('button', {
+      name: 'Remove memory entry: Entry 1',
+    })
+    const toggle = screen.getByRole('button', { name: '+1 more' })
+    for (const button of [remove, toggle]) {
+      expect(button.className).toContain('focus-visible:outline-2')
+      expect(button.className).toContain('focus-visible:outline-offset-2')
+      expect(button.className).toContain('focus-visible:outline-[var(--accent)]')
+      expect(button.className).not.toContain('focus-visible:outline-none')
+    }
+  })
+
   it('calls onRemove with the clicked entry', async () => {
     const onRemove = vi.fn()
     const user = userEvent.setup()

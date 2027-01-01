@@ -56,7 +56,7 @@ export function MemoryChips({
             <button
               type="button"
               aria-label={`Remove memory entry: ${entry.text}`}
-              className="shrink-0 rounded-full px-[var(--space-1)] leading-none hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] focus-visible:outline-none"
+              className="shrink-0 rounded-full px-[var(--space-1)] leading-none hover:bg-[var(--danger-soft)] hover:text-[var(--danger)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
               style={{ color: 'var(--ink-muted)' }}
               onClick={() => void remove(entry)}
             >
@@ -70,7 +70,7 @@ export function MemoryChips({
           type="button"
           aria-expanded={expanded}
           aria-controls="memory-chip-list"
-          className="rounded-full px-[var(--space-2)] py-[var(--space-1)] text-xs hover:text-[var(--ink)] focus-visible:outline-none"
+          className="rounded-full px-[var(--space-2)] py-[var(--space-1)] text-xs hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
           style={{ color: 'var(--ink-muted)' }}
           onClick={() => setExpanded((open) => !open)}
         >
