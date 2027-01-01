@@ -29,18 +29,49 @@ Conn = Annotated[sqlite3.Connection, Depends(get_db)]
 # server must not hold the composer hostage to the long run timeout.
 _STATE_REMOTE_TIMEOUT_SECONDS = 5.0
 
-# Default state responses cap long string payloads so a thread with many large
-# tool outputs stays small. `?full=1` opts out; the per-call endpoint below
-# returns one untruncated payload on demand. Non-string payloads (dict/list
-# inputs, structured errors) are left unchanged.
-_STATE_PAYLOAD_CHARS = 2048
+# Default state responses cap long string payloads (recursively, since real
+# OpenCode input/output values are nested lists/dicts of content blocks) and
+# return only the most recent calls/subagents so a thread with many large tool
+# outputs stays small. `?full=1` opts out of both; the per-call endpoint below
+# returns one untruncated payload on demand. Additive totals let clients show
+# how many older rows were omitted.
+_STATE_PAYLOAD_CHARS = 512
+_STATE_MAX_PARENT_CALLS = 100
+_STATE_MAX_SUBAGENTS = 20
+_STATE_MAX_CHILD_CALLS = 20
+_STATE_MAX_DEPTH = 64
 _TRUNCATED_SUFFIX = "…"
 
 
-def _truncate_payload(value: Any) -> tuple[Any, bool]:
-    if not isinstance(value, str) or len(value) <= _STATE_PAYLOAD_CHARS:
+def _truncate_payload(value: Any, depth: int = 0) -> tuple[Any, bool]:
+    """Recursively bound string leaves without mutating stored values."""
+    if isinstance(value, str):
+        if len(value) <= _STATE_PAYLOAD_CHARS:
+            return value, False
+        return value[: _STATE_PAYLOAD_CHARS - 1] + _TRUNCATED_SUFFIX, True
+    if depth >= _STATE_MAX_DEPTH:
+        if isinstance(value, (dict, list)) and value:
+            return _TRUNCATED_SUFFIX, True
         return value, False
-    return value[: _STATE_PAYLOAD_CHARS - 1] + _TRUNCATED_SUFFIX, True
+    if isinstance(value, dict):
+        changed = False
+        bounded_dict: dict[Any, Any] = {}
+        for key, item in value.items():
+            bounded_item, cut = _truncate_payload(item, depth + 1)
+            if cut:
+                changed = True
+            bounded_dict[key] = bounded_item
+        return (bounded_dict if changed else value), changed
+    if isinstance(value, list):
+        changed = False
+        bounded_list: list[Any] = []
+        for item in value:
+            bounded_item, cut = _truncate_payload(item, depth + 1)
+            if cut:
+                changed = True
+            bounded_list.append(bounded_item)
+        return (bounded_list if changed else value), changed
+    return value, False
 
 
 def _bound_call(call: dict[str, Any]) -> dict[str, Any]:
@@ -58,13 +89,25 @@ def _bound_call(call: dict[str, Any]) -> dict[str, Any]:
     return bounded
 
 
-def _bound_subagents(subagents: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    bounded: list[dict[str, Any]] = []
-    for subagent in subagents:
+def _bound_subagents(
+    subagents: list[dict[str, Any]],
+    *,
+    max_subagents: int | None,
+    bound_calls: bool,
+) -> list[dict[str, Any]]:
+    selected = subagents[-max_subagents:] if max_subagents is not None else subagents
+    result: list[dict[str, Any]] = []
+    for subagent in selected:
         item = dict(subagent)
-        item["calls"] = [_bound_call(call) for call in subagent.get("calls") or []]
-        bounded.append(item)
-    return bounded
+        calls = subagent.get("calls") or []
+        item["callsTotal"] = len(calls)
+        if max_subagents is not None:
+            calls = calls[-_STATE_MAX_CHILD_CALLS:]
+        if bound_calls:
+            calls = [_bound_call(call) for call in calls]
+        item["calls"] = calls
+        result.append(item)
+    return result
 
 
 class ThreadRename(pydantic.BaseModel):
@@ -85,12 +128,15 @@ def list_threads(
     source: str | None = None,
     limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
     before_id: int | None = None,
+    before_created_at: str | None = None,
 ) -> list[Thread]:
     """List threads newest first, optionally filtered and paginated.
 
     Without ``limit``/``before_id`` the full list is returned (backward
-    compatible). ``limit`` caps the page size and ``before_id`` returns rows
-    older than that thread id.
+    compatible). ``limit`` caps the page size and the composite cursor
+    ``(before_created_at, before_id)`` returns rows older than that thread in
+    ``created_at DESC, id DESC`` order. When only ``before_id`` is supplied the
+    thread's timestamp is looked up, preserving the old id-only callers.
     """
     # `?source=` arrives as the empty string; treat it as no filter rather than
     # an unknown source.
@@ -101,7 +147,11 @@ def list_threads(
             detail=f"Unknown source {source!r}; expected one of: {allowed}.",
         )
     return threads_service.list_threads(
-        conn, source or None, limit=limit, before_id=before_id
+        conn,
+        source or None,
+        limit=limit,
+        before_id=before_id,
+        before_created_at=before_created_at,
     )
 
 
@@ -137,9 +187,11 @@ async def get_opencode_state(
 ) -> dict:
     """Persisted state plus the latest remote compaction for an OpenCode thread.
 
-    String payloads in tool calls and subagent calls are truncated to
-    ``_STATE_PAYLOAD_CHARS`` (with ``truncated: true`` on affected calls) by
-    default; pass ``?full=1`` for untruncated payloads.
+    By default string leaves in tool call/subagent call payloads are truncated
+    to ``_STATE_PAYLOAD_CHARS`` (with ``truncated: true`` on affected calls)
+    and only the most recent calls/subagents are returned, with additive
+    ``toolCallsTotal``/``subagentsTotal``/``callsTotal`` counts. Pass
+    ``?full=1`` for every untruncated/uncapped row.
     """
     mapping = opencode_threads_service.get_opencode_thread(conn, thread_id)
     if mapping is None:
@@ -185,12 +237,27 @@ async def get_opencode_state(
     context_compacted = bool(usage.get("compacted"))
     tool_calls = opencode_state.list_tool_calls(conn, thread_id)
     subagents = opencode_state.list_subagents(conn, thread_id)
+    tool_calls_total = len(tool_calls)
+    subagents_total = len(subagents)
     if not full:
-        tool_calls = [_bound_call(call) for call in tool_calls]
-        subagents = _bound_subagents(subagents)
+        tool_calls = [
+            _bound_call(call)
+            for call in tool_calls[-_STATE_MAX_PARENT_CALLS:]
+        ]
+        subagents = _bound_subagents(
+            subagents,
+            max_subagents=_STATE_MAX_SUBAGENTS,
+            bound_calls=True,
+        )
+    else:
+        subagents = _bound_subagents(
+            subagents, max_subagents=None, bound_calls=False
+        )
     return {
         "tool_calls": tool_calls,
+        "toolCallsTotal": tool_calls_total,
         "subagents": subagents,
+        "subagentsTotal": subagents_total,
         "permissions": opencode_state.list_permissions(conn, thread_id),
         "forms": opencode_state.list_forms(conn, thread_id),
         "usage": opencode_state.get_usage(conn, thread_id),

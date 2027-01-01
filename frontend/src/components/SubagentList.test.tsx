@@ -100,6 +100,20 @@ describe('SubagentList', () => {
     expect(within(interruptedCard).getByText(/interrupted · 0:08/)).toBeTruthy()
   })
 
+  it('test_card_mentions_hidden_older_calls_when_calls_total_is_larger', async () => {
+    const user = userEvent.setup()
+    const capped: SubagentRun = {
+      ...running,
+      status: 'success',
+      endedAt: 50_000,
+      callsTotal: 25,
+    }
+    render(<SubagentList subagents={[capped]} />)
+
+    await user.click(screen.getByText('general · List valid model IDs'))
+    expect(screen.getByText('Showing latest 2 of 25 tool calls')).toBeTruthy()
+  })
+
   it('test_expanding_a_card_shows_nested_tool_calls_and_payloads', async () => {
     const user = userEvent.setup()
     render(<SubagentList subagents={[running]} />)

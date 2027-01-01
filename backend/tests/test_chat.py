@@ -1173,6 +1173,7 @@ def test_rapid_runs_share_one_background_sweep_batch(
 
 def test_background_sweep_uses_and_closes_its_own_connection(
     conn: sqlite3.Connection,
+    db_path: Path,
     thread_id: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1209,9 +1210,76 @@ def test_background_sweep_uses_and_closes_its_own_connection(
     assert events[-1]["type"] == "RUN_FINISHED"
     assert len(created) == 1
     path, tracked = created[0]
-    assert path == chat.settings.database_path
+    assert path == db_path
     assert tracked.closed is True
     assert tracked._inner is not conn
+
+
+def test_sweeps_use_app_configured_database_and_data_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    custom_db = tmp_path / "custom" / "app.sqlite3"
+    custom_db.parent.mkdir()
+    custom_data = tmp_path / "custom-data"
+    custom_data.mkdir()
+    ensure_initialized(custom_db)
+    default_db = tmp_path / "default" / "app.sqlite3"
+    default_db.parent.mkdir()
+    default_data = tmp_path / "default-data"
+    monkeypatch.setattr(
+        chat,
+        "settings",
+        Settings(database_path=default_db, app_data_dir=default_data),
+    )
+
+    conn = sqlite3.connect(custom_db, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        cursor = conn.execute(
+            "INSERT INTO agents"
+            " (name, system_prompt, model, temperature, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            ("Writer", "Be terse.", "openai/gpt-4o", 0.7, _CREATED_AT, _CREATED_AT),
+        )
+        conn.commit()
+        thread_id = create_thread(conn, int(cursor.lastrowid)).id
+        mark_pending(conn, thread_id)
+        conn.commit()
+
+        app = create_app(
+            Settings(database_path=custom_db, app_data_dir=custom_data)
+        )
+        app.dependency_overrides[get_db] = lambda: conn
+        _patch_stream(monkeypatch, _ok_fake)
+        seen: dict[str, Path] = {}
+        done = threading.Event()
+        real_batch = chat._run_sweep_batch
+
+        async def spy_batch(database_path: Path, data_dir: Path) -> None:
+            seen["database_path"] = database_path
+            seen["data_dir"] = data_dir
+            await real_batch(database_path, data_dir)
+            done.set()
+
+        monkeypatch.setattr(chat, "_run_sweep_batch", spy_batch)
+        with TestClient(app) as client:
+            with client.stream(
+                "POST",
+                "/api/chat",
+                json={"thread_id": thread_id, "text": "hi there"},
+            ) as response:
+                assert response.status_code == 200
+                "".join(response.iter_text())
+            assert done.wait(5), "background sweep did not run"
+    finally:
+        conn.close()
+
+    assert seen == {
+        "database_path": custom_db,
+        "data_dir": custom_data,
+    }
+    assert not default_db.exists()
 
 
 # --- Message timing ----------------------------------------------------------

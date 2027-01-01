@@ -246,6 +246,21 @@ describe('subagentView', () => {
     }
   })
 
+  it('test_hydrate_subagents_preserves_calls_total_when_present', () => {
+    const persisted: PersistedSubagent = {
+      id: 'ses_capped',
+      agent: 'librarian',
+      title: 'Research',
+      model: '',
+      status: 'success',
+      started_at: '2026-01-01T00:00:05.000Z',
+      ended_at: '2026-01-01T00:00:09.000Z',
+      calls: [],
+      callsTotal: 25,
+    }
+    expect(hydrateSubagents([persisted])[0].callsTotal).toBe(25)
+  })
+
   it('test_current_run_subagents_keeps_only_the_latest_turn', () => {
     const message = (partial: Partial<Message>): Message => ({
       id: 1,

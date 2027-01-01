@@ -103,6 +103,10 @@ export interface OpenCodeState {
   permissions: PermissionRequest[]
   forms: FormRequest[]
   subagents?: PersistedSubagent[]
+  /** Total parent tool calls before the default recent-window cap. */
+  toolCallsTotal?: number
+  /** Total subagents before the default recent-window cap. */
+  subagentsTotal?: number
   usage?: Usage | null
   compaction?: Compaction | null
   /** Context tokens occupied by the latest assistant message, if known. */
@@ -328,6 +332,8 @@ export interface GitStatus {
   is_repo: boolean
   files: GitChangedFile[]
   truncated: boolean
+  /** True when the untracked-churn byte/file budget stopped counting early. */
+  churnTruncated?: boolean
 }
 
 export interface GitDiff {

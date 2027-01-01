@@ -82,12 +82,18 @@ async def run_chat(
     except ThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
+    settings = request.app.state.settings
     return await _start(
         request,
         conn,
         body.thread_id,
         lambda own, run_id: chat_service.stream_run(
-            own, body.thread_id, body.text, run_id=run_id
+            own,
+            body.thread_id,
+            body.text,
+            run_id=run_id,
+            data_dir=settings.app_data_dir,
+            database_path=settings.database_path,
         ),
     )
 
@@ -103,12 +109,18 @@ async def redo_reply(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    settings = request.app.state.settings
     return await _start(
         request,
         conn,
         body.thread_id,
         lambda own, run_id: chat_service.regenerate(
-            own, body.thread_id, assistant_message_id, run_id=run_id
+            own,
+            body.thread_id,
+            assistant_message_id,
+            run_id=run_id,
+            data_dir=settings.app_data_dir,
+            database_path=settings.database_path,
         ),
     )
 
@@ -128,12 +140,18 @@ async def continue_reply(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    settings = request.app.state.settings
     return await _start(
         request,
         conn,
         body.thread_id,
         lambda own, run_id: chat_service.continue_run(
-            own, body.thread_id, assistant_message_id, run_id=run_id
+            own,
+            body.thread_id,
+            assistant_message_id,
+            run_id=run_id,
+            data_dir=settings.app_data_dir,
+            database_path=settings.database_path,
         ),
     )
 
@@ -172,11 +190,18 @@ async def edit_message(
     except ThreadNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
+    settings = request.app.state.settings
     return await _start(
         request,
         conn,
         body.thread_id,
         lambda own, run_id: chat_service.edit_and_regenerate(
-            own, body.thread_id, message_id, body.content, run_id=run_id
+            own,
+            body.thread_id,
+            message_id,
+            body.content,
+            run_id=run_id,
+            data_dir=settings.app_data_dir,
+            database_path=settings.database_path,
         ),
     )

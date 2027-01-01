@@ -38,22 +38,6 @@ def fake_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(openrouter, "complete", _fake_complete)
 
 
-@pytest.fixture(scope="session")
-def _sweep_isolation_db(tmp_path_factory: pytest.TempPathFactory):
-    return tmp_path_factory.mktemp("sweeps") / "sweeps.sqlite3"
-
-
-@pytest.fixture(autouse=True)
-def isolate_sweep_database(
-    monkeypatch: pytest.MonkeyPatch, _sweep_isolation_db
-) -> None:
-    """Keep background sweeps from opening the developer's default database."""
-    import app.services.chat as chat
-    from app.config import Settings
-
-    monkeypatch.setattr(chat, "settings", Settings(database_path=_sweep_isolation_db))
-
-
 @pytest.fixture(autouse=True)
 def isolate_legacy_database(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stop tests from adopting the checkout's real ``backend/app.sqlite3``.

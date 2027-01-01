@@ -2164,6 +2164,7 @@ def test_git_status_lists_changes(client, calls, repo, monkeypatch) -> None:
         {"path": "gone.txt", "status": "D", "additions": 0, "deletions": 1},
         {"path": "new.txt", "status": "U", "additions": 1, "deletions": 0},
     ]
+    assert body["churnTruncated"] is False
 
 
 def test_git_status_reports_current_branch(
@@ -2491,6 +2492,51 @@ def test_git_status_untracked_churn_budget_bounds_reads(
     assert len(read) == 3
     assert sum(1 for item in untracked.values() if "additions" in item) == 3
     assert all(item["status"] == "U" for item in untracked.values())
+    assert body["churnTruncated"] is True
+
+
+def test_git_status_untracked_churn_file_cap_reports_truncation(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    monkeypatch.setattr(opencode_module, "_MAX_UNTRACKED_CHURN_FILES", 2)
+    for index in range(4):
+        (repo / f"u{index}.txt").write_text("line\n")
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+
+    untracked = [item for item in body["files"] if item["status"] == "U"]
+    assert len(untracked) == 4
+    assert sum(1 for item in untracked if "additions" in item) == 2
+    assert body["churnTruncated"] is True
+
+
+def test_git_status_cache_evicts_least_recently_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(opencode_module, "_GIT_STATUS_CACHE_MAX_ENTRIES", 2)
+    workspaces = []
+    for name in ("a", "b", "c"):
+        workspace = tmp_path / name
+        workspace.mkdir()
+        workspaces.append(workspace)
+
+    opencode_module._remember_git_status(workspaces[0], None, {"workspace": "a"})
+    opencode_module._remember_git_status(workspaces[1], None, {"workspace": "b"})
+    # Touch the oldest entry so it becomes the most recently used.
+    assert opencode_module._cached_git_status(workspaces[0]) == {"workspace": "a"}
+    opencode_module._remember_git_status(workspaces[2], None, {"workspace": "c"})
+
+    assert set(opencode_module._git_status_cache) == {
+        str(workspaces[0]),
+        str(workspaces[2]),
+    }
 
 
 def test_git_status_cache_serves_repeat_and_refresh_bypasses(
@@ -4046,6 +4092,76 @@ def test_subagent_events_stream_and_do_not_end_the_parent_run(
     # Child tool calls are live-only and never persisted.
     state = client.get(f"/api/threads/{thread['id']}/opencode").json()
     assert state["tool_calls"] == []
+
+
+def test_child_tool_call_duplicates_are_coalesced(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "session.created",
+            "data": {
+                "sessionID": "ses_child",
+                "parentID": "ses_test",
+                "agent": "librarian",
+                "title": "Probe",
+            },
+        },
+        {
+            "type": "session.tool.input.started",
+            "data": {"sessionID": "ses_child", "id": "c1", "name": "read"},
+        },
+        {
+            "type": "session.tool.called",
+            "data": {"sessionID": "ses_child", "id": "c1", "input": {"path": "a.ts"}},
+        },
+        {
+            "type": "session.tool.called",
+            "data": {"sessionID": "ses_child", "id": "c1", "input": {"path": "a.ts"}},
+        },
+        {
+            "type": "session.tool.success",
+            "data": {"sessionID": "ses_child", "id": "c1", "content": "ok"},
+        },
+        {
+            "type": "session.tool.success",
+            "data": {"sessionID": "ses_child", "id": "c1", "content": "ok"},
+        },
+        {"type": "session.idle", "data": {"sessionID": "ses_child"}},
+        {"type": "session.idle", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+    original = opencode_state.upsert_subagent_tool
+    writes: list[dict] = []
+
+    def spy_upsert(conn_arg, thread_id, child_id, call):
+        writes.append(dict(call))
+        return original(conn_arg, thread_id, child_id, call)
+
+    monkeypatch.setattr(opencode_state, "upsert_subagent_tool", spy_upsert)
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        response.read()
+
+    assert [call["status"] for call in writes] == ["running", "success"]
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert state["subagents"][0]["calls"] == [
+        {
+            "id": "c1",
+            "name": "read",
+            "status": "success",
+            "input": {"path": "a.ts"},
+            "output": "ok",
+            "error": None,
+        }
+    ]
 
 
 def _sse_events(body: str) -> list[tuple[str, dict]]:
@@ -5628,7 +5744,7 @@ def test_state_bounds_long_payloads_with_full_opt_out_and_call_endpoint(
     state = client.get(f"/api/threads/{thread['id']}/opencode").json()
     parent = {call["id"]: call for call in state["tool_calls"]}
     assert parent["parent1"]["truncated"] is True
-    assert len(parent["parent1"]["output"]) == 2048
+    assert len(parent["parent1"]["output"]) == 512
     assert parent["parent1"]["output"].endswith("…")
     assert parent["parent1"]["input"] == {"command": "echo hi"}
     assert "truncated" not in parent["parent2"]
@@ -5639,8 +5755,8 @@ def test_state_bounds_long_payloads_with_full_opt_out_and_call_endpoint(
     [subagent] = state["subagents"]
     child = {call["id"]: call for call in subagent["calls"]}
     assert child["c1"]["truncated"] is True
-    assert len(child["c1"]["input"]) == 2048
-    assert len(child["c1"]["output"]) == 2048
+    assert len(child["c1"]["input"]) == 512
+    assert len(child["c1"]["output"]) == 512
     assert "truncated" not in child["c2"]
     assert child["c2"]["input"] == {"pattern": "x"}
 
@@ -5769,6 +5885,60 @@ def test_stream_run_fails_cleanly_when_event_bus_subscriber_overflows(
     assert row["status"] == "failed"
 
 
+def test_stream_run_overflow_before_text_persists_failed_assistant_row(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import opencode_bus
+
+    thread = _create_thread(client)
+    monkeypatch.setattr(opencode_bus, "MAX_SUBSCRIBER_EVENTS", 100)
+    monkeypatch.setattr(opencode_bus, "MAX_SUBSCRIBER_BYTES", 1)
+    queue = _install_bus_stream(monkeypatch)
+
+    async def scenario() -> list[dict]:
+        stream = opencode_chat.stream_run(conn, thread["id"], "hello")
+        events = [await anext(stream)]
+        assert events[0]["type"] == "RUN_STARTED"
+        pending = asyncio.create_task(anext(stream))
+        bus = opencode_bus._bus()
+        for _ in range(100):
+            if bus._subscribers:
+                break
+            await asyncio.sleep(0)
+        assert bus._subscribers
+        queue.put_nowait(
+            {
+                "type": "session.tool.called",
+                "data": {
+                    "sessionID": "ses_test",
+                    "id": "tool_1",
+                    "input": {"command": "echo hi"},
+                },
+            }
+        )
+        for _ in range(10):
+            await asyncio.sleep(0)
+        events.append(await asyncio.wait_for(pending, timeout=2))
+        while True:
+            try:
+                events.append(await asyncio.wait_for(anext(stream), timeout=2))
+            except StopAsyncIteration:
+                break
+        return events
+
+    events = asyncio.run(scenario())
+    assert events[-1]["type"] == "RUN_ERROR"
+    assert "overflow" in events[-1]["message"].lower()
+    rows = client.get(f"/api/threads/{thread['id']}/messages").json()
+    assert [(row["role"], row["status"]) for row in rows] == [
+        ("user", "complete"),
+        ("assistant", "failed"),
+    ]
+
+
 def test_state_response_is_bounded_for_many_large_calls(
     client: TestClient, conn: sqlite3.Connection, calls: dict
 ) -> None:
@@ -5808,10 +5978,140 @@ def test_state_response_is_bounded_for_many_large_calls(
     assert default_bytes < 600_000
     assert default_bytes < full_bytes // 3
     assert all(
-        len(call["output"]) <= 2048
+        len(call["output"]) <= 512
         for call in default_response.json()["tool_calls"]
     )
     assert all(
-        len(call["output"]) <= 2048
+        len(call["output"]) <= 512
         for call in default_response.json()["subagents"][0]["calls"]
     )
+
+
+def test_state_default_response_bounds_realistic_nested_payloads_and_caps(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    thread_id = thread["id"]
+    stamp = "2026-01-01T00:00:00+00:00"
+    parent_rows = []
+    for index in range(672):
+        nested_input = {
+            "command": f"echo {index}",
+            "blocks": [
+                {"type": "text", "text": f"parent {index} " + "p" * 2048},
+                {
+                    "type": "tool_result",
+                    "content": [{"type": "text", "text": "q" * 1024}],
+                },
+            ],
+        }
+        output = [
+            {"type": "text", "text": f"out {index} " + "o" * 2048},
+        ]
+        parent_rows.append(
+            (
+                thread_id,
+                f"p{index}",
+                "shell",
+                "success",
+                json.dumps(nested_input),
+                json.dumps(output),
+                None,
+                stamp,
+                stamp,
+            )
+        )
+    conn.executemany(
+        "INSERT INTO opencode_tool_calls"
+        " (thread_id, tool_call_id, name, status, input, output, error,"
+        "  created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        parent_rows,
+    )
+
+    total_children = 1142
+    per_subagent = [total_children // 23 + (1 if i < total_children % 23 else 0) for i in range(23)]
+    child_rows = []
+    child_index = 0
+    for sub_index, count in enumerate(per_subagent):
+        child_id = f"ses_child_{sub_index}"
+        conn.execute(
+            "INSERT INTO opencode_subagents"
+            " (thread_id, child_session_id, agent, title, model, status, calls,"
+            "  started_at, ended_at, updated_at)"
+            " VALUES (?, ?, 'general', ?, '', 'success', '[]', ?, ?, ?)",
+            (thread_id, child_id, f"Task {sub_index}", stamp, stamp, stamp),
+        )
+        for _ in range(count):
+            output = [
+                {"type": "text", "text": f"child {child_index} " + "c" * 2048}
+            ]
+            child_rows.append(
+                (
+                    thread_id,
+                    child_id,
+                    f"c{child_index}",
+                    "read",
+                    "success",
+                    json.dumps({"blocks": [{"type": "text", "text": "in" * 300}]}),
+                    json.dumps(output),
+                    None,
+                    stamp,
+                    stamp,
+                )
+            )
+            child_index += 1
+    conn.executemany(
+        "INSERT INTO opencode_subagent_tool_calls"
+        " (thread_id, child_session_id, tool_call_id, name, status, input,"
+        "  output, error, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        child_rows,
+    )
+    conn.commit()
+
+    default_response = client.get(f"/api/threads/{thread_id}/opencode")
+    full_response = client.get(f"/api/threads/{thread_id}/opencode?full=1")
+    default_bytes = len(default_response.content)
+    full_bytes = len(full_response.content)
+
+    assert full_bytes > 5_000_000
+    assert default_bytes < 1_000_000
+    assert default_bytes < full_bytes // 5
+    state = default_response.json()
+    assert state["toolCallsTotal"] == 672
+    assert len(state["tool_calls"]) == 100
+    assert state["tool_calls"][-1]["id"] == "p671"
+    assert state["subagentsTotal"] == 23
+    assert len(state["subagents"]) == 20
+    assert [item["id"] for item in state["subagents"][0:1]] == ["ses_child_3"]
+    for subagent in state["subagents"]:
+        assert subagent["callsTotal"] >= 49
+        assert len(subagent["calls"]) == 20
+        for call in subagent["calls"]:
+            assert call["truncated"] is True
+            assert len(call["output"][0]["text"]) == 512
+            assert call["output"][0]["text"].endswith("…")
+            assert len(call["input"]["blocks"][0]["text"]) == 512
+    parent_call = state["tool_calls"][-1]
+    assert parent_call["truncated"] is True
+    assert parent_call["input"]["command"] == "echo 671"
+    assert len(parent_call["input"]["blocks"][0]["text"]) == 512
+    assert len(parent_call["input"]["blocks"][1]["content"][0]["text"]) == 512
+    assert len(parent_call["output"][0]["text"]) == 512
+
+    full = full_response.json()
+    assert full["toolCallsTotal"] == 672
+    assert len(full["tool_calls"]) == 672
+    assert full["subagentsTotal"] == 23
+    assert len(full["subagents"]) == 23
+    assert sum(len(item["calls"]) for item in full["subagents"]) == 1142
+    assert all(item["callsTotal"] == len(item["calls"]) for item in full["subagents"])
+    assert "truncated" not in full["tool_calls"][0]
+    assert len(full["tool_calls"][0]["input"]["blocks"][0]["text"]) == 2048 + len("parent 0 ")
+
+    on_demand = client.get(
+        f"/api/threads/{thread_id}/opencode/call", params={"call_id": "p0"}
+    ).json()
+    assert on_demand["input"]["blocks"][0]["text"].endswith("p" * 64)
+    assert len(on_demand["input"]["blocks"][0]["text"]) == 2048 + len("parent 0 ")

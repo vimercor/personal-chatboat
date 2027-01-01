@@ -55,6 +55,7 @@ export function hydrateSubagents(persisted: PersistedSubagent[]): SubagentRun[] 
       startedAt: Number.isFinite(started) ? started : Date.now(),
       endedAt: ended === undefined || Number.isFinite(ended) ? ended : undefined,
       calls: item.calls ?? [],
+      ...(item.callsTotal !== undefined ? { callsTotal: item.callsTotal } : {}),
     }
   })
 }

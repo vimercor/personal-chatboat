@@ -8,6 +8,7 @@ import asyncio
 import logging
 import sqlite3
 import uuid
+from bisect import bisect_left, bisect_right
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field
@@ -64,6 +65,9 @@ class Run:
     started_at: str = field(default_factory=_utc_now)
     finished_at: str | None = None
     events: list[dict] = field(default_factory=list)
+    # Parallel strictly-increasing sequence numbers for ``events`` so replay
+    # lookups are O(log N) instead of rescanning the whole buffer per wake.
+    event_seqs: list[int] = field(default_factory=list)
     task: asyncio.Task | None = None
     aborted: bool = False
     # True once no more events can arrive; a terminal status may come earlier.
@@ -122,6 +126,7 @@ class RunManager:
                     if is_terminal:
                         # Terminal events are always retained, even past a cap.
                         run.events.append(payload)
+                        run.event_seqs.append(seq)
                         run.event_bytes += _event_bytes(payload)
                     elif not run.truncated:
                         size = _event_bytes(payload)
@@ -141,6 +146,7 @@ class RunManager:
                             )
                         else:
                             run.events.append(payload)
+                            run.event_seqs.append(seq)
                             run.event_bytes += size
                     status = run.terminal_events.get(event.get("type"))
                     # The first terminal event wins.
@@ -171,21 +177,24 @@ class RunManager:
         The marker takes the first dropped event's sequence number and sits
         between the retained prefix and any terminal events, so yielded seqs
         stay strictly increasing and the client cursor advances past the gap.
+        ``event_seqs`` mirrors the strictly increasing seqs in ``events``;
+        bisect starts the slice at the cursor so live subscribers do O(new
+        events) work per wake instead of scanning the buffer from index 0.
         """
+        events = run.events
+        seqs = run.event_seqs
         if (
             run.truncated
             and run.truncated_seq is not None
             and cursor < run.truncated_seq
         ):
-            prefix = [
-                event
-                for event in run.events
-                if cursor < event["seq"] < run.truncated_seq
+            prefix = events[
+                bisect_right(seqs, cursor) : bisect_left(seqs, run.truncated_seq)
             ]
-            rest = [event for event in run.events if event["seq"] > run.truncated_seq]
+            rest = events[bisect_right(seqs, run.truncated_seq) :]
             marker = {"type": "RUN_TRUNCATED", "seq": run.truncated_seq}
             return [*prefix, marker, *rest]
-        return [event for event in run.events if event["seq"] > cursor]
+        return events[bisect_right(seqs, cursor) :]
 
     async def subscribe(self, run_id: str, after: int = 0) -> AsyncIterator[dict]:
         run = self._require(run_id)

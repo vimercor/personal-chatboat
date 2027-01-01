@@ -3,7 +3,7 @@
 import logging
 import sqlite3
 import tempfile
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Annotated
 
@@ -23,14 +23,42 @@ Conn = Annotated[sqlite3.Connection, Depends(get_db)]
 _STREAM_CHUNK_BYTES = 64 * 1024
 
 
-def _iter_file(path: Path) -> Iterator[bytes]:
+def _cleanup(path: Path) -> None:
+    """Remove a temp file, never letting cleanup mask a stream error."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        log.warning("could not remove export temp file %s", path, exc_info=True)
+
+
+async def _iter_file(path: Path) -> AsyncIterator[bytes]:
     """Yield *path* in chunks and remove it when the stream ends or is closed."""
     try:
         with path.open("rb") as handle:
             while chunk := handle.read(_STREAM_CHUNK_BYTES):
                 yield chunk
     finally:
-        path.unlink(missing_ok=True)
+        _cleanup(path)
+
+
+class _CleaningStreamingResponse(StreamingResponse):
+    """StreamingResponse that always removes its temp file.
+
+    Starlette skips background tasks when a client disconnects under ASGI
+    spec 2.4 (or when the send/call is cancelled), so cleanup lives in a
+    ``finally`` around the whole response call in addition to the background
+    task backup.
+    """
+
+    def __init__(self, content: AsyncIterator[bytes], *, cleanup_path: Path, **kwargs):
+        super().__init__(content, **kwargs)
+        self._cleanup_path = cleanup_path
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            _cleanup(self._cleanup_path)
 
 
 @router.get("/export")
@@ -55,7 +83,7 @@ def export_state(conn: Conn, request: Request) -> StreamingResponse:
             export.write_export(conn, data_dir, tmp)
     except (OSError, sqlite3.Error) as exc:
         if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+            _cleanup(tmp_path)
         log.exception("export failed")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -63,16 +91,17 @@ def export_state(conn: Conn, request: Request) -> StreamingResponse:
         ) from exc
     except BaseException:
         if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
+            _cleanup(tmp_path)
         raise
     assert tmp_path is not None
-    return StreamingResponse(
+    return _CleaningStreamingResponse(
         _iter_file(tmp_path),
+        cleanup_path=tmp_path,
         media_type="application/zip",
         headers={
             "Content-Disposition": (
                 f'attachment; filename="{export.export_filename()}"'
             )
         },
-        background=BackgroundTask(tmp_path.unlink, missing_ok=True),
+        background=BackgroundTask(_cleanup, tmp_path),
     )

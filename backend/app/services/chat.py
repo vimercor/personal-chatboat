@@ -76,6 +76,41 @@ async def _run_sweep_batch(database_path: Path, data_dir: Path) -> None:
             conn.close()
 
 
+def _connection_database_path(conn: sqlite3.Connection) -> Path | None:
+    """Return the file backing *conn*, or ``None`` for in-memory databases."""
+    try:
+        rows = conn.execute("PRAGMA database_list").fetchall()
+    except sqlite3.Error:
+        return None
+    for row in rows:
+        if row[1] == "main" and row[2]:
+            return Path(str(row[2]))
+    return None
+
+
+def _run_paths(
+    conn: sqlite3.Connection,
+    data_dir: Path | None,
+    database_path: Path | None,
+) -> tuple[Path, Path]:
+    """Resolve the database and data directory for a run's background sweeps.
+
+    App routes thread their configured paths in explicitly. Direct service
+    callers fall back to the connection's own database file (so tests and
+    embedded callers stay on their connection's database) and finally to the
+    module defaults.
+    """
+    conn_path = _connection_database_path(conn)
+    resolved_db = database_path or conn_path or settings.database_path
+    if data_dir is not None:
+        resolved_data = data_dir
+    elif conn_path is not None:
+        resolved_data = conn_path.parent
+    else:
+        resolved_data = settings.app_data_dir
+    return resolved_db, resolved_data
+
+
 def _forget_sweep_task(loop: asyncio.AbstractEventLoop, task: asyncio.Task[None]) -> None:
     with _sweep_tasks_lock:
         if _sweep_tasks.get(loop) is task:
@@ -612,6 +647,8 @@ async def regenerate(
     assistant_message_id: int,
     *,
     run_id: str | None = None,
+    data_dir: Path | None = None,
+    database_path: Path | None = None,
 ) -> AsyncIterator[dict]:
     """Delete the target assistant reply chain, then replay the preceding user text.
 
@@ -633,7 +670,14 @@ async def regenerate(
         conn.execute("DELETE FROM messages WHERE id = ?", (preceding["id"],))
         conn.commit()
     async with aclosing(
-        stream_run(conn, thread_id, user_text, run_id=run_id)
+        stream_run(
+            conn,
+            thread_id,
+            user_text,
+            run_id=run_id,
+            data_dir=data_dir,
+            database_path=database_path,
+        )
     ) as stream:
         async for event in stream:
             yield event
@@ -646,6 +690,8 @@ async def edit_and_regenerate(
     new_text: str,
     *,
     run_id: str | None = None,
+    data_dir: Path | None = None,
+    database_path: Path | None = None,
 ) -> AsyncIterator[dict]:
     """Replace the user message's text, drop it and everything after, and re-run.
 
@@ -660,7 +706,14 @@ async def edit_and_regenerate(
     )
     conn.commit()
     async with aclosing(
-        stream_run(conn, thread_id, new_text, run_id=run_id)
+        stream_run(
+            conn,
+            thread_id,
+            new_text,
+            run_id=run_id,
+            data_dir=data_dir,
+            database_path=database_path,
+        )
     ) as stream:
         async for event in stream:
             yield event
@@ -765,14 +818,17 @@ async def stream_run(
     user_text: str,
     *,
     run_id: str | None = None,
+    data_dir: Path | None = None,
+    database_path: Path | None = None,
 ) -> AsyncIterator[dict]:
     """Yield SSE payload dicts for one chat run, persisting messages as it goes."""
     validate_run(conn, thread_id, user_text)
     thread = get_thread(conn, thread_id)
     agent = _agent_of(conn, thread.agent_id)
     # One read for the whole run: the prompt and the tool must agree on where
-    # memory lives.
-    data_dir = settings.app_data_dir
+    # memory lives. App routes pass their configured settings; direct callers
+    # derive from the connection and fall back to module defaults.
+    database_path, data_dir = _run_paths(conn, data_dir, database_path)
     offers_memory = not agent["system"] and bool(agent["memory_key"] or "")
 
     run_id = run_id or uuid.uuid4().hex
@@ -781,7 +837,7 @@ async def stream_run(
     # Lazy sweeps stay off the run-start path: schedule one background batch
     # and let it claim pending work from before this run without waiting for
     # its LLM calls. A failure there is logged and can never stop the turn.
-    schedule_sweeps(data_dir)
+    schedule_sweeps(data_dir, database_path=database_path)
     await asyncio.sleep(0)
 
     _insert_briefing(conn, thread_id, agent, user_text)
@@ -967,12 +1023,14 @@ async def continue_run(
     assistant_message_id: int,
     *,
     run_id: str | None = None,
+    data_dir: Path | None = None,
+    database_path: Path | None = None,
 ) -> AsyncIterator[dict]:
     """Resume a stopped reply in its own row, prefilled with what it already said."""
     content = validate_continue_target(conn, thread_id, assistant_message_id)["content"]
     agent = _agent_of(conn, get_thread(conn, thread_id).agent_id)
-    data_dir = settings.app_data_dir
-    schedule_sweeps(data_dir)
+    database_path, data_dir = _run_paths(conn, data_dir, database_path)
+    schedule_sweeps(data_dir, database_path=database_path)
     await asyncio.sleep(0)
     messages = _system_messages(
         conn, thread_id, agent, data_dir, include_tools=False

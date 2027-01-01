@@ -453,6 +453,52 @@ class _FakeConnection:
         self.closed = True
 
 
+def test_pending_and_subscribe_do_not_rescan_event_buffer_from_zero():
+    async def scenario():
+        async def stream(run_id):
+            yield {"type": "RUN_STARTED"}
+            for index in range(2000):
+                yield {"type": "TEXT_MESSAGE_CONTENT", "delta": str(index)}
+            yield {"type": "RUN_FINISHED"}
+
+        run = await _start(stream)
+        await _collect(run.run_id)
+
+        class CountingList(list):
+            def __init__(self, items):
+                super().__init__(items)
+                self.iterations = 0
+                self.slices: list[tuple[int | None, int | None]] = []
+
+            def __iter__(self):
+                self.iterations += 1
+                return super().__iter__()
+
+            def __getitem__(self, key):
+                if isinstance(key, slice):
+                    self.slices.append((key.start, key.stop))
+                return super().__getitem__(key)
+
+        counting = CountingList(run.events)
+        run.events = counting
+        consumed = [
+            event async for event in manager.subscribe(run.run_id, after=1990)
+        ]
+        assert [event["seq"] for event in consumed] == list(range(1991, 2003))
+        assert counting.iterations == 0
+        assert counting.slices
+        assert all(start is not None and start > 0 for start, _ in counting.slices)
+        assert (
+            sum(
+                (stop if stop is not None else len(counting)) - (start or 0)
+                for start, stop in counting.slices
+            )
+            == len(consumed)
+        )
+
+    asyncio.run(scenario())
+
+
 def test_with_connection_closes_connection(monkeypatch, tmp_path):
     conn = _FakeConnection()
     monkeypatch.setattr(db, "connect_to", lambda path: conn)

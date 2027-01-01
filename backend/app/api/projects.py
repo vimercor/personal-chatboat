@@ -84,3 +84,4 @@ def delete_project(project_id: int, conn: Conn) -> None:
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
     opencode_api.clear_workspace_cache()
+    opencode_api.clear_git_status_cache()

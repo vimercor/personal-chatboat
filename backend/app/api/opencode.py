@@ -126,10 +126,18 @@ _MAX_UNTRACKED_CHURN_TOTAL_BYTES = 2 * 1024 * 1024
 _MAX_UNTRACKED_CHURN_FILES = 500
 _GIT_STATUS_CACHE_TTL = 2.0
 _GIT_STATUS_CACHE_MAX_ENTRIES = 64
-# workspace path -> (monotonic timestamp, HEAD/index signature, payload)
-_git_status_cache: dict[
+# workspace path -> (monotonic timestamp, HEAD/index signature, payload),
+# LRU order. Guarded by a lock like the workspace cache.
+_git_status_cache: OrderedDict[
     str, tuple[float, tuple[object, ...] | None, dict[str, Any]]
-] = {}
+] = OrderedDict()
+_git_status_cache_lock = threading.Lock()
+
+
+def clear_git_status_cache() -> None:
+    """Drop every cached git status payload (for example on project delete)."""
+    with _git_status_cache_lock:
+        _git_status_cache.clear()
 
 
 def _run_git(workspace: Path, args: list[str]) -> subprocess.CompletedProcess[bytes]:
@@ -270,21 +278,26 @@ def _git_status_signature(repo: Path | None) -> tuple[object, ...] | None:
 def _cached_git_status(workspace: Path) -> dict[str, Any] | None:
     """Return a fresh cached status payload for *workspace*, or ``None``."""
     key = str(workspace)
-    cached = _git_status_cache.get(key)
-    if cached is None:
-        return None
-    timestamp, signature, payload = cached
-    if time.monotonic() - timestamp >= _GIT_STATUS_CACHE_TTL:
-        _git_status_cache.pop(key, None)
-        return None
-    if signature is None:
-        return payload
+    with _git_status_cache_lock:
+        cached = _git_status_cache.get(key)
+        if cached is None:
+            return None
+        timestamp, signature, payload = cached
+        if time.monotonic() - timestamp >= _GIT_STATUS_CACHE_TTL:
+            _git_status_cache.pop(key, None)
+            return None
+        if signature is None:
+            _git_status_cache.move_to_end(key)
+            return payload
     try:
         repo_raw = payload.get("repo")
         current = _git_status_signature(Path(repo_raw) if repo_raw else None)
     except Exception:  # noqa: BLE001 - cache validation must never fail status
         return None
     if current is not None and current == signature:
+        with _git_status_cache_lock:
+            if key in _git_status_cache:
+                _git_status_cache.move_to_end(key)
         return payload
     return None
 
@@ -293,10 +306,11 @@ def _remember_git_status(
     workspace: Path, signature: tuple[object, ...] | None, payload: dict[str, Any]
 ) -> None:
     key = str(workspace)
-    _git_status_cache[key] = (time.monotonic(), signature, payload)
-    if len(_git_status_cache) > _GIT_STATUS_CACHE_MAX_ENTRIES:
-        oldest = min(_git_status_cache, key=lambda item: _git_status_cache[item][0])
-        _git_status_cache.pop(oldest, None)
+    with _git_status_cache_lock:
+        _git_status_cache[key] = (time.monotonic(), signature, payload)
+        _git_status_cache.move_to_end(key)
+        while len(_git_status_cache) > _GIT_STATUS_CACHE_MAX_ENTRIES:
+            _git_status_cache.popitem(last=False)
 
 
 def _git_branch(workspace: Path) -> str | None:
@@ -872,12 +886,14 @@ def _untracked_churn(path: Path) -> tuple[int, int] | None:
 
 def _churn_counts(
     workspace: Path, repo: Path, entries: list[tuple[str, str]]
-) -> dict[str, tuple[int, int]]:
-    """Return ``{workspace_relative_path: (additions, deletions)}`` for *entries*.
+) -> tuple[dict[str, tuple[int, int]], bool]:
+    """Return ``({workspace_relative_path: (additions, deletions)}, truncated)``.
 
     ``entries`` holds ``(relative_path, porcelain_xy)`` pairs. Tracked churn
     comes from one numstat diff against HEAD; untracked files are counted
-    directly. Any failure leaves those fields absent instead of failing status.
+    directly. ``truncated`` is True when the total byte or file budget stopped
+    counting untracked files early. Any failure leaves those fields absent
+    instead of failing status.
     """
     counts: dict[str, tuple[int, int]] = {}
     try:
@@ -894,10 +910,12 @@ def _churn_counts(
         pass
     remaining = _MAX_UNTRACKED_CHURN_TOTAL_BYTES
     considered = 0
+    churn_truncated = False
     for relative, xy in entries:
         if xy != "??":
             continue
         if remaining <= 0 or considered >= _MAX_UNTRACKED_CHURN_FILES:
+            churn_truncated = True
             break
         path = workspace / relative
         try:
@@ -907,13 +925,14 @@ def _churn_counts(
         if size > _MAX_CHURN_FILE_BYTES:
             continue
         if size > remaining:
+            churn_truncated = True
             break
         remaining -= size
         considered += 1
         untracked = _untracked_churn(path)
         if untracked is not None:
             counts[relative] = untracked
-    return counts
+    return counts, churn_truncated
 
 
 def _git_status_payload(workspace: Path) -> dict[str, Any]:
@@ -927,6 +946,7 @@ def _git_status_payload(workspace: Path) -> dict[str, Any]:
             "is_repo": False,
             "files": [],
             "truncated": False,
+            "churnTruncated": False,
         }
 
     result = _run_git(
@@ -952,7 +972,9 @@ def _git_status_payload(workspace: Path) -> dict[str, Any]:
     raw_entries.sort(key=lambda item: item[0])
     truncated = len(raw_entries) > _MAX_STATUS_FILES
     visible = raw_entries[:_MAX_STATUS_FILES]
-    churn = _churn_counts(workspace, repo, [(rel, xy) for rel, xy, _ in visible])
+    churn, churn_truncated = _churn_counts(
+        workspace, repo, [(rel, xy) for rel, xy, _ in visible]
+    )
     files: list[dict[str, Any]] = []
     for relative, _, letter in visible:
         item: dict[str, Any] = {"path": relative, "status": letter}
@@ -967,6 +989,7 @@ def _git_status_payload(workspace: Path) -> dict[str, Any]:
         "is_repo": True,
         "files": files,
         "truncated": truncated,
+        "churnTruncated": churn_truncated,
     }
 
 

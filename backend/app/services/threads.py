@@ -85,11 +85,16 @@ def list_threads(
     source: str | None = None,
     limit: int | None = None,
     before_id: int | None = None,
+    before_created_at: str | None = None,
 ) -> list[Thread]:
     """Return threads newest first, optionally filtered and paginated.
 
-    ``limit`` caps the page size and ``before_id`` returns rows older than that
-    thread id. With neither option the full newest-first list is returned.
+    ``limit`` caps the page size. The cursor matches the ``created_at DESC,
+    id DESC`` ordering: pass ``before_created_at`` together with ``before_id``
+    for the composite ``(created_at, id)`` position. With only ``before_id``
+    the thread's stored timestamp is looked up so old callers keep working;
+    an unknown id falls back to the legacy ``id <`` comparison. With neither
+    option the full newest-first list is returned.
     """
     _validate_limit(limit)
     query = _THREAD_SELECT
@@ -99,8 +104,21 @@ def list_threads(
         clauses.append("t.source = ?")
         params.append(source)
     if before_id is not None:
-        clauses.append("t.id < ?")
-        params.append(before_id)
+        cursor_created_at = before_created_at
+        if cursor_created_at is None:
+            row = conn.execute(
+                "SELECT created_at FROM threads WHERE id = ?", (before_id,)
+            ).fetchone()
+            if row is not None:
+                cursor_created_at = str(row[0])
+        if cursor_created_at is not None:
+            clauses.append(
+                "(t.created_at < ? OR (t.created_at = ? AND t.id < ?))"
+            )
+            params.extend([cursor_created_at, cursor_created_at, before_id])
+        else:
+            clauses.append("t.id < ?")
+            params.append(before_id)
     if clauses:
         query += " WHERE " + " AND ".join(clauses)
     query += " ORDER BY t.created_at DESC, t.id DESC"

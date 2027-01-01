@@ -97,6 +97,8 @@ export interface SubagentRun {
   startedAt: number
   endedAt?: number
   calls: ToolCall[]
+  /** Total child calls before the backend's recent-window cap, when known. */
+  callsTotal?: number
 }
 
 /** A subagent row as persisted by the backend and returned in thread state. */
@@ -109,6 +111,8 @@ export interface PersistedSubagent {
   started_at: string
   ended_at: string | null
   calls: ToolCall[]
+  /** Total child calls before the backend's recent-window cap, when known. */
+  callsTotal?: number
 }
 
 export type PermissionDecision = 'once' | 'always' | 'reject'

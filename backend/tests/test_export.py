@@ -1,13 +1,16 @@
 """Tests for the tier-one export zip and its restore gate."""
 
+import asyncio
 import io
 import json
 import sqlite3
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import ClientDisconnect
 
 from app.api import export as export_api
 from app.config import Settings
@@ -419,6 +422,66 @@ def test_export_empty_database_still_produces_a_valid_zip(
                     isinstance(json.loads(line), dict)
                     for line in payload.decode("utf-8").splitlines()
                 )
+
+
+@pytest.mark.parametrize("failure", ["oserror", "cancel"])
+def test_export_removes_temp_file_on_asgi_disconnect_or_cancel(
+    conn: sqlite3.Connection,
+    db_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    _seed(conn, tmp_path)
+    created: list[Path] = []
+    original = export_api.tempfile.NamedTemporaryFile
+
+    def tracking_named_temp(*args, **kwargs):
+        handle = original(*args, **kwargs)
+        created.append(Path(handle.name))
+        return handle
+
+    monkeypatch.setattr(export_api.tempfile, "NamedTemporaryFile", tracking_named_temp)
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                settings=Settings(database_path=db_path, app_data_dir=tmp_path)
+            )
+        )
+    )
+    response = export_api.export_state(conn, request)
+    assert len(created) == 1
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/api/export",
+        "raw_path": b"/api/export",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [],
+        "client": ("testclient", 50000),
+        "server": ("testserver", 80),
+    }
+
+    async def receive() -> dict:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict) -> None:
+        if message["type"] == "http.response.body":
+            if failure == "oserror":
+                raise OSError("client disconnected")
+            raise asyncio.CancelledError()
+
+    async def run() -> None:
+        with pytest.raises((OSError, asyncio.CancelledError, ClientDisconnect)):
+            await response(scope, receive, send)
+
+    asyncio.run(run())
+    assert not created[0].exists()
 
 
 def test_export_failure_removes_temp_file(

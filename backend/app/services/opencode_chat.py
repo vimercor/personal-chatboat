@@ -332,6 +332,8 @@ async def stream_run(
     # Last persisted payload per tool call id, so repeated running/terminal
     # events never re-serialize or rewrite unchanged input/output JSON.
     tool_call_state: dict[str, tuple[str, str, Any, Any, Any]] = {}
+    # Same coalescing for child tool calls, keyed by (child session, call id).
+    child_tool_state: dict[tuple[str, str], tuple[str, str, Any, Any, Any]] = {}
     # Tool names arrive in ``session.tool.input.started``; ``session.tool.called``
     # carries only the id. Keep the mapping so the card can be labelled.
     tool_names: dict[str, str] = {}
@@ -559,6 +561,50 @@ async def stream_run(
                             for key in ("input", "output", "error"):
                                 if key in child_event:
                                     call[key] = child_event[key]
+                            state_key = (child_id, call["id"])
+                            previous = child_tool_state.get(state_key)
+                            if previous is not None:
+                                (
+                                    prev_name,
+                                    prev_status,
+                                    prev_input,
+                                    prev_output,
+                                    prev_error,
+                                ) = previous
+                                next_input = (
+                                    call.get("input")
+                                    if call.get("input") is not None
+                                    else prev_input
+                                )
+                                next_output = (
+                                    call.get("output")
+                                    if call.get("output") is not None
+                                    else prev_output
+                                )
+                                next_error = (
+                                    call.get("error")
+                                    if call.get("error") is not None
+                                    else prev_error
+                                )
+                                if (
+                                    call["name"] == prev_name
+                                    and call["status"] == prev_status
+                                    and next_input == prev_input
+                                    and next_output == prev_output
+                                    and next_error == prev_error
+                                ):
+                                    continue
+                            else:
+                                next_input = call.get("input")
+                                next_output = call.get("output")
+                                next_error = call.get("error")
+                            child_tool_state[state_key] = (
+                                call["name"],
+                                call["status"],
+                                next_input,
+                                next_output,
+                                next_error,
+                            )
                             opencode_state.upsert_subagent_tool(
                                 conn, thread_id, child_id, call
                             )
@@ -866,7 +912,10 @@ async def stream_run(
 
             for child_event in interrupt_live_children():
                 yield child_event
-            finalize("failed")
+            if not row_order:
+                insert_empty_row("failed")
+            else:
+                finalize("failed")
             if getattr(events, "overflowed", False):
                 message = (
                     "OpenCode event stream buffer overflowed; reload the thread "
@@ -883,13 +932,19 @@ async def stream_run(
     except opencode.OpenCodeError as exc:
         for child_event in interrupt_live_children():
             yield child_event
-        finalize("failed")
+        if not row_order:
+            insert_empty_row("failed")
+        else:
+            finalize("failed")
         yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
     except Exception as exc:
         # Unexpected bridge failure: never leave a row stuck in ``streaming``.
         for child_event in interrupt_live_children():
             yield child_event
-        finalize("failed")
+        if not row_order:
+            insert_empty_row("failed")
+        else:
+            finalize("failed")
         yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
     except (GeneratorExit, asyncio.CancelledError):
         # Client abort: keep partial text and stop the remote run. The task is

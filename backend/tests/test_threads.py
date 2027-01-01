@@ -316,6 +316,74 @@ def test_list_threads_limit_and_before_cursor(
         list_threads(conn, limit=0)
 
 
+def test_list_threads_composite_cursor_pages_out_of_order_timestamps(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    agent_id = _seed_agent(conn)
+    stamps = [
+        "2026-01-03T00:00:00+00:00",
+        "2026-01-01T00:00:00+00:00",
+        "2026-01-04T00:00:00+00:00",
+        "2026-01-02T00:00:00+00:00",
+    ]
+    ids = []
+    for index, stamp in enumerate(stamps):
+        cursor = conn.execute(
+            "INSERT INTO threads (agent_id, title, source, created_at)"
+            " VALUES (?, ?, 'chat', ?)",
+            (agent_id, f"Thread {index}", stamp),
+        )
+        ids.append(int(cursor.lastrowid))
+    conn.commit()
+    expected = [ids[2], ids[0], ids[3], ids[1]]
+
+    page1 = client.get("/api/threads", params={"limit": 2})
+    assert page1.status_code == 200, page1.text
+    assert [item["id"] for item in page1.json()] == expected[:2]
+
+    last = page1.json()[-1]
+    page2 = client.get(
+        "/api/threads",
+        params={
+            "limit": 2,
+            "before_id": last["id"],
+            "before_created_at": last["created_at"],
+        },
+    )
+    assert page2.status_code == 200, page2.text
+    assert [item["id"] for item in page2.json()] == expected[2:]
+
+    # Backward-compatible id-only cursor looks up the row's timestamp.
+    legacy = client.get(
+        "/api/threads", params={"limit": 2, "before_id": ids[0]}
+    )
+    assert legacy.status_code == 200, legacy.text
+    assert [item["id"] for item in legacy.json()] == [ids[3], ids[1]]
+    assert [
+        thread.id
+        for thread in list_threads(
+            conn, limit=2, before_id=ids[0], before_created_at=stamps[0]
+        )
+    ] == [ids[3], ids[1]]
+
+    # Walk every page and prove no skips or duplicates.
+    seen: list[int] = []
+    cursor_id: int | None = None
+    cursor_created: str | None = None
+    while True:
+        params: dict[str, object] = {"limit": 2}
+        if cursor_id is not None:
+            params["before_id"] = cursor_id
+            params["before_created_at"] = cursor_created
+        page = client.get("/api/threads", params=params).json()
+        if not page:
+            break
+        seen.extend(item["id"] for item in page)
+        cursor_id = page[-1]["id"]
+        cursor_created = page[-1]["created_at"]
+    assert seen == expected
+
+
 def test_get_messages_round_trips_timing(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:

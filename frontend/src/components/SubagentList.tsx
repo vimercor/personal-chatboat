@@ -186,9 +186,16 @@ const SubagentCard = memo(
             {run.calls.length === 0 ? (
               <span>No tool calls</span>
             ) : (
-              run.calls.map((call: ToolCall) => (
-                <SubagentCall key={call.id} call={call} />
-              ))
+              <>
+                {run.callsTotal !== undefined && run.callsTotal > run.calls.length && (
+                  <span>
+                    Showing latest {run.calls.length} of {run.callsTotal} tool calls
+                  </span>
+                )}
+                {run.calls.map((call: ToolCall) => (
+                  <SubagentCall key={call.id} call={call} />
+                ))}
+              </>
             )}
           </div>
         </details>
