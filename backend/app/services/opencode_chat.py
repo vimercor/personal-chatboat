@@ -111,6 +111,20 @@ def _compaction_event(event_type: str, data: dict[str, Any]) -> dict[str, Any] |
     return None
 
 
+def _subagent_model(data: dict[str, Any]) -> str:
+    """Flatten a session model reference into a displayable label."""
+    model = data.get("model")
+    if isinstance(model, dict):
+        provider = model.get("providerID")
+        model_id = model.get("id")
+        if provider and model_id:
+            return f"{provider}/{model_id}"
+        return ""
+    if isinstance(model, str):
+        return model
+    return ""
+
+
 def _subagent_event(
     event_type: str,
     data: dict[str, Any],
@@ -124,6 +138,8 @@ def _subagent_event(
             "subagentId": child_id,
             "agent": str(data.get("agent") or ""),
             "title": str(data.get("title") or ""),
+            "model": _subagent_model(data),
+            "startedAt": _utc_now(),
         }
     if event_type in ("session.tool.called", "session.tool.success", "session.tool.failed"):
         tool_id = data.get("id")
@@ -318,9 +334,28 @@ async def stream_run(
     # Set by ``text.ended``; cleared if the row then streams another block.
     ended_mono: dict[int, float] = {}
     started_ats: dict[int, str] = {}
+    # Direct child sessions still running; the parent's terminal event must not
+    # finalize the run while any of them is live.
+    live_children: set[str] = set()
 
     def row_end(row_id: int) -> float | None:
         return ended_mono.get(row_id, last_text_mono.get(row_id))
+
+    def interrupt_live_children() -> list[dict[str, Any]]:
+        """Persist and describe terminal interrupted events for live children."""
+        events = []
+        for child_id in sorted(live_children):
+            opencode_state.finish_subagent(conn, thread_id, child_id, "interrupted")
+            events.append(
+                {
+                    **base,
+                    "type": "SUBAGENT_END",
+                    "subagentId": child_id,
+                    "status": "interrupted",
+                }
+            )
+        live_children.clear()
+        return events
 
     def ensure_row(message_key: str, received: float) -> tuple[int, bool]:
         row_id = rows.get(message_key)
@@ -437,10 +472,40 @@ async def stream_run(
                 if event_session != session_id:
                     # The bus forwards direct children only. A child's idle or
                     # execution end must never terminate the parent run.
+                    child_id = str(event_session)
                     child_event = _subagent_event(
-                        str(event_type), data, str(event_session), tool_names
+                        str(event_type), data, child_id, tool_names
                     )
                     if child_event is not None:
+                        child_type = child_event["type"]
+                        if child_type == "SUBAGENT_START":
+                            live_children.add(child_id)
+                            opencode_state.upsert_subagent(
+                                conn,
+                                thread_id,
+                                child_id,
+                                agent=child_event["agent"],
+                                title=child_event["title"],
+                                model=child_event["model"],
+                                started_at=child_event["startedAt"],
+                            )
+                        elif child_type == "SUBAGENT_TOOL":
+                            call: dict[str, Any] = {
+                                "id": child_event["toolCallId"],
+                                "name": child_event["name"],
+                                "status": child_event["status"],
+                            }
+                            for key in ("input", "output", "error"):
+                                if key in child_event:
+                                    call[key] = child_event[key]
+                            opencode_state.upsert_subagent_tool(
+                                conn, thread_id, child_id, call
+                            )
+                        elif child_type == "SUBAGENT_END":
+                            live_children.discard(child_id)
+                            opencode_state.finish_subagent(
+                                conn, thread_id, child_id, child_event["status"]
+                            )
                         yield {**base, **child_event}
                     continue
 
@@ -670,6 +735,10 @@ async def stream_run(
                     continue
 
                 if event_type == "session.execution.succeeded":
+                    if live_children:
+                        # A background child is still running; OpenCode will
+                        # wake the parent with a synthetic report when it ends.
+                        continue
                     if not row_order:
                         row_id, terminal_events = insert_empty_row("complete")
                         local_rows.append((row_id, "assistant"))
@@ -682,6 +751,8 @@ async def stream_run(
                     return
 
                 if event_type == "session.execution.interrupted":
+                    for child_event in interrupt_live_children():
+                        yield child_event
                     if not row_order:
                         # Nothing was streamed, so no START/END is sent for this row.
                         row_id, _ = insert_empty_row("interrupted")
@@ -693,6 +764,8 @@ async def stream_run(
                     return
 
                 if event_type == "session.execution.failed":
+                    for child_event in interrupt_live_children():
+                        yield child_event
                     if not row_order:
                         insert_empty_row("failed")
                     else:
@@ -718,6 +791,8 @@ async def stream_run(
                     continue
 
                 if event_type == "session.idle":
+                    if live_children:
+                        continue
                     if not row_order:
                         row_id, terminal_events = insert_empty_row("complete")
                         local_rows.append((row_id, "assistant"))
@@ -729,6 +804,8 @@ async def stream_run(
                     yield {**base, "type": "RUN_FINISHED"}
                     return
 
+            for child_event in interrupt_live_children():
+                yield child_event
             finalize("failed")
             yield {
                 **base,
@@ -737,10 +814,14 @@ async def stream_run(
                 "message": "OpenCode event stream ended unexpectedly",
             }
     except opencode.OpenCodeError as exc:
+        for child_event in interrupt_live_children():
+            yield child_event
         finalize("failed")
         yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
     except Exception as exc:
         # Unexpected bridge failure: never leave a row stuck in ``streaming``.
+        for child_event in interrupt_live_children():
+            yield child_event
         finalize("failed")
         yield {**base, "type": "RUN_ERROR", "delta": "", "message": str(exc)}
     except (GeneratorExit, asyncio.CancelledError):
@@ -751,7 +832,12 @@ async def stream_run(
         if not row_order:
             insert_empty_row("interrupted")
         finalize("interrupted")
+        for child_id in sorted(live_children):
+            opencode_state.finish_subagent(conn, thread_id, child_id, "interrupted")
         _spawn_interrupt(session_id)
+        for child_id in sorted(live_children):
+            _spawn_interrupt(child_id)
+        live_children.clear()
         raise
 
 

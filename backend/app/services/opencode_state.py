@@ -306,3 +306,149 @@ def list_forms(conn: sqlite3.Connection, thread_id: int) -> list[dict[str, Any]]
         }
         for row in rows
     ]
+
+
+def upsert_subagent(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    child_id: str,
+    *,
+    agent: str,
+    title: str,
+    model: str,
+    started_at: str | None = None,
+) -> None:
+    """Insert or update one background subagent run."""
+    now = _utc_now()
+    conn.execute(
+        """
+        INSERT INTO opencode_subagents
+            (thread_id, child_session_id, agent, title, model, status, calls,
+             started_at, ended_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'running', '[]', ?, NULL, ?)
+        ON CONFLICT(thread_id, child_session_id) DO UPDATE SET
+            agent = excluded.agent,
+            title = excluded.title,
+            model = excluded.model,
+            status = 'running',
+            ended_at = NULL,
+            started_at = excluded.started_at,
+            updated_at = excluded.updated_at
+        """,
+        (thread_id, child_id, agent, title, model, started_at or now, now),
+    )
+    conn.commit()
+
+
+def upsert_subagent_tool(
+    conn: sqlite3.Connection, thread_id: int, child_id: str, call: dict[str, Any]
+) -> None:
+    """Merge one child tool call by id into the subagent's calls JSON list."""
+    row = conn.execute(
+        """
+        SELECT calls FROM opencode_subagents
+        WHERE thread_id = ? AND child_session_id = ?
+        """,
+        (thread_id, child_id),
+    ).fetchone()
+    if row is None:
+        return
+    calls = _loads(row["calls"])
+    if not isinstance(calls, list):
+        calls = []
+    call_id = call.get("id")
+    existing = next(
+        (
+            item
+            for item in calls
+            if isinstance(item, dict) and item.get("id") == call_id
+        ),
+        None,
+    )
+    if existing is None:
+        calls.append(
+            {
+                "id": call_id,
+                "name": call.get("name", "tool"),
+                "status": call.get("status", "running"),
+                "input": call.get("input"),
+                "output": call.get("output"),
+                "error": call.get("error"),
+            }
+        )
+    else:
+        existing["name"] = call.get("name", existing.get("name", "tool"))
+        existing["status"] = call.get("status", existing.get("status", "running"))
+        for key in ("input", "output", "error"):
+            if call.get(key) is not None:
+                existing[key] = call[key]
+    conn.execute(
+        """
+        UPDATE opencode_subagents
+        SET calls = ?, updated_at = ?
+        WHERE thread_id = ? AND child_session_id = ?
+        """,
+        (json.dumps(calls), _utc_now(), thread_id, child_id),
+    )
+    conn.commit()
+
+
+def finish_subagent(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    child_id: str,
+    status: str,
+    ended_at: str | None = None,
+) -> None:
+    """Mark a subagent settled; a already-terminal outcome is not overwritten."""
+    now = _utc_now()
+    conn.execute(
+        """
+        UPDATE opencode_subagents
+        SET status = ?,
+            ended_at = COALESCE(ended_at, ?),
+            updated_at = ?
+        WHERE thread_id = ? AND child_session_id = ?
+          AND (status = 'running' OR status = ?)
+        """,
+        (status, ended_at or now, now, thread_id, child_id, status),
+    )
+    conn.commit()
+
+
+def list_subagents(conn: sqlite3.Connection, thread_id: int) -> list[dict[str, Any]]:
+    rows = conn.execute(
+        """
+        SELECT child_session_id, agent, title, model, status, calls,
+               started_at, ended_at
+        FROM opencode_subagents WHERE thread_id = ? ORDER BY id
+        """,
+        (thread_id,),
+    ).fetchall()
+    return [
+        {
+            "id": row["child_session_id"],
+            "agent": row["agent"],
+            "title": row["title"],
+            "model": row["model"],
+            "status": row["status"],
+            "started_at": row["started_at"],
+            "ended_at": row["ended_at"],
+            "calls": _loads(row["calls"]) or [],
+        }
+        for row in rows
+    ]
+
+
+def mark_stale_subagents_interrupted(conn: sqlite3.Connection) -> None:
+    """Settle subagents left running by a previous server process."""
+    now = _utc_now()
+    conn.execute(
+        """
+        UPDATE opencode_subagents
+        SET status = 'interrupted', ended_at = ?, updated_at = ?
+        WHERE status = 'running'
+        """,
+        (now, now),
+    )
+    conn.commit()

@@ -106,6 +106,21 @@ CREATE TABLE IF NOT EXISTS opencode_tool_calls (
     UNIQUE (thread_id, tool_call_id)
 );
 
+CREATE TABLE IF NOT EXISTS opencode_subagents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    child_session_id TEXT NOT NULL,
+    agent TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('running', 'success', 'failed', 'interrupted')),
+    calls TEXT NOT NULL DEFAULT '[]',
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    updated_at TEXT NOT NULL,
+    UNIQUE (thread_id, child_session_id)
+);
+
 CREATE TABLE IF NOT EXISTS opencode_permissions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -160,6 +175,7 @@ CREATE INDEX IF NOT EXISTS idx_folders_project ON folders(project_id);
 CREATE INDEX IF NOT EXISTS idx_threads_agent ON threads(agent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_thread ON opencode_tool_calls(thread_id);
+CREATE INDEX IF NOT EXISTS idx_subagents_thread ON opencode_subagents(thread_id);
 CREATE INDEX IF NOT EXISTS idx_permissions_thread ON opencode_permissions(thread_id);
 CREATE INDEX IF NOT EXISTS idx_forms_thread ON opencode_forms(thread_id);
 CREATE INDEX IF NOT EXISTS idx_opencode_messages_thread ON opencode_messages(thread_id);

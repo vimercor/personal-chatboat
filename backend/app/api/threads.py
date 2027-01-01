@@ -116,6 +116,7 @@ async def get_opencode_state(thread_id: int, conn: Conn) -> dict:
     context_compacted = bool(usage.get("compacted"))
     return {
         "tool_calls": opencode_state.list_tool_calls(conn, thread_id),
+        "subagents": opencode_state.list_subagents(conn, thread_id),
         "permissions": opencode_state.list_permissions(conn, thread_id),
         "forms": opencode_state.list_forms(conn, thread_id),
         "usage": opencode_state.get_usage(conn, thread_id),

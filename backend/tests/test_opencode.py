@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import sqlite3
 import subprocess
 from datetime import datetime
@@ -831,6 +832,9 @@ def test_delete_thread_cleans_up_remote_session(
     client: TestClient, conn: sqlite3.Connection, calls: dict
 ) -> None:
     thread = _create_thread(client)
+    opencode_state.upsert_subagent(
+        conn, thread["id"], "ses_child", agent="general", title="Probe", model=""
+    )
 
     response = client.delete(f"/api/threads/{thread['id']}")
     assert response.status_code == 204
@@ -844,6 +848,13 @@ def test_delete_thread_cleans_up_remote_session(
     assert (
         conn.execute(
             "SELECT COUNT(*) FROM opencode_threads WHERE thread_id = ?", (thread["id"],)
+        ).fetchone()[0]
+        == 0
+    )
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM opencode_subagents WHERE thread_id = ?",
+            (thread["id"],),
         ).fetchone()[0]
         == 0
     )
@@ -3542,7 +3553,10 @@ def test_event_bus_drops_alias_on_delete_and_subscriber_close(
         bus = EventBus()
         async with bus.subscribe("ses_parent") as parent:
             await queue.put(
-                {"type": "session.created", "data": {"sessionID": "ses_child", "parentID": "ses_parent"}}
+                {
+                    "type": "session.created",
+                    "data": {"sessionID": "ses_child", "parentID": "ses_parent"},
+                }
             )
             assert (await _next(parent))["type"] == "session.created"
 
@@ -3558,7 +3572,10 @@ def test_event_bus_drops_alias_on_delete_and_subscriber_close(
         # Closing the parent's subscriber drops the aliases it owned.
         async with bus.subscribe("ses_parent") as parent:
             await queue.put(
-                {"type": "session.created", "data": {"sessionID": "ses_child", "parentID": "ses_parent"}}
+                {
+                    "type": "session.created",
+                    "data": {"sessionID": "ses_child", "parentID": "ses_parent"},
+                }
             )
             # Await delivery so the alias is definitely recorded before the
             # subscriber closes; otherwise this assertion proves nothing.
@@ -3622,6 +3639,304 @@ def test_subagent_events_stream_and_do_not_end_the_parent_run(
     # Child tool calls are live-only and never persisted.
     state = client.get(f"/api/threads/{thread['id']}/opencode").json()
     assert state["tool_calls"] == []
+
+
+def _sse_events(body: str) -> list[tuple[str, dict]]:
+    """Parse an SSE response body into ``(event_type, data)`` pairs."""
+    events: list[tuple[str, dict]] = []
+    event_type = ""
+    data: dict = {}
+    for line in body.splitlines():
+        if line.startswith("event: "):
+            event_type = line[len("event: ") :]
+        elif line.startswith("data: "):
+            data = json.loads(line[len("data: ") :])
+        elif not line.strip():
+            if event_type:
+                events.append((event_type, data))
+            event_type = ""
+            data = {}
+    if event_type:
+        events.append((event_type, data))
+    return events
+
+
+def test_background_subagent_keeps_run_open_until_parent_continuation(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "session.created",
+            "data": {
+                "sessionID": "ses_child",
+                "parentID": "ses_test",
+                "agent": "general",
+                "title": "Slow probe",
+                "model": {"providerID": "opencode", "id": "deepseek"},
+            },
+        },
+        {
+            "type": "session.tool.input.started",
+            "data": {"sessionID": "ses_child", "id": "c1", "name": "read"},
+        },
+        {
+            "type": "session.tool.called",
+            "data": {"sessionID": "ses_child", "id": "c1", "input": {"path": "a.ts"}},
+        },
+        {
+            "type": "session.tool.success",
+            "data": {"sessionID": "ses_child", "id": "c1", "content": "ok"},
+        },
+        _text_event("session.text.delta", "m1", 0, delta="First reply"),
+        _text_event("session.text.ended", "m1", 0, text="First reply"),
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_child"}},
+        {"type": "session.execution.started", "data": {"sessionID": "ses_test"}},
+        _text_event("session.text.delta", "m2", 0, delta="After child"),
+        _text_event("session.text.ended", "m2", 0, text="After child"),
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        body = "".join(response.iter_text())
+
+    parsed = _sse_events(body)
+    starts = [data for kind, data in parsed if kind == "SUBAGENT_START"]
+    ends = [data for kind, data in parsed if kind == "SUBAGENT_END"]
+    finishes = [data for kind, data in parsed if kind == "RUN_FINISHED"]
+    assert len(starts) == 1
+    assert starts[0]["subagentId"] == "ses_child"
+    assert starts[0]["agent"] == "general"
+    assert starts[0]["title"] == "Slow probe"
+    assert starts[0]["model"] == "opencode/deepseek"
+    assert starts[0]["startedAt"]
+    assert [end["status"] for end in ends] == ["success"]
+    assert len(finishes) == 1
+    assert "RUN_ERROR" not in body
+    assert (
+        body.index("First reply")
+        < body.index("After child")
+        < body.index("event: RUN_FINISHED")
+    )
+
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    subagents = state["subagents"]
+    assert len(subagents) == 1
+    subagent = subagents[0]
+    assert subagent["id"] == "ses_child"
+    assert subagent["agent"] == "general"
+    assert subagent["title"] == "Slow probe"
+    assert subagent["model"] == "opencode/deepseek"
+    assert subagent["status"] == "success"
+    assert datetime.fromisoformat(subagent["started_at"]) <= datetime.fromisoformat(
+        subagent["ended_at"]
+    )
+    assert subagent["calls"] == [
+        {
+            "id": "c1",
+            "name": "read",
+            "status": "success",
+            "input": {"path": "a.ts"},
+            "output": "ok",
+            "error": None,
+        }
+    ]
+
+    rows = conn.execute(
+        "SELECT content, status FROM messages"
+        " WHERE thread_id = ? AND role = 'assistant' ORDER BY id",
+        (thread["id"],),
+    ).fetchall()
+    assert [(row["content"], row["status"]) for row in rows] == [
+        ("First reply", "complete"),
+        ("After child", "complete"),
+    ]
+
+
+def test_background_subagent_failure_reports_failed_and_parent_continues(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    thread = _create_thread(client)
+    events = [
+        {"type": "server.connected", "data": {}},
+        {
+            "type": "session.created",
+            "data": {
+                "sessionID": "ses_child",
+                "parentID": "ses_test",
+                "agent": "general",
+                "title": "Broken probe",
+                "model": "opencode/deepseek",
+            },
+        },
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+        {
+            "type": "session.execution.failed",
+            "data": {"sessionID": "ses_child", "error": "boom"},
+        },
+        {"type": "session.execution.started", "data": {"sessionID": "ses_test"}},
+        _text_event("session.text.delta", "m2", 0, delta="Recovered"),
+        _text_event("session.text.ended", "m2", 0, text="Recovered"),
+        {"type": "session.execution.succeeded", "data": {"sessionID": "ses_test"}},
+    ]
+    monkeypatch.setattr(opencode, "event_stream", lambda: FakeEventStream(events))
+
+    with client.stream(
+        "POST", "/api/opencode/chat", json={"thread_id": thread["id"], "text": "hello"}
+    ) as response:
+        body = "".join(response.iter_text())
+
+    parsed = _sse_events(body)
+    starts = [data for kind, data in parsed if kind == "SUBAGENT_START"]
+    ends = [data for kind, data in parsed if kind == "SUBAGENT_END"]
+    assert starts[0]["model"] == "opencode/deepseek"
+    assert [(end["subagentId"], end["status"]) for end in ends] == [
+        ("ses_child", "failed")
+    ]
+    assert "Recovered" in body
+    assert body.count("event: RUN_FINISHED") == 1
+    assert body.index("Recovered") < body.index("event: RUN_FINISHED")
+
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    assert [
+        (subagent["id"], subagent["status"]) for subagent in state["subagents"]
+    ] == [("ses_child", "failed")]
+    assert state["subagents"][0]["ended_at"] is not None
+
+    rows = conn.execute(
+        "SELECT content, status FROM messages"
+        " WHERE thread_id = ? AND role = 'assistant' ORDER BY id",
+        (thread["id"],),
+    ).fetchall()
+    assert [(row["content"], row["status"]) for row in rows] == [
+        ("Recovered", "complete")
+    ]
+
+
+class _GatedChildEventStream:
+    """Starts a live child session, then blocks until closed."""
+
+    async def __aenter__(self):
+        async def gen():
+            yield {"type": "server.connected", "data": {}}
+            yield {
+                "type": "session.created",
+                "data": {
+                    "sessionID": "ses_child",
+                    "parentID": "ses_test",
+                    "agent": "general",
+                    "title": "Slow probe",
+                    "model": {"providerID": "opencode", "id": "deepseek"},
+                },
+            }
+            await asyncio.Event().wait()
+
+        return gen()
+
+    async def __aexit__(self, *args) -> bool:
+        return False
+
+
+def test_abort_marks_live_subagent_interrupted(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    thread = _create_thread(client)
+    monkeypatch.setattr(opencode, "event_stream", lambda: _GatedChildEventStream())
+
+    async def exercise() -> None:
+        stream = opencode_chat.stream_run(conn, thread["id"], "hello")
+        assert (await stream.__anext__())["type"] == "RUN_STARTED"
+        event = await asyncio.wait_for(stream.__anext__(), timeout=1)
+        assert event["type"] == "SUBAGENT_START"
+        await stream.aclose()
+        for _ in range(20):
+            if len(calls["interrupts"]) >= 2:
+                break
+            await asyncio.sleep(0)
+
+    asyncio.run(exercise())
+
+    assert sorted(calls["interrupts"]) == ["ses_child", "ses_test"]
+    subagents = opencode_state.list_subagents(conn, thread["id"])
+    assert len(subagents) == 1
+    assert subagents[0]["status"] == "interrupted"
+    assert subagents[0]["ended_at"] is not None
+    [row] = conn.execute(
+        "SELECT status FROM messages WHERE thread_id = ? AND role = 'assistant'",
+        (thread["id"],),
+    ).fetchall()
+    assert row["status"] == "interrupted"
+
+
+def test_stale_running_subagents_marked_interrupted(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    opencode_state.upsert_subagent(
+        conn,
+        thread["id"],
+        "ses_child",
+        agent="general",
+        title="Slow probe",
+        model="opencode/deepseek",
+    )
+    opencode_state.upsert_subagent(
+        conn,
+        thread["id"],
+        "ses_done",
+        agent="general",
+        title="Done probe",
+        model="opencode/deepseek",
+        started_at="2027-01-01T00:00:00+00:00",
+    )
+    opencode_state.finish_subagent(conn, thread["id"], "ses_done", "success")
+
+    opencode_state.mark_stale_subagents_interrupted(conn)
+
+    subagents = {s["id"]: s for s in opencode_state.list_subagents(conn, thread["id"])}
+    assert subagents["ses_child"]["status"] == "interrupted"
+    assert subagents["ses_child"]["ended_at"] is not None
+    assert subagents["ses_done"]["status"] == "success"
+    assert subagents["ses_done"]["ended_at"] is not None
+
+
+def test_stale_running_subagents_marked_interrupted_on_startup(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    db_path: Path,
+) -> None:
+    thread = _create_thread(client)
+    opencode_state.upsert_subagent(
+        conn,
+        thread["id"],
+        "ses_child",
+        agent="general",
+        title="Slow probe",
+        model="opencode/deepseek",
+    )
+
+    app = create_app(Settings(database_path=db_path))
+    with TestClient(app):
+        pass
+
+    [subagent] = opencode_state.list_subagents(conn, thread["id"])
+    assert subagent["status"] == "interrupted"
+    assert subagent["ended_at"] is not None
 
 
 def test_child_usage_and_compaction_never_reach_parent_state(

@@ -25,7 +25,7 @@ from app.api.suggestions import router as suggestions_router
 from app.api.threads import router as threads_router
 from app.config import Settings
 from app.db import ensure_initialized, set_db_path
-from app.services import app_settings, run_manager
+from app.services import app_settings, opencode_state, run_manager
 from app.services.chat import mark_stale_streaming_interrupted
 from app.services.data_dir import _row_counts, adopt_legacy_database, ensure_data_dir
 from app.services.session_notes import sweep_notes
@@ -159,6 +159,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         conn.row_factory = sqlite3.Row
         try:
             mark_stale_streaming_interrupted(conn)
+            opencode_state.mark_stale_subagents_interrupted(conn)
             app_settings.load_allowed_roots(conn)
             # Notes pending from a previous session are written here; a model
             # failure must not stop the app from starting.
