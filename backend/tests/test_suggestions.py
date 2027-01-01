@@ -210,6 +210,65 @@ def test_generate_falls_back_to_compaction_model_when_agent_model_empty(
     assert calls[0]["model"] == "test/compaction-model"
 
 
+def test_generate_ignores_opencode_agent_model(conn, monkeypatch) -> None:
+    thread_id, agent_id = _unit_thread(conn)
+    conn.execute("UPDATE agents SET model = ? WHERE id = ?", ("opencode/agent", agent_id))
+    conn.commit()
+    app_settings.set_compaction_model(conn, "deepseek/deepseek-chat")
+    app_settings.set_openrouter_key(conn, "sk-unit-key")
+    _add(conn, thread_id, "user", "question")
+    _add(conn, thread_id, "assistant", "answer")
+
+    calls = _fake_complete(monkeypatch, reply='["Follow up"]')
+
+    result = asyncio.run(generate(conn, thread_id))
+
+    assert result == ["Follow up"]
+    assert len(calls) == 1
+    assert calls[0]["model"] == "deepseek/deepseek-chat"
+
+
+def test_generate_ignores_any_opencode_provider_model(conn, monkeypatch) -> None:
+    thread_id, agent_id = _unit_thread(conn)
+    conn.execute(
+        "UPDATE agents SET model = ? WHERE id = ?",
+        ("opencode/deepseek-v4.1-flash-free", agent_id),
+    )
+    conn.commit()
+    app_settings.set_compaction_model(conn, "deepseek/deepseek-chat")
+    app_settings.set_openrouter_key(conn, "sk-unit-key")
+    _add(conn, thread_id, "user", "question")
+    _add(conn, thread_id, "assistant", "answer")
+
+    calls = _fake_complete(monkeypatch, reply='["Follow up"]')
+
+    result = asyncio.run(generate(conn, thread_id))
+
+    assert result == ["Follow up"]
+    assert len(calls) == 1
+    assert calls[0]["model"] == "deepseek/deepseek-chat"
+
+
+def test_generate_prefers_usable_agent_model(conn, monkeypatch) -> None:
+    thread_id, agent_id = _unit_thread(conn)
+    conn.execute(
+        "UPDATE agents SET model = ? WHERE id = ?", ("openai/gpt-4o-mini", agent_id)
+    )
+    conn.commit()
+    app_settings.set_compaction_model(conn, "deepseek/deepseek-chat")
+    app_settings.set_openrouter_key(conn, "sk-unit-key")
+    _add(conn, thread_id, "user", "question")
+    _add(conn, thread_id, "assistant", "answer")
+
+    calls = _fake_complete(monkeypatch, reply='["Follow up"]')
+
+    result = asyncio.run(generate(conn, thread_id))
+
+    assert result == ["Follow up"]
+    assert len(calls) == 1
+    assert calls[0]["model"] == "openai/gpt-4o-mini"
+
+
 def test_generate_provider_error_raises_unavailable(conn, monkeypatch) -> None:
     thread_id, _ = _unit_thread(conn)
     app_settings.set_openrouter_key(conn, "sk-unit-key")

@@ -76,7 +76,9 @@ def _model_for_thread(conn: sqlite3.Connection, thread: Thread) -> str:
         if row is not None and row["model"] is not None
         else ""
     )
-    return agent_model or app_settings.get_compaction_model(conn)
+    if agent_model and not agent_model.startswith("opencode/"):
+        return agent_model
+    return app_settings.get_compaction_model(conn)
 
 
 async def generate(conn: sqlite3.Connection, thread_id: int) -> list[str]:
