@@ -152,6 +152,50 @@ sqlite3 ~/.local/share/personal-chatbot/data/app.sqlite3 \
   ".backup ~/app-backup-$(date +%F).sqlite3"
 ```
 
+### Deploy script
+
+`scripts/deploy.sh` automates an upgrade from a checkout:
+
+```sh
+scripts/deploy.sh                  # build .deb, install, restart units, verify
+scripts/deploy.sh --restart-only   # skip build/install; restart and verify only
+scripts/deploy.sh --dry-run        # print planned commands, change nothing
+scripts/deploy.sh --build-only     # build the .deb and stop
+scripts/deploy.sh --help
+```
+
+After installing the package it reloads user units (`systemctl --user
+daemon-reload`), restarts every unit in `DEPLOY_UNITS` and then
+`DEPLOY_OPENCODE_UNITS`, waits for `http://127.0.0.1:$DEPLOY_PORT/api/health`,
+prints `systemctl --user status <all restarted units> --no-pager`, checks the
+workspace OpenAPI endpoints, and checks `DEPLOY_URL`. If a restart fails the
+script names the failing unit, prints the configured units' status, and exits
+non-zero. `--dry-run` can be combined with `--restart-only` (or the default
+mode) to show the build, install, restart, health, and status commands without
+running them.
+
+Per-host defaults live in `~/.config/personal-chatbot/deploy.env`; variables
+set explicitly in the environment override the file:
+
+```ini
+DEPLOY_UNITS="personal-chatbot-prod"
+DEPLOY_PORT=8002
+DEPLOY_URL="http://chatbot.localhost:8080"
+DEPLOY_OPENCODE_UNITS="opencode-prod"
+```
+
+Setting `DEPLOY_OPENCODE_UNITS="opencode-prod"` makes the script restart the
+prod OpenCode unit too. Restarting OpenCode interrupts live OpenCode sessions
+(running agent turns stop), so leave it empty for ordinary app-only upgrades
+and set it when OpenCode changed or you explicitly want that restart.
+
+Previously prod deploys left `DEPLOY_OPENCODE_UNITS` empty, and the `.deb`
+`postinst` only `try-restart`s the non-prod `opencode.service` and
+`personal-chatbot.service` units, so a manual
+`systemctl --user restart opencode-prod.service` was needed after an upgrade.
+With `DEPLOY_OPENCODE_UNITS="opencode-prod"` configured, `scripts/deploy.sh`
+restarts both prod units and prints their status in the same run.
+
 ## Uninstall
 
 Stop the services and remove the payload:
