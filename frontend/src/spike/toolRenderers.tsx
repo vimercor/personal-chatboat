@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type {
@@ -134,8 +134,22 @@ export interface SearchHighlightProps {
   searchActiveOccurrence?: number | null
 }
 
+/** Compare only the props that change the rendered text/marks. */
+function textPartPropsEqual(
+  prev: TextMessagePartProps & SearchHighlightProps,
+  next: TextMessagePartProps & SearchHighlightProps,
+): boolean {
+  return (
+    prev.text === next.text &&
+    prev.status?.type === next.status?.type &&
+    (prev.searchQuery ?? '') === (next.searchQuery ?? '') &&
+    (prev.searchActiveOccurrence ?? null) ===
+      (next.searchActiveOccurrence ?? null)
+  )
+}
+
 /** User text: literal whitespace, matching ChatView's user bubbles. */
-export function PlainTextRenderer({
+export const PlainTextRenderer = memo(function PlainTextRenderer({
   text,
   searchQuery = '',
   searchActiveOccurrence = null,
@@ -146,13 +160,13 @@ export function PlainTextRenderer({
       {query ? highlightText(text, query, searchActiveOccurrence) : text}
     </p>
   )
-}
+}, textPartPropsEqual)
 
 /**
  * Assistant text: markdown with fenced code blocks, matching ChatView's
  * MessageRow so replies keep their formatting under the new view.
  */
-export function MarkdownTextRenderer({
+export const MarkdownTextRenderer = memo(function MarkdownTextRenderer({
   text,
   status,
   searchQuery = '',
@@ -207,7 +221,7 @@ export function MarkdownTextRenderer({
       </ReactMarkdown>
     </div>
   )
-}
+}, textPartPropsEqual)
 
 /** Streamed reasoning, rendered with the existing collapsible ThinkingBlock. */
 export function ReasoningRenderer({ text, status }: ReasoningMessagePartProps) {

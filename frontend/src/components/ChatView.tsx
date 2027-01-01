@@ -1,5 +1,12 @@
 /** Conversation column: loads the thread's messages and streams new turns. */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useCopy } from '../hooks/useCopy'
 import { useChat } from '../hooks/useChat'
 import type { UseChatResult } from '../hooks/useChat'
@@ -83,6 +90,112 @@ export interface ChatViewProps {
   onToggleEditor?: () => void
   /** Pane reorder menu rendered beside the header actions. */
   paneMenu?: ReactNode
+}
+
+/**
+ * Per-row handlers stay message-id-bound and stable across streaming renders;
+ * the latest chat/parent callbacks are read through a ref so a skipped
+ * MessageRow render can never invoke a stale closure.
+ */
+function ChatMessageRow({
+  message,
+  agentName,
+  redoMessage,
+  continueMessage,
+  editMessage,
+  deleteMessage,
+  onForkThread,
+  onReply,
+  editWarning,
+  canRedo,
+  canEdit,
+  canFork,
+  canContinue,
+  searchMatch,
+  searchQuery,
+  searchActiveOccurrence,
+}: {
+  message: Message
+  agentName?: string
+  redoMessage: UseChatResult['redoMessage']
+  continueMessage: UseChatResult['continueMessage']
+  editMessage: UseChatResult['editMessage']
+  deleteMessage: UseChatResult['deleteMessage']
+  onForkThread?: (messageId: number) => void | Promise<void>
+  onReply?: (content: string) => void
+  editWarning?: string
+  canRedo: boolean
+  canEdit: boolean
+  canFork: boolean
+  canContinue: boolean
+  searchMatch: boolean
+  searchQuery: string
+  searchActiveOccurrence: number | null
+}) {
+  const latest = useRef({
+    redoMessage,
+    continueMessage,
+    editMessage,
+    deleteMessage,
+    onForkThread,
+    onReply,
+  })
+  latest.current = {
+    redoMessage,
+    continueMessage,
+    editMessage,
+    deleteMessage,
+    onForkThread,
+    onReply,
+  }
+  const id = message.id
+  const handleRedo = useCallback(() => {
+    void latest.current.redoMessage(id)
+  }, [id])
+  const handleContinue = useCallback(() => {
+    void latest.current.continueMessage(id)
+  }, [id])
+  const handleEdit = useCallback(
+    (content: string) => {
+      void latest.current.editMessage(id, content)
+    },
+    [id],
+  )
+  const handleFork = useCallback(() => {
+    void latest.current.onForkThread?.(id)
+  }, [id])
+  const handleDelete = useCallback(() => {
+    void latest.current.deleteMessage(id)
+  }, [id])
+  const handleReply = useCallback((content: string) => {
+    latest.current.onReply?.(content)
+  }, [])
+
+  return (
+    <MessageRow
+      message={message}
+      agentName={agentName}
+      searchMatch={searchMatch}
+      searchQuery={searchQuery}
+      searchActiveOccurrence={searchActiveOccurrence}
+      canRedo={canRedo}
+      onRedo={canRedo ? handleRedo : undefined}
+      canContinue={canContinue}
+      onContinue={
+        message.role === 'assistant' &&
+        (message.status === 'interrupted' || message.status === 'failed')
+          ? handleContinue
+          : undefined
+      }
+      canEdit={canEdit}
+      onEdit={canEdit ? handleEdit : undefined}
+      editWarning={editWarning}
+      canFork={canFork}
+      onFork={canFork ? handleFork : undefined}
+      onReply={onReply ? handleReply : undefined}
+      onDeleteMessage={message.status !== 'streaming' ? handleDelete : undefined}
+    />
+  )
 }
 
 export function ChatView({
@@ -326,9 +439,15 @@ export function ChatView({
               {index === thinkingBeforeIndex && (
                 <ThinkingBlock text={reasoning} streaming={isStreaming} />
               )}
-              <MessageRow
+              <ChatMessageRow
                 message={message}
                 agentName={agentName}
+                redoMessage={redoMessage}
+                continueMessage={continueMessage}
+                editMessage={editMessage}
+                deleteMessage={deleteMessage}
+                onForkThread={onForkThread}
+                onReply={onReply}
                 searchMatch={searchActiveMessageId === message.id}
                 searchQuery={activeSearchQuery}
                 searchActiveOccurrence={
@@ -337,25 +456,10 @@ export function ChatView({
                     : null
                 }
                 canRedo={canRedo}
-                onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
                 canContinue={isLast && !isStreaming}
-                onContinue={
-                  message.role === 'assistant' &&
-                  (message.status === 'interrupted' || message.status === 'failed')
-                    ? () => void continueMessage(message.id)
-                    : undefined
-                }
                 canEdit={canEdit}
-                onEdit={canEdit ? (content) => void editMessage(message.id, content) : undefined}
                 editWarning={editWarning}
                 canFork={canFork}
-                onFork={canFork ? () => void onForkThread?.(message.id) : undefined}
-                onReply={onReply}
-                onDeleteMessage={
-                  message.status !== 'streaming'
-                    ? () => void deleteMessage(message.id)
-                    : undefined
-                }
               />
               {index === thinkingAfterIndex && (
                 <ThinkingBlock text={reasoning} streaming={isStreaming} />

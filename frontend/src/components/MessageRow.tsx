@@ -1,5 +1,5 @@
 /** One conversation row: role-styled bubble, markdown body, redo/edit/fork actions. */
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
@@ -177,7 +177,108 @@ function CopyAction({ content }: { content: string }) {
   )
 }
 
-export function MessageRow({
+/** Markdown body, memoized so local row state changes skip reparsing. */
+const MessageMarkdown = memo(function MessageMarkdown({
+  content,
+  streaming,
+  searchQuery,
+  activeOccurrence,
+}: {
+  content: string
+  streaming: boolean
+  searchQuery: string
+  activeOccurrence: number | null
+}) {
+  const rehypePlugins = useMemo(
+    () =>
+      searchQuery
+        ? [
+            rehypeSearchHighlight({
+              query: searchQuery,
+              activeOccurrence,
+            }),
+          ]
+        : [],
+    [searchQuery, activeOccurrence],
+  )
+  return (
+    <div className="markdown">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={rehypePlugins}
+        components={{
+          pre: (props) => (
+            <CodeBlock deferHighlight={streaming}>
+              {props.children}
+            </CodeBlock>
+          ),
+          table: ({ node, ...rest }) => {
+            void node
+            return (
+              <div className="markdown-table-scroll">
+                <table {...rest} />
+              </div>
+            )
+          },
+          a: ({ node, href, children, ...rest }) => {
+            void node
+            if (href?.startsWith('#')) {
+              return (
+                <a href={href} {...rest}>
+                  {children}
+                </a>
+              )
+            }
+            return (
+              <a
+                href={href}
+                {...rest}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {children}
+              </a>
+            )
+          },
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  )
+})
+
+/**
+ * Compare rendering inputs only. Handlers are frequently inline closures from
+ * the parent; their presence controls which actions render, while stable
+ * per-row wrappers in the parent keep the invoked callbacks current.
+ */
+function messageRowPropsEqual(
+  prev: MessageRowProps,
+  next: MessageRowProps,
+): boolean {
+  return (
+    prev.message === next.message &&
+    prev.agentName === next.agentName &&
+    prev.editWarning === next.editWarning &&
+    prev.canRedo === next.canRedo &&
+    prev.canEdit === next.canEdit &&
+    prev.canFork === next.canFork &&
+    prev.canContinue === next.canContinue &&
+    prev.searchMatch === next.searchMatch &&
+    (prev.searchQuery ?? '') === (next.searchQuery ?? '') &&
+    (prev.searchActiveOccurrence ?? null) ===
+      (next.searchActiveOccurrence ?? null) &&
+    Boolean(prev.onRedo) === Boolean(next.onRedo) &&
+    Boolean(prev.onEdit) === Boolean(next.onEdit) &&
+    Boolean(prev.onFork) === Boolean(next.onFork) &&
+    Boolean(prev.onReply) === Boolean(next.onReply) &&
+    Boolean(prev.onDeleteMessage) === Boolean(next.onDeleteMessage) &&
+    Boolean(prev.onContinue) === Boolean(next.onContinue)
+  )
+}
+
+export const MessageRow = memo(function MessageRow({
   message,
   agentName,
   onRedo,
@@ -346,58 +447,12 @@ export function MessageRow({
                   : message.content}
               </p>
             ) : (
-              <div className="markdown">
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  rehypePlugins={
-                    trimmedSearchQuery
-                      ? [
-                          rehypeSearchHighlight({
-                            query: trimmedSearchQuery,
-                            activeOccurrence: searchActiveOccurrence,
-                          }),
-                        ]
-                      : []
-                  }
-                  components={{
-                    pre: (props) => (
-                      <CodeBlock deferHighlight={streaming}>
-                        {props.children}
-                      </CodeBlock>
-                    ),
-                    table: ({ node, ...rest }) => {
-                      void node
-                      return (
-                        <div className="markdown-table-scroll">
-                          <table {...rest} />
-                        </div>
-                      )
-                    },
-                    a: ({ node, href, children, ...rest }) => {
-                      void node
-                      if (href?.startsWith('#')) {
-                        return (
-                          <a href={href} {...rest}>
-                            {children}
-                          </a>
-                        )
-                      }
-                      return (
-                        <a
-                          href={href}
-                          {...rest}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          {children}
-                        </a>
-                      )
-                    },
-                  }}
-                >
-                  {message.content}
-                </ReactMarkdown>
-              </div>
+              <MessageMarkdown
+                content={message.content}
+                streaming={streaming}
+                searchQuery={trimmedSearchQuery}
+                activeOccurrence={searchActiveOccurrence}
+              />
             )}
             {message.status !== 'complete' && (
               <span className="text-xs text-[var(--ink-muted)]">
@@ -495,4 +550,4 @@ export function MessageRow({
       </div>
     </div>
   )
-}
+}, messageRowPropsEqual)

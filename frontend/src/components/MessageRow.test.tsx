@@ -716,3 +716,138 @@ describe('MessageRow search highlighting', () => {
     ).toBe(true)
   })
 })
+
+describe('MessageRow memoization', () => {
+  function trackedMessage(partial: Partial<Message> = {}) {
+    const base = msg({ duration_ms: 1200, ...partial })
+    let reads = 0
+    const tracked: Message = { ...base }
+    Object.defineProperty(tracked, 'duration_ms', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        reads += 1
+        return 1200
+      },
+    })
+    return { message: tracked, reads: () => reads }
+  }
+
+  it('skips rerendering when the message and display props are unchanged', () => {
+    const tracked = trackedMessage({ content: 'hello' })
+    const { rerender } = render(
+      <MessageRow
+        message={tracked.message}
+        canRedo={false}
+        agentName="Scout"
+        onReply={() => undefined}
+      />,
+    )
+    const baseline = tracked.reads()
+    expect(baseline).toBeGreaterThan(0)
+
+    rerender(
+      <MessageRow
+        message={tracked.message}
+        canRedo={false}
+        agentName="Scout"
+        onReply={() => undefined}
+      />,
+    )
+    expect(tracked.reads()).toBe(baseline)
+  })
+
+  it('rerenders when the message reference changes', () => {
+    const first = trackedMessage({ content: 'first reply' })
+    const second = trackedMessage({ content: 'second reply' })
+    const { rerender } = render(
+      <MessageRow message={first.message} canRedo={false} />,
+    )
+    expect(second.reads()).toBe(0)
+
+    rerender(<MessageRow message={second.message} canRedo={false} />)
+    expect(second.reads()).toBeGreaterThan(0)
+    expect(screen.getByText('second reply')).toBeTruthy()
+  })
+
+  it('rerenders when search props change', () => {
+    const tracked = trackedMessage({ content: 'find the needle' })
+    const { container, rerender } = render(
+      <MessageRow message={tracked.message} canRedo={false} />,
+    )
+    const initial = tracked.reads()
+
+    rerender(
+      <MessageRow
+        message={tracked.message}
+        canRedo={false}
+        searchQuery="needle"
+      />,
+    )
+    expect(tracked.reads()).toBeGreaterThan(initial)
+    expect(container.querySelectorAll('mark.search-hit')).toHaveLength(1)
+
+    const afterQuery = tracked.reads()
+    rerender(
+      <MessageRow
+        message={tracked.message}
+        canRedo={false}
+        searchQuery="needle"
+        searchMatch
+        searchActiveOccurrence={0}
+      />,
+    )
+    expect(tracked.reads()).toBeGreaterThan(afterQuery)
+    expect(container.querySelector('.msg-row')?.getAttribute('data-search-match')).toBe(
+      'true',
+    )
+    expect(container.querySelector('[data-search-active="true"]')).toBeTruthy()
+
+    const afterMatch = tracked.reads()
+    rerender(
+      <MessageRow
+        message={tracked.message}
+        canRedo={false}
+        searchQuery="needle"
+        searchMatch
+        searchActiveOccurrence={1}
+      />,
+    )
+    expect(tracked.reads()).toBeGreaterThan(afterMatch)
+  })
+
+  it('rerenders when canRedo changes', () => {
+    const tracked = trackedMessage()
+    const { rerender } = render(
+      <MessageRow message={tracked.message} canRedo={false} />,
+    )
+    const initial = tracked.reads()
+
+    rerender(
+      <MessageRow
+        message={tracked.message}
+        canRedo
+        onRedo={() => undefined}
+      />,
+    )
+    expect(tracked.reads()).toBeGreaterThan(initial)
+    expect(screen.getByRole('button', { name: 'Redo response' })).toBeTruthy()
+  })
+
+  it('rerenders when a handler appears or disappears', () => {
+    const tracked = trackedMessage()
+    const { rerender } = render(
+      <MessageRow message={tracked.message} canRedo={false} />,
+    )
+    const initial = tracked.reads()
+
+    rerender(
+      <MessageRow
+        message={tracked.message}
+        canRedo={false}
+        onReply={() => undefined}
+      />,
+    )
+    expect(tracked.reads()).toBeGreaterThan(initial)
+  })
+})

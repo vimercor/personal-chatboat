@@ -1499,3 +1499,167 @@ describe('ChatView agent status pill', () => {
     expect(pill.getAttribute('data-tone')).toBe('muted')
   })
 })
+
+describe('ChatView memoized rows', () => {
+  function trackedAssistant(content: string) {
+    const base = a(content)
+    let reads = 0
+    const tracked: Message = { ...base, duration_ms: 1200 }
+    Object.defineProperty(tracked, 'duration_ms', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        reads += 1
+        return 1200
+      },
+    })
+    return { message: tracked, reads: () => reads }
+  }
+
+  it('does not rerender settled rows while the streaming reply updates', () => {
+    const question = u('question')
+    const firstReply = trackedAssistant('settled reply')
+    const streaming = { ...a(''), status: 'streaming' as const }
+    const { rerender } = render(
+      <ChatView
+        threadId={9}
+        chat={makeChat([question, firstReply.message, streaming], {
+          isStreaming: true,
+        })}
+      />,
+    )
+    const baseline = firstReply.reads()
+    expect(baseline).toBeGreaterThan(0)
+
+    const updated = { ...streaming, content: 'new token' }
+    rerender(
+      <ChatView
+        threadId={9}
+        chat={makeChat([question, firstReply.message, updated], {
+          isStreaming: true,
+        })}
+      />,
+    )
+    expect(firstReply.reads()).toBe(baseline)
+    const streamingRow = document.querySelector(
+      `[data-message-id="${updated.id}"]`,
+    )
+    expect(streamingRow?.textContent).toContain('new token')
+  })
+
+  it('still updates settled rows when search props change', () => {
+    const question = u('find the needle')
+    const settled = trackedAssistant('a needle reply')
+    const streaming = { ...a(''), status: 'streaming' as const }
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Search test"
+        chat={makeChat([question, settled.message, streaming], {
+          isStreaming: true,
+        })}
+      />,
+    )
+    const baseline = settled.reads()
+
+    fireEvent.click(
+      within(screen.getByTestId('chat-header')).getByRole('button', {
+        name: 'Search conversation',
+      }),
+    )
+    const bar = screen.getByTestId('conversation-search')
+    fireEvent.change(within(bar).getByRole('textbox', { name: 'Search conversation' }), {
+      target: { value: 'needle' },
+    })
+
+    expect(settled.reads()).toBeGreaterThan(baseline)
+    const settledRow = document.querySelector(
+      `[data-message-id="${settled.message.id}"]`,
+    )
+    expect(settledRow?.querySelectorAll('mark.search-hit')).toHaveLength(1)
+  })
+
+  it('keeps per-row handlers targeting the correct message after streaming updates', async () => {
+    const user = userEvent.setup()
+    const question = u('question')
+    const settledReply = a('first reply')
+    const streaming = { ...a('partial'), status: 'streaming' as const }
+    const onForkThread = vi.fn()
+    const onDeleteMessage = vi.fn()
+    const { rerender } = render(
+      <ChatView
+        threadId={9}
+        chat={makeChat([question, settledReply, streaming], {
+          isStreaming: true,
+        })}
+        onForkThread={onForkThread}
+        onDeleteMessage={onDeleteMessage}
+      />,
+    )
+
+    rerender(
+      <ChatView
+        threadId={9}
+        chat={makeChat(
+          [question, settledReply, { ...streaming, content: 'partial more' }],
+          { isStreaming: true },
+        )}
+        onForkThread={onForkThread}
+        onDeleteMessage={onDeleteMessage}
+      />,
+    )
+
+    const finalReply = { ...streaming, content: 'done', status: 'complete' as const }
+    rerender(
+      <ChatView
+        threadId={9}
+        chat={makeChat([question, settledReply, finalReply])}
+        onForkThread={onForkThread}
+        onDeleteMessage={onDeleteMessage}
+      />,
+    )
+
+    const forkButtons = screen.getAllByRole('button', {
+      name: /fork conversation from here/i,
+    })
+    await user.click(forkButtons[0])
+    expect(onForkThread).toHaveBeenCalledWith(question.id)
+    await user.click(forkButtons[1])
+    expect(onForkThread).toHaveBeenLastCalledWith(settledReply.id)
+  })
+
+  it('calls the latest callbacks when an unchanged row skips rerendering', async () => {
+    const user = userEvent.setup()
+    const messages = [u('q1'), a('r1')]
+    const oldRedo = vi.fn().mockResolvedValue(undefined)
+    const newRedo = vi.fn().mockResolvedValue(undefined)
+    const oldFork = vi.fn()
+    const newFork = vi.fn()
+    const { rerender } = render(
+      <ChatView
+        threadId={9}
+        chat={makeChat(messages, { redoMessage: oldRedo })}
+        onForkThread={oldFork}
+      />,
+    )
+
+    rerender(
+      <ChatView
+        threadId={9}
+        chat={makeChat(messages, { redoMessage: newRedo })}
+        onForkThread={newFork}
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Redo response' }))
+    expect(newRedo).toHaveBeenCalledWith(messages[1].id)
+    expect(oldRedo).not.toHaveBeenCalled()
+
+    const forkButtons = screen.getAllByRole('button', {
+      name: /fork conversation from here/i,
+    })
+    await user.click(forkButtons[0])
+    expect(newFork).toHaveBeenCalledWith(messages[0].id)
+    expect(oldFork).not.toHaveBeenCalled()
+  })
+})

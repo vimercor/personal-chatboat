@@ -1,5 +1,5 @@
 /** Fenced code block: language tag, Copy, and theme-aware highlighting. */
-import { isValidElement, type ReactNode } from 'react'
+import { isValidElement, memo, useMemo, type ReactNode } from 'react'
 import { useCopy } from '../hooks/useCopy'
 import { downloadText, extensionFor } from '../lib/codeDownload'
 import { highlightCode } from '../lib/highlight'
@@ -112,7 +112,7 @@ export function languageOf(node: ReactNode): string | null {
   return match ? match[1] : null
 }
 
-export function CodeBlock({
+export const CodeBlock = memo(function CodeBlock({
   children,
   deferHighlight = false,
 }: {
@@ -122,9 +122,27 @@ export function CodeBlock({
   const { copy, copied } = useCopy()
   const language = languageOf(children)
   const code = textOf(children)
-  const highlighted = deferHighlight ? null : highlightCode(code, language)
+  // Markdown re-renders hand us a fresh children element even when the code is
+  // unchanged; highlight by the extracted strings so only real code/language
+  // changes do work.
+  const highlighted = useMemo(
+    () => (deferHighlight ? null : highlightCode(code, language)),
+    [code, language, deferHighlight],
+  )
   const searchMarks: SearchMarkRange[] = []
   collectSearchMarks(children, searchMarks, { offset: 0 })
+  const marksSignature = searchMarks
+    .map((mark) => `${mark.start}:${mark.end}:${mark.active ? 1 : 0}`)
+    .join(',')
+  const markedHtml = useMemo(
+    () =>
+      highlighted === null
+        ? ''
+        : applyMarksToHtml(highlighted, searchMarks),
+    // searchMarks only matters through its serialized signature.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [highlighted, marksSignature],
+  )
   // react-markdown hands us a `<code>` element as the pre child; unwrap it so
   // the deferred path still renders exactly one `<code>` while preserving any
   // search `<mark>` children.
@@ -163,12 +181,10 @@ export function CodeBlock({
         ) : (
           <code
             className={`hljs language-${language}`}
-            dangerouslySetInnerHTML={{
-              __html: applyMarksToHtml(highlighted, searchMarks),
-            }}
+            dangerouslySetInnerHTML={{ __html: markedHtml }}
           />
         )}
       </pre>
     </div>
   )
-}
+})
