@@ -16,6 +16,8 @@ export interface MergedChange {
   status: GitLetter
   origin: 'git' | 'tool' | 'both'
   tool?: string
+  additions?: number
+  deletions?: number
 }
 
 /** Only tools that mutate a file belong in the run's change timeline. */
@@ -56,13 +58,17 @@ export function mergeChangeLists(
   const gitPaths = new Set(gitFiles.map((file) => file.path))
   const merged: MergedChange[] = gitFiles.map((file) => {
     const tool = toolsByPath.get(file.path)
+    const churn: Pick<MergedChange, 'additions' | 'deletions'> = {}
+    if (file.additions !== undefined) churn.additions = file.additions
+    if (file.deletions !== undefined) churn.deletions = file.deletions
     return tool === undefined
-      ? { path: file.path, status: file.status, origin: 'git' }
+      ? { path: file.path, status: file.status, origin: 'git', ...churn }
       : {
           path: file.path,
           status: file.status,
           origin: 'both',
           tool: tool.tool,
+          ...churn,
         }
   })
   for (const file of toolFiles) {

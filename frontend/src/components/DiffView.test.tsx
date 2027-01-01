@@ -169,4 +169,35 @@ describe('DiffView', () => {
     rerender(<DiffView path="a.txt" patch={patch} deleted />)
     expect(screen.getByText('deleted')).toBeTruthy()
   })
+
+  it('renders hunk headers as full-width muted bands', () => {
+    const { container } = render(
+      <DiffView path="a.txt" patch={'@@ -1 +1 @@\n-one\n+two\n'} truncated />,
+    )
+    const hunk = container.querySelector('[data-kind="hunk"]') as HTMLElement
+    expect(hunk).not.toBeNull()
+    expect(hunk.textContent).toContain('@@ -1 +1 @@')
+    expect(hunk.classList.contains('diff-row--hunk')).toBe(true)
+    expect(hunk.style.backgroundColor).toBe('var(--surface)')
+    expect(hunk.className).toContain('w-full')
+  })
+
+  it('adds a coloured left accent to add and del rows while keeping tints', () => {
+    const { container } = render(
+      <DiffView
+        path="a.txt"
+        patch={'@@ -1 +1 @@\n-one\n+two\n'}
+        truncated
+      />,
+    )
+    const added = container.querySelector('[data-kind="add"]') as HTMLElement
+    const deleted = container.querySelector('[data-kind="del"]') as HTMLElement
+    expect(added.classList.contains('diff-row--add')).toBe(true)
+    expect(deleted.classList.contains('diff-row--del')).toBe(true)
+    expect(added.style.backgroundColor).toBe('var(--diff-add-soft)')
+    expect(deleted.style.backgroundColor).toBe('var(--diff-del-soft)')
+    // Sticky gutters stay.
+    const gutter = added.querySelector('span[aria-hidden="true"]') as HTMLElement
+    expect(gutter.className).toContain('sticky')
+  })
 })

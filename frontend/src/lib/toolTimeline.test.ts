@@ -96,4 +96,25 @@ describe('mergeChangeLists', () => {
       { path: 'y.ts', status: 'A', origin: 'tool', tool: 'write' },
     ])
   })
+
+  it('carries git churn onto merged rows and omits it when absent', () => {
+    const merged = mergeChangeLists(
+      [
+        { path: 'a.ts', status: 'M', additions: 4, deletions: 1 },
+        { path: 'b.ts', status: 'A' },
+      ],
+      [{ path: 'c.ts', status: 'A', tool: 'write' }],
+    )
+    expect(merged).toEqual([
+      {
+        path: 'a.ts',
+        status: 'M',
+        origin: 'git',
+        additions: 4,
+        deletions: 1,
+      },
+      { path: 'b.ts', status: 'A', origin: 'git' },
+      { path: 'c.ts', status: 'A', origin: 'tool', tool: 'write' },
+    ])
+  })
 })

@@ -53,6 +53,7 @@ function gutterMark(kind: DiffKind): string {
 function rowBackground(kind: DiffKind): string {
   if (kind === 'add') return 'var(--diff-add-soft)'
   if (kind === 'del') return 'var(--diff-del-soft)'
+  if (kind === 'hunk') return 'var(--surface)'
   return 'transparent'
 }
 
@@ -73,6 +74,7 @@ function textColor(kind: DiffKind): string {
 function gutterBackground(kind: DiffKind): string {
   if (kind === 'add') return 'var(--diff-add-soft)'
   if (kind === 'del') return 'var(--diff-del-soft)'
+  if (kind === 'hunk') return 'var(--surface)'
   return 'var(--bg)'
 }
 
@@ -97,7 +99,9 @@ function DiffBody({ patch }: { patch: string }) {
           <div
             key={index}
             data-kind={line.kind}
-            className="flex whitespace-pre"
+            className={`diff-row diff-row--${line.kind} flex whitespace-pre${
+              line.kind === 'hunk' ? ' w-full' : ''
+            }`}
             style={{ backgroundColor: rowBackground(line.kind) }}
           >
             <span

@@ -68,6 +68,18 @@
   --radius-tile: 0.625rem;
 }
 
+/* Diff rows: muted hunk bands and add/delete left accents (tokens only). */
+.diff-row--hunk {
+  border-top: 1px solid var(--edge);
+  border-bottom: 1px solid var(--edge);
+}
+.diff-row--add {
+  border-left: 3px solid var(--diff-add);
+}
+.diff-row--del {
+  border-left: 3px solid var(--diff-del);
+}
+
 /* Text-size preference scales every rem-based dimension. */
 :root[data-font-size='compact'] {
   font-size: 16px;

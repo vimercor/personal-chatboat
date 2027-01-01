@@ -317,6 +317,8 @@ export type GitLetter = 'M' | 'A' | 'D' | 'U' | 'C'
 export interface GitChangedFile {
   path: string
   status: GitLetter
+  additions?: number
+  deletions?: number
 }
 
 export interface GitStatus {
