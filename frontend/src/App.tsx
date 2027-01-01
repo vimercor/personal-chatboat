@@ -26,6 +26,11 @@ import { addProject, deleteProject, listProjects, renameProject, touchProject } 
 import { getTheme, updateTheme } from './api/settings'
 import { abortRun } from './api/runs'
 import {
+  deleteMemoryEntry,
+  getThreadMemory,
+  type MemoryEntry,
+} from './api/memory'
+import {
   applyTheme,
   isThemeId,
   readCachedTheme,
@@ -52,6 +57,7 @@ import { useShortcuts } from './hooks/useShortcuts'
 import { useViewportWidth } from './hooks/useViewportWidth'
 import { ShortcutsDialog } from './components/ShortcutsDialog'
 import { ActivityDrawer } from './components/ActivityDrawer'
+import { MemoryChips } from './components/MemoryChips'
 import { AgentModal } from './components/AgentModal'
 import { AppRail } from './components/AppRail'
 import { RunInbox } from './components/RunInbox'
@@ -165,6 +171,10 @@ export default function App() {
     readRecent(),
   )
   const activeThreadId = view.kind === 'session' ? view.threadId : null
+  const activeThreadIdRef = useRef(activeThreadId)
+  activeThreadIdRef.current = activeThreadId
+  const [memoryEntries, setMemoryEntries] = useState<MemoryEntry[]>([])
+  const memorySeqRef = useRef(0)
   const [inputHistory, setInputHistory] = useState<string[]>(() =>
     activeThreadId === null ? [] : readInputHistory(activeThreadId),
   )
@@ -338,6 +348,62 @@ export default function App() {
     chat.isStreaming,
   )
   const { runs, connection, refresh: refreshRuns } = useActiveRuns()
+  const refreshMemory = useCallback(async (threadId: number | null) => {
+    const seq = ++memorySeqRef.current
+    if (threadId === null) {
+      setMemoryEntries([])
+      return
+    }
+    try {
+      const entries = await getThreadMemory(threadId)
+      if (seq === memorySeqRef.current) setMemoryEntries(entries)
+    } catch {
+      if (seq === memorySeqRef.current) setMemoryEntries([])
+    }
+  }, [])
+  // Load memory for the active thread; a stale response cannot overwrite a
+  // newer thread's strip.
+  useEffect(() => {
+    setMemoryEntries([])
+    void refreshMemory(activeThreadId)
+  }, [activeThreadId, refreshMemory])
+  const memoryStreamRef = useRef({ activeThreadId, isStreaming: chat.isStreaming })
+  // The memory tool may edit files during a run; refetch once it settles.
+  useEffect(() => {
+    const seen = memoryStreamRef.current
+    memoryStreamRef.current = { activeThreadId, isStreaming: chat.isStreaming }
+    if (
+      seen.activeThreadId === activeThreadId &&
+      seen.isStreaming &&
+      !chat.isStreaming
+    ) {
+      void refreshMemory(activeThreadId)
+    }
+  }, [activeThreadId, chat.isStreaming, refreshMemory])
+  const handleRemoveMemory = useCallback(
+    async (entry: MemoryEntry) => {
+      const threadId = activeThreadIdRef.current
+      if (threadId === null) return
+      try {
+        const entries = await deleteMemoryEntry(threadId, {
+          scope: entry.scope,
+          file: entry.file,
+          index: entry.index,
+          text: entry.text,
+        })
+        if (activeThreadIdRef.current === threadId) {
+          memorySeqRef.current += 1
+          setMemoryEntries(entries)
+        }
+      } catch {
+        // A stale entry (409) or other failure: reload the current list.
+        if (activeThreadIdRef.current === threadId) {
+          await refreshMemory(threadId)
+        }
+      }
+    },
+    [refreshMemory],
+  )
   // Switching threads or finishing a send changes what is running: refetch
   // then rather than waiting for the next poll.
   const runsSeenRef = useRef({ activeThreadId, isStreaming: chat.isStreaming })
@@ -1149,6 +1215,7 @@ export default function App() {
                 : undefined
             }
           />
+          <MemoryChips entries={memoryEntries} onRemove={handleRemoveMemory} />
           {!USE_AUI_CHAT && (
             <>
               <FormBar

@@ -8,6 +8,7 @@ import App, { applyQuoteDraft, composerStopProps, USE_AUI_CHAT } from './App'
 import { Composer } from './components/Composer'
 import { ApiError } from './api/client'
 import { fetchFollowUps } from './api/suggestions'
+import { deleteMemoryEntry, getThreadMemory } from './api/memory'
 import { bufferFromServer, clearBuffers, writeBuffer } from './lib/editBuffers'
 import { readDrafts } from './lib/drafts'
 import { readInputHistory } from './lib/inputHistory'
@@ -127,6 +128,10 @@ vi.mock('./api/chat', () => ({
   deleteMessage: vi.fn(),
 }))
 vi.mock('./api/suggestions', () => ({ fetchFollowUps: vi.fn() }))
+vi.mock('./api/memory', () => ({
+  getThreadMemory: vi.fn().mockResolvedValue([]),
+  deleteMemoryEntry: vi.fn(),
+}))
 vi.mock('./api/runs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api/runs')>()
   return {
@@ -209,6 +214,8 @@ describe('App', () => {
     cleanup()
     localStorage.clear()
     vi.mocked(fetchFollowUps).mockReset().mockResolvedValue([])
+    vi.mocked(getThreadMemory).mockReset().mockResolvedValue([])
+    vi.mocked(deleteMemoryEntry).mockReset()
     // Unsaved editor text is memory-only and outlives a test's unmount.
     clearBuffers()
     // jsdom defaults to 1024px, which is below the code pane's overlay
@@ -2720,5 +2727,189 @@ describe('App background run inbox', () => {
     expect(listActiveRuns).toHaveBeenCalledTimes(2)
     await act(async () => finish())
     await waitFor(() => expect(listActiveRuns).toHaveBeenCalledTimes(3))
+  })
+})
+
+describe('App memory chips', () => {
+  beforeEach(() => {
+    cleanup()
+    localStorage.clear()
+    vi.mocked(getThreadMemory).mockReset().mockResolvedValue([])
+    vi.mocked(deleteMemoryEntry).mockReset()
+    Object.defineProperty(window, 'innerWidth', {
+      value: 1440,
+      writable: true,
+      configurable: true,
+    })
+  })
+
+  it('loads memory on thread switch and refreshes when a run finishes', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const { streamChat } = await import('./api/chat')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    vi.mocked(getThreadMemory)
+      .mockResolvedValueOnce([
+        {
+          scope: 'agent',
+          file: 'USER.md',
+          index: 0,
+          text: 'Prefers concise answers',
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          scope: 'agent',
+          file: 'USER.md',
+          index: 0,
+          text: 'Prefers concise answers',
+        },
+        {
+          scope: 'project',
+          file: 'PROJECT.md',
+          index: 0,
+          text: 'Uses pnpm',
+        },
+      ])
+    let finish!: () => void
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(streamChat).mockImplementation(async function* () {
+      yield { type: 'RUN_STARTED', runId: 'r1' }
+      await gate
+      yield { type: 'RUN_FINISHED' }
+    })
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    await screen.findByText('Prefers concise answers')
+    expect(getThreadMemory).toHaveBeenCalledWith(10)
+
+    const textarea = await screen.findByPlaceholderText('Ask anything…')
+    fireEvent.change(textarea, { target: { value: 'remember something' } })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+    await waitFor(() => expect(streamChat).toHaveBeenCalled())
+
+    // The tool may have edited memory during the run; finishing refetches.
+    await act(async () => finish())
+    await screen.findByText('Uses pnpm')
+    await waitFor(() => expect(getThreadMemory).toHaveBeenCalledTimes(2))
+  })
+
+  it('loads entries for the selected thread and clears them when the fetch fails', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const other: Thread = { ...thread, id: 11, title: 'Second thread' }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread, other])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([])
+    vi.mocked(getThreadMemory).mockImplementation((threadId) =>
+      threadId === 10
+        ? Promise.resolve([
+            {
+              scope: 'agent',
+              file: 'USER.md',
+              index: 0,
+              text: 'Thread ten memory',
+            },
+          ])
+        : Promise.reject(new Error('offline')),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    await screen.findByText('Thread ten memory')
+    expect(getThreadMemory).toHaveBeenCalledWith(10)
+
+    await userEvent.click(
+      within(screen.getByLabelText('Projects')).getByRole('button', {
+        name: 'Home',
+      }),
+    )
+    await userEvent.click(await screen.findByText('Second thread'))
+    await waitFor(() => expect(getThreadMemory).toHaveBeenCalledWith(11))
+    await waitFor(() =>
+      expect(screen.queryByText('Thread ten memory')).toBeNull(),
+    )
+    expect(screen.queryByText('Memory')).toBeNull()
+  })
+
+  it('removes a memory entry and updates the strip from the response', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const entry = {
+      scope: 'agent' as const,
+      file: 'USER.md',
+      index: 0,
+      text: 'Prefers concise answers',
+    }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    vi.mocked(getThreadMemory).mockResolvedValue([entry])
+    vi.mocked(deleteMemoryEntry).mockResolvedValue([])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    await screen.findByText('Prefers concise answers')
+
+    await userEvent.click(
+      screen.getByRole('button', {
+        name: 'Remove memory entry: Prefers concise answers',
+      }),
+    )
+    await waitFor(() =>
+      expect(deleteMemoryEntry).toHaveBeenCalledWith(10, entry),
+    )
+    await waitFor(() =>
+      expect(screen.queryByText('Prefers concise answers')).toBeNull(),
+    )
+    expect(
+      screen.queryByRole('button', { name: /Remove memory entry/ }),
+    ).toBeNull()
+  })
+
+  it('refetches memory when a removal conflicts', async () => {
+    const { ApiError } = await import('./api/client')
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    const stale = {
+      scope: 'agent' as const,
+      file: 'USER.md',
+      index: 0,
+      text: 'Old memory',
+    }
+    const fresh = { ...stale, text: 'New memory' }
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    vi.mocked(getThreadMemory)
+      .mockResolvedValueOnce([stale])
+      .mockResolvedValueOnce([fresh])
+    vi.mocked(deleteMemoryEntry).mockRejectedValue(
+      new ApiError(409, 'memory changed; reload'),
+    )
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    await screen.findByText('Old memory')
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Remove memory entry: Old memory' }),
+    )
+    await screen.findByText('New memory')
+    expect(getThreadMemory).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('Old memory')).toBeNull()
   })
 })
