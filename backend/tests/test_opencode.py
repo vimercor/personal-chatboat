@@ -2108,10 +2108,114 @@ def test_git_status_lists_changes(client, calls, repo, monkeypatch) -> None:
 
     assert body["is_repo"] is True
     assert body["files"] == [
-        {"path": "a.txt", "status": "M"},
-        {"path": "gone.txt", "status": "D"},
-        {"path": "new.txt", "status": "U"},
+        {"path": "a.txt", "status": "M", "additions": 1, "deletions": 1},
+        {"path": "gone.txt", "status": "D", "additions": 0, "deletions": 1},
+        {"path": "new.txt", "status": "U", "additions": 1, "deletions": 0},
     ]
+
+
+def test_git_status_reports_additions_and_deletions(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "a.txt").write_text("one\ntwo\nthree\n")
+    (repo / "new file.txt").write_text("first\nsecond\n")
+    thread_id = _thread_for_workspace(client, repo)
+
+    response = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    )
+
+    assert response.status_code == 200
+    by_path = {item["path"]: item for item in response.json()["files"]}
+    assert by_path["a.txt"]["additions"] == 2
+    assert by_path["a.txt"]["deletions"] == 0
+    assert by_path["new file.txt"]["additions"] == 2
+    assert by_path["new file.txt"]["deletions"] == 0
+
+
+def test_git_status_churn_handles_spaces_and_unicode_paths(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "café.txt").write_text("one\n")
+    _git(repo, "add", "café.txt")
+    _git(repo, "commit", "-qm", "unicode")
+    (repo / "café.txt").write_text("one\ntwo\n")
+    (repo / "untracked file.txt").write_text("u\n")
+    thread_id = _thread_for_workspace(client, repo)
+
+    response = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    )
+
+    assert response.status_code == 200
+    by_path = {item["path"]: item for item in response.json()["files"]}
+    assert by_path["café.txt"]["additions"] == 1
+    assert by_path["café.txt"]["deletions"] == 0
+    assert by_path["untracked file.txt"]["additions"] == 1
+    assert by_path["untracked file.txt"]["deletions"] == 0
+
+
+def test_git_status_binary_omits_churn(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "bin.dat").write_bytes(b"\x00\x01\x02")
+    _git(repo, "add", "bin.dat")
+    _git(repo, "commit", "-qm", "binary")
+    (repo / "bin.dat").write_bytes(b"\x00\x01\x03")
+    (repo / "untracked.bin").write_bytes(b"\x00\x01")
+    thread_id = _thread_for_workspace(client, repo)
+
+    response = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    )
+
+    assert response.status_code == 200
+    by_path = {item["path"]: item for item in response.json()["files"]}
+    assert "additions" not in by_path["bin.dat"]
+    assert "deletions" not in by_path["bin.dat"]
+    assert "additions" not in by_path["untracked.bin"]
+    assert "deletions" not in by_path["untracked.bin"]
+
+
+def test_git_status_churn_failure_still_returns_200(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "a.txt").write_text("two\n")
+    thread_id = _thread_for_workspace(client, repo)
+    original = opencode_module._run_git
+
+    def failing_numstat(workspace, args):
+        if args[:2] == ["diff", "--numstat"]:
+            raise RuntimeError("numstat failed")
+        return original(workspace, args)
+
+    monkeypatch.setattr(opencode_module, "_run_git", failing_numstat)
+
+    response = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    )
+
+    assert response.status_code == 200
+    by_path = {item["path"]: item for item in response.json()["files"]}
+    assert by_path["a.txt"]["status"] == "M"
+    assert "additions" not in by_path["a.txt"]
+    assert "deletions" not in by_path["a.txt"]
 
 
 def test_git_status_from_subfolder_workspace(
@@ -2138,7 +2242,9 @@ def test_git_status_from_subfolder_workspace(
     assert body["is_repo"] is True
     assert body["workspace"] == str(sub)
     assert Path(body["repo"]) == repo
-    assert body["files"] == [{"path": "a.txt", "status": "M"}]
+    assert body["files"] == [
+        {"path": "a.txt", "status": "M", "additions": 1, "deletions": 1}
+    ]
     assert body["truncated"] is False
 
 
@@ -2202,8 +2308,8 @@ def test_git_status_reports_rename_as_delete_and_add(
     ).json()
 
     assert body["files"] == [
-        {"path": "a.txt", "status": "D"},
-        {"path": "b.txt", "status": "A"},
+        {"path": "a.txt", "status": "D", "additions": 0, "deletions": 1},
+        {"path": "b.txt", "status": "A", "additions": 1, "deletions": 0},
     ]
 
 
@@ -2223,8 +2329,8 @@ def test_git_status_caps_entries(client, calls, repo, monkeypatch) -> None:
     ).json()
 
     assert body["files"] == [
-        {"path": "a.txt", "status": "M"},
-        {"path": "gone.txt", "status": "D"},
+        {"path": "a.txt", "status": "M", "additions": 1, "deletions": 1},
+        {"path": "gone.txt", "status": "D", "additions": 0, "deletions": 1},
     ]
     assert body["truncated"] is True
 

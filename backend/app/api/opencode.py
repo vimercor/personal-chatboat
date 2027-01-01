@@ -98,6 +98,8 @@ def _workspace_listing(root: Path) -> tuple[list[str], bool]:
 
 _GIT_TIMEOUT = 5.0
 _MAX_STATUS_FILES = 2000
+_MAX_CHURN_FILE_BYTES = 512 * 1024
+_MAX_CHURN_LINES = 50_000
 
 
 def _run_git(workspace: Path, args: list[str]) -> subprocess.CompletedProcess[bytes]:
@@ -636,6 +638,87 @@ def _guarded_path(workspace: Path, path: str) -> tuple[str, Path]:
     return relative, candidate
 
 
+def _parse_numstat_z(output: bytes) -> dict[str, tuple[int, int]]:
+    """Parse ``git diff --numstat -z`` into ``{repo_path: (additions, deletions)}``.
+
+    Binary entries report ``-`` counts and are skipped so their churn stays
+    absent. Rename/copy records carry an empty path followed by two NUL paths;
+    skip them gracefully (status itself runs with ``--no-renames``).
+    """
+    counts: dict[str, tuple[int, int]] = {}
+    fields = output.split(b"\0")
+    index = 0
+    while index < len(fields):
+        record = fields[index]
+        index += 1
+        if not record:
+            continue
+        parts = record.split(b"\t", 2)
+        if len(parts) != 3:
+            continue
+        added_raw, deleted_raw, path_raw = parts
+        if not path_raw:
+            if index + 1 >= len(fields):
+                break
+            index += 2
+            continue
+        try:
+            added = int(added_raw)
+            deleted = int(deleted_raw)
+            path = path_raw.decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            continue
+        counts[path] = (added, deleted)
+    return counts
+
+
+def _untracked_churn(path: Path) -> tuple[int, int] | None:
+    """Return ``(lines, 0)`` for a small text file, or ``None`` to omit churn."""
+    try:
+        if path.stat().st_size > _MAX_CHURN_FILE_BYTES:
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if b"\x00" in data[:BINARY_SNIFF_BYTES]:
+        return None
+    lines = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+    if lines > _MAX_CHURN_LINES:
+        return None
+    return lines, 0
+
+
+def _churn_counts(
+    workspace: Path, repo: Path, entries: list[tuple[str, str]]
+) -> dict[str, tuple[int, int]]:
+    """Return ``{workspace_relative_path: (additions, deletions)}`` for *entries*.
+
+    ``entries`` holds ``(relative_path, porcelain_xy)`` pairs. Tracked churn
+    comes from one numstat diff against HEAD; untracked files are counted
+    directly. Any failure leaves those fields absent instead of failing status.
+    """
+    counts: dict[str, tuple[int, int]] = {}
+    try:
+        result = _run_git(
+            workspace,
+            ["diff", "--numstat", "-z", "--no-renames", "HEAD", "--"],
+        )
+        if result.returncode == 0:
+            for repo_path, count in _parse_numstat_z(result.stdout).items():
+                relative = _workspace_relative(repo_path, workspace, repo)
+                if relative is not None:
+                    counts[relative] = count
+    except Exception:  # noqa: BLE001 - churn is optional, status must not fail
+        pass
+    for relative, xy in entries:
+        if xy != "??":
+            continue
+        untracked = _untracked_churn(workspace / relative)
+        if untracked is not None:
+            counts[relative] = untracked
+    return counts
+
+
 @router.get("/git/status")
 def git_status(thread_id: int, conn: Conn) -> dict[str, Any]:
     """List a thread workspace's changed files, read-only, against HEAD."""
@@ -660,7 +743,7 @@ def git_status(thread_id: int, conn: Conn) -> dict[str, Any]:
         workspace,
         ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"],
     )
-    files: list[dict[str, str]] = []
+    raw_entries: list[tuple[str, str, str]] = []
     for entry in result.stdout.split(b"\0"):
         if not entry:
             continue
@@ -674,15 +757,24 @@ def git_status(thread_id: int, conn: Conn) -> dict[str, Any]:
             part in _SKIP_DIRS for part in parts
         ):
             continue
-        files.append({"path": relative, "status": _status_letter(status_xy)})
+        raw_entries.append((relative, status_xy, _status_letter(status_xy)))
 
-    files.sort(key=lambda item: item["path"])
-    truncated = len(files) > _MAX_STATUS_FILES
+    raw_entries.sort(key=lambda item: item[0])
+    truncated = len(raw_entries) > _MAX_STATUS_FILES
+    visible = raw_entries[:_MAX_STATUS_FILES]
+    churn = _churn_counts(workspace, repo, [(rel, xy) for rel, xy, _ in visible])
+    files: list[dict[str, Any]] = []
+    for relative, _, letter in visible:
+        item: dict[str, Any] = {"path": relative, "status": letter}
+        counts = churn.get(relative)
+        if counts is not None:
+            item["additions"], item["deletions"] = counts
+        files.append(item)
     return {
         "workspace": str(workspace),
         "repo": str(repo),
         "is_repo": True,
-        "files": files[:_MAX_STATUS_FILES],
+        "files": files,
         "truncated": truncated,
     }
 

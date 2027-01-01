@@ -15,6 +15,7 @@ from app.api.chat import router as chat_router
 from app.api.enhance import router as enhance_router
 from app.api.export import router as export_router
 from app.api.folders import router as folders_router
+from app.api.memory import router as memory_router
 from app.api.opencode import router as opencode_router
 from app.api.projects import router as projects_router
 from app.api.runs import router as runs_router
@@ -200,6 +201,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(chat_router)
     app.include_router(runs_router)
     app.include_router(suggestions_router)
+    app.include_router(memory_router)
     app.include_router(opencode_router)
     from app.api.models import router as models_router
 
