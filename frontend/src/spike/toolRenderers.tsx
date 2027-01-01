@@ -11,12 +11,15 @@ import type {
   FormRequest,
   PermissionDecision,
   PermissionRequest,
+  ToolCall,
 } from '../types'
 import { CodeBlock } from '../components/CodeBlock'
 import { FormBar } from '../components/FormBar'
 import { PermissionBar } from '../components/PermissionBar'
+import { TerminalBlock } from '../components/TerminalBlock'
 import { ThinkingBlock } from '../components/ThinkingBlock'
 import { highlightText, rehypeSearchHighlight } from '../lib/searchHighlight'
+import { terminalCommand } from '../lib/toolTerminal'
 
 /** Render an arbitrary tool payload: strings verbatim, everything else JSON. */
 function stringify(value: unknown): string {
@@ -42,6 +45,17 @@ export function ToolCallRenderer(props: ToolCallMessagePartProps) {
     props.args != null &&
     typeof props.args === 'object' &&
     Object.keys(props.args as object).length > 0
+  const callStatus: ToolCall['status'] = props.isError
+    ? 'failed'
+    : isRunning
+      ? 'running'
+      : 'success'
+  const command = terminalCommand({
+    id: props.toolCallId,
+    name: props.toolName,
+    input: props.args,
+    status: callStatus,
+  })
 
   return (
     <div
@@ -74,21 +88,40 @@ export function ToolCallRenderer(props: ToolCallMessagePartProps) {
       </button>
       {open && (
         <div className="mt-1 flex flex-col gap-1">
-          {hasArgs && (
-            <pre
-              className="overflow-auto text-xs"
-              style={{ color: 'var(--ink-muted)' }}
-            >
-              {stringify(props.args)}
-            </pre>
-          )}
-          {hasResult && (
-            <pre
-              className="overflow-auto text-xs"
-              style={{ color: 'var(--ink-muted)' }}
-            >
-              {stringify(props.result)}
-            </pre>
+          {command ? (
+            <TerminalBlock
+              command={command}
+              output={
+                !props.isError && hasResult ? stringify(props.result) : undefined
+              }
+              error={
+                props.isError && hasResult ? stringify(props.result) : undefined
+              }
+              status={callStatus}
+            />
+          ) : (
+            <>
+              {hasArgs && (
+                <pre
+                  className="overflow-auto text-xs"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  {stringify(props.args)}
+                </pre>
+              )}
+              {hasResult && (
+                <pre
+                  className="overflow-auto text-xs"
+                  style={{
+                    color: props.isError
+                      ? 'var(--danger)'
+                      : 'var(--ink-muted)',
+                  }}
+                >
+                  {stringify(props.result)}
+                </pre>
+              )}
+            </>
           )}
         </div>
       )}
@@ -121,10 +154,12 @@ export function PlainTextRenderer({
  */
 export function MarkdownTextRenderer({
   text,
+  status,
   searchQuery = '',
   searchActiveOccurrence = null,
 }: TextMessagePartProps & SearchHighlightProps) {
   const query = searchQuery.trim()
+  const streaming = status?.type === 'running'
   return (
     <div className="markdown">
       <ReactMarkdown
@@ -140,7 +175,9 @@ export function MarkdownTextRenderer({
             : []
         }
         components={{
-          pre: (props) => <CodeBlock>{props.children}</CodeBlock>,
+          pre: (props) => (
+            <CodeBlock deferHighlight={streaming}>{props.children}</CodeBlock>
+          ),
           table: ({ node, ...rest }) => {
             void node
             return (

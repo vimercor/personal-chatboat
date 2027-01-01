@@ -360,7 +360,11 @@ export function MessageRow({
                       : []
                   }
                   components={{
-                    pre: (props) => <CodeBlock>{props.children}</CodeBlock>,
+                    pre: (props) => (
+                      <CodeBlock deferHighlight={streaming}>
+                        {props.children}
+                      </CodeBlock>
+                    ),
                     table: ({ node, ...rest }) => {
                       void node
                       return (

@@ -99,6 +99,31 @@ describe('AuiChatView', () => {
     expect(screen.getByText('read_file')).toBeTruthy()
   })
 
+  it('renders shell tool calls as terminal blocks', () => {
+    const chat = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'run tests', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+        { id: 2, thread_id: 1, role: 'assistant', content: 'done', status: 'complete', created_at: '2026-01-01T00:00:01Z' },
+      ],
+      toolCalls: [
+        {
+          id: 'tc-1',
+          name: 'bash',
+          input: { command: 'npm test' },
+          status: 'success',
+          output: '10 passed',
+        },
+      ],
+    })
+    render(<AuiChatView threadId={1} chat={chat} />)
+    fireEvent.click(screen.getByRole('button', { name: /1 tool call/ }))
+    const toggle = screen.getByText('bash').closest('button') as HTMLElement
+    fireEvent.click(toggle)
+    expect(screen.getByText('$ npm test')).toBeTruthy()
+    expect(screen.getByText('10 passed')).toBeTruthy()
+    expect(screen.getByTestId('terminal-block')).toBeTruthy()
+  })
+
   it('renders pending permissions and reports the decision', () => {
     const replyPermission = vi.fn(async () => {})
     const chat = mockChat({
@@ -110,6 +135,39 @@ describe('AuiChatView', () => {
     render(<AuiChatView threadId={1} chat={chat} />)
     fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
     expect(replyPermission).toHaveBeenCalledWith('p1', 'once')
+  })
+
+  it('defers code highlighting while streaming and highlights after completion', () => {
+    const content = ['```python', 'def greet():', '    return "hi"', '```'].join('\n')
+    const streaming = mockChat({
+      messages: [
+        { id: 1, thread_id: 1, role: 'user', content: 'show code', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+        { id: 2, thread_id: 1, role: 'assistant', content, status: 'streaming', created_at: '2026-01-01T00:00:01Z' },
+      ],
+      isStreaming: true,
+    })
+    const { container, rerender } = render(
+      <AuiChatView threadId={1} chat={streaming} />,
+    )
+    expect(container.querySelector('.codeblock .hljs')).toBeNull()
+    expect(container.querySelector('.codeblock pre')?.textContent).toContain(
+      'def greet():',
+    )
+
+    rerender(
+      <AuiChatView
+        threadId={1}
+        chat={mockChat({
+          messages: [
+            { id: 1, thread_id: 1, role: 'user', content: 'show code', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+            { id: 2, thread_id: 1, role: 'assistant', content, status: 'complete', created_at: '2026-01-01T00:00:01Z' },
+          ],
+        })}
+      />,
+    )
+    expect(container.querySelector('.codeblock .hljs-keyword')?.textContent).toBe(
+      'def',
+    )
   })
 
   it('renders assistant markdown and streamed reasoning', () => {

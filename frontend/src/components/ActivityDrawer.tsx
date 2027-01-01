@@ -2,9 +2,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { matchedCallIds, subagentLabel } from '../lib/subagentView'
 import { filePathFromToolCall } from '../lib/toolCallFiles'
+import { terminalCommand } from '../lib/toolTerminal'
 import type { SubagentRun, ToolCall } from '../types'
 import { ChevronRightIcon } from './icons'
 import { SubagentList } from './SubagentList'
+import { TerminalBlock } from './TerminalBlock'
 
 /** Small status glyph matching the assistant-ui Elements activity rows. */
 function StatusIcon({ status }: { status: string }) {
@@ -183,6 +185,7 @@ function ToolCallCard({
   // A spawn call reads as `agent · description · status`; its raw JSON input
   // is noise once the label has said the same thing.
   const label = subagentLabel(call)
+  const command = terminalCommand(call)
   return (
     <li className="flex min-w-0 flex-col text-sm">
       <details>
@@ -202,16 +205,30 @@ function ToolCallCard({
           className="ms-[var(--space-5)] flex flex-col gap-[var(--space-1)] pt-[var(--space-1)]"
           style={{ color: 'var(--ink-muted)' }}
         >
-          {!label && call.input != null && (
-            <pre className="overflow-x-auto text-xs">{detail(call.input)}</pre>
-          )}
-          {call.output != null && (
-            <pre className="overflow-x-auto text-xs">{detail(call.output)}</pre>
-          )}
-          {call.error != null && (
-            <pre className="overflow-x-auto text-xs" style={{ color: 'var(--danger)' }}>
-              {detail(call.error)}
-            </pre>
+          {command ? (
+            <TerminalBlock
+              command={command}
+              output={call.output != null ? detail(call.output) : undefined}
+              error={call.error != null ? detail(call.error) : undefined}
+              status={call.status}
+            />
+          ) : (
+            <>
+              {!label && call.input != null && (
+                <pre className="overflow-x-auto text-xs">{detail(call.input)}</pre>
+              )}
+              {call.output != null && (
+                <pre className="overflow-x-auto text-xs">{detail(call.output)}</pre>
+              )}
+              {call.error != null && (
+                <pre
+                  className="overflow-x-auto text-xs"
+                  style={{ color: 'var(--danger)' }}
+                >
+                  {detail(call.error)}
+                </pre>
+              )}
+            </>
           )}
         </div>
       </details>

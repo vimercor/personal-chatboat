@@ -93,6 +93,96 @@ describe('ActivityDrawer', () => {
     expect(onOpenFile).toHaveBeenCalledWith('src/b.ts')
   })
 
+  it('renders a terminal block for a settled shell call', async () => {
+    const user = userEvent.setup()
+    render(
+      <ActivityDrawer
+        calls={[
+          {
+            id: 't1',
+            name: 'bash',
+            status: 'success',
+            input: { command: 'npm test' },
+            output: '10 passed',
+          },
+        ]}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: /activity/i }))
+    await user.click(screen.getByText('bash · success'))
+    expect(screen.getByText('$ npm test')).toBeTruthy()
+    expect(screen.getByText('10 passed')).toBeTruthy()
+    expect(screen.queryByText(/"command": "npm test"/)).toBeNull()
+    expect(document.querySelector('[data-testid="terminal-block"]')).toBeTruthy()
+  })
+
+  it('renders failed shell errors in the danger colour', async () => {
+    const user = userEvent.setup()
+    render(
+      <ActivityDrawer
+        calls={[
+          {
+            id: 't1',
+            name: 'BASH',
+            status: 'failed',
+            input: { cmd: 'make' },
+            error: 'make: *** [all] Error 2',
+          },
+        ]}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: /activity/i }))
+    await user.click(screen.getByText('BASH · failed'))
+    expect(screen.getByText('$ make')).toBeTruthy()
+    const error = screen.getByText('make: *** [all] Error 2')
+    expect(error.style.color).toBe('var(--danger)')
+  })
+
+  it('keeps the old rendering for non-shell calls and failed errors', async () => {
+    const user = userEvent.setup()
+    render(
+      <ActivityDrawer
+        calls={[
+          {
+            id: 'g1',
+            name: 'glob',
+            status: 'failed',
+            input: { pattern: '**/*.ts' },
+            error: 'permission denied',
+          },
+        ]}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: /activity/i }))
+    await user.click(screen.getByText('glob · failed'))
+    expect(screen.getByText(/"pattern": "\*\*\/\*\.ts"/)).toBeTruthy()
+    const error = screen.getByText('permission denied')
+    expect(error.style.color).toBe('var(--danger)')
+    expect(document.querySelector('[data-testid="terminal-block"]')).toBeNull()
+  })
+
+  it('falls back to the old rendering when a shell call has no string command', async () => {
+    const user = userEvent.setup()
+    render(
+      <ActivityDrawer
+        calls={[
+          {
+            id: 'b1',
+            name: 'bash',
+            status: 'success',
+            input: { foo: 'bar' },
+            output: 'raw',
+          },
+        ]}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: /activity/i }))
+    await user.click(screen.getByText('bash · success'))
+    expect(screen.getByText(/"foo": "bar"/)).toBeTruthy()
+    expect(screen.getByText('raw')).toBeTruthy()
+    expect(document.querySelector('[data-testid="terminal-block"]')).toBeNull()
+  })
+
   it('test_clearing_calls_resets_to_collapsed', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<ActivityDrawer calls={calls} />)

@@ -112,13 +112,26 @@ export function languageOf(node: ReactNode): string | null {
   return match ? match[1] : null
 }
 
-export function CodeBlock({ children }: { children?: ReactNode }) {
+export function CodeBlock({
+  children,
+  deferHighlight = false,
+}: {
+  children?: ReactNode
+  deferHighlight?: boolean
+}) {
   const { copy, copied } = useCopy()
   const language = languageOf(children)
   const code = textOf(children)
-  const highlighted = highlightCode(code, language)
+  const highlighted = deferHighlight ? null : highlightCode(code, language)
   const searchMarks: SearchMarkRange[] = []
   collectSearchMarks(children, searchMarks, { offset: 0 })
+  // react-markdown hands us a `<code>` element as the pre child; unwrap it so
+  // the deferred path still renders exactly one `<code>` while preserving any
+  // search `<mark>` children.
+  const codeElement =
+    isValidElement(children) && children.type === 'code'
+      ? (children.props as { children?: ReactNode }).children
+      : children
 
   return (
     <div className="codeblock" data-language={language ?? undefined}>
@@ -142,7 +155,11 @@ export function CodeBlock({ children }: { children?: ReactNode }) {
       </div>
       <pre>
         {highlighted === null ? (
-          children
+          <code
+            className={language ? `language-${language}` : undefined}
+          >
+            {codeElement}
+          </code>
         ) : (
           <code
             className={`hljs language-${language}`}

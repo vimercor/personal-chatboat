@@ -265,6 +265,34 @@ describe('MessageRow', () => {
     expect(document.querySelector('.codeblock .hljs-string')).toBeTruthy()
   })
 
+  it('defers code highlighting while streaming and highlights after completion', () => {
+    const md = ['```python', 'def greet():', '    return "hi"', '```'].join('\n')
+    const { container, rerender } = render(
+      <MessageRow
+        message={msg({ content: md, status: 'streaming' })}
+        canRedo={false}
+      />,
+    )
+    expect(container.querySelector('.codeblock .hljs')).toBeNull()
+    expect(container.querySelector('.codeblock pre')?.textContent).toContain(
+      'def greet():',
+    )
+    expect(container.querySelector('.codeblock pre')?.textContent).not.toContain(
+      '```',
+    )
+
+    rerender(
+      <MessageRow
+        message={msg({ content: md, status: 'complete' })}
+        canRedo={false}
+      />,
+    )
+    expect(container.querySelector('.codeblock .hljs-keyword')?.textContent).toBe(
+      'def',
+    )
+    expect(container.querySelector('.codeblock .hljs-string')).toBeTruthy()
+  })
+
   it('renders an unknown language as plain escaped code', () => {
     const md = ['```weird', 'alpha <beta>', '```'].join('\n')
     render(<MessageRow message={msg({ content: md })} canRedo={false} />)
@@ -611,6 +639,49 @@ describe('MessageRow search highlighting', () => {
     )
     expect(container.querySelectorAll('mark.search-hit')).toHaveLength(4)
     expect(container.querySelectorAll('[data-search-active="true"]')).toHaveLength(0)
+  })
+
+  it('keeps code search marks while streaming and after completion', () => {
+    const content = [
+      '```python',
+      'def needle():',
+      '    return "needle"',
+      '```',
+    ].join('\n')
+    const { container, rerender } = render(
+      <MessageRow
+        message={msg({ content, status: 'streaming' })}
+        canRedo={false}
+        searchQuery="needle"
+        searchActiveOccurrence={0}
+      />,
+    )
+    const streamingMarks = Array.from(
+      container.querySelectorAll('.codeblock pre mark.search-hit'),
+    )
+    expect(streamingMarks.map((mark) => mark.textContent)).toEqual([
+      'needle',
+      'needle',
+    ])
+    expect(streamingMarks[0].getAttribute('data-search-active')).toBe('true')
+    expect(container.querySelector('.codeblock .hljs')).toBeNull()
+
+    rerender(
+      <MessageRow
+        message={msg({ content, status: 'complete' })}
+        canRedo={false}
+        searchQuery="needle"
+        searchActiveOccurrence={1}
+      />,
+    )
+    const settledMarks = Array.from(
+      container.querySelectorAll('.codeblock pre mark.search-hit'),
+    )
+    expect(settledMarks).toHaveLength(2)
+    expect(settledMarks[1].getAttribute('data-search-active')).toBe('true')
+    expect(container.querySelector('.codeblock .hljs-keyword')?.textContent).toBe(
+      'def',
+    )
   })
 
   it('marks only the first fragment of a multi-token active occurrence in code', () => {
