@@ -182,6 +182,9 @@ export function CodePane({
   const [git, setGit] = useState<GitStatus | null>(null)
   const [gitError, setGitError] = useState<string | null>(null)
   const [gitKey, setGitKey] = useState(0)
+  // Manual refreshes bypass the server's short git-status cache; automatic
+  // loads keep using it.
+  const gitRefresh = useRef(false)
   const [diff, setDiff] = useState<{ path: string; value: GitDiff } | null>(null)
   const [diffLoading, setDiffLoading] = useState(false)
   const [diffError, setDiffError] = useState<string | null>(null)
@@ -259,6 +262,7 @@ export function CodePane({
     setFilter('')
     setModes({})
     diffPaths.current = new Set()
+    gitRefresh.current = false
     setGit(null)
     setGitError(null)
     setDiff(null)
@@ -308,8 +312,13 @@ export function CodePane({
   // Refresh the working-tree status; selecting Changes and ↻ re-run this.
   useEffect(() => {
     let cancelled = false
+    const forceRefresh = gitRefresh.current
+    gitRefresh.current = false
     setGitError(null)
-    gitStatus(threadId)
+    const request = forceRefresh
+      ? gitStatus(threadId, { refresh: true })
+      : gitStatus(threadId)
+    request
       .then((result) => {
         if (cancelled) return
         setGit(result)
@@ -624,12 +633,14 @@ export function CodePane({
   function refresh() {
     setListingKey((key) => key + 1)
     setFileKey((key) => key + 1)
+    gitRefresh.current = true
     setGitKey((key) => key + 1)
     setDiffKey((key) => key + 1)
   }
 
   function selectChanges() {
     setSidebar('changes')
+    gitRefresh.current = true
     setGitKey((key) => key + 1)
   }
 
@@ -710,6 +721,7 @@ export function CodePane({
         // Any read of this file still on the wire predates this save.
         noteMutation(path)
         setBufferTick((tick) => tick + 1)
+        gitRefresh.current = true
         setGitKey((key) => key + 1)
         setDiffKey((key) => key + 1)
         // This save is the event that settles its own path, and only it.

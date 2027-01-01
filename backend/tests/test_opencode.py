@@ -86,6 +86,13 @@ def client(db_path: Path, conn: sqlite3.Connection) -> TestClient:
     return TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def clear_git_status_cache():
+    opencode_module._git_status_cache.clear()
+    yield
+    opencode_module._git_status_cache.clear()
+
+
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch) -> dict:
     """Patch the OpenCode provider with in-memory fakes."""
@@ -2407,6 +2414,183 @@ def test_git_status_caps_entries(client, calls, repo, monkeypatch) -> None:
         {"path": "gone.txt", "status": "D", "additions": 0, "deletions": 1},
     ]
     assert body["truncated"] is True
+
+
+def test_git_status_untracked_churn_budget_bounds_reads(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    monkeypatch.setattr(opencode_module, "_MAX_UNTRACKED_CHURN_TOTAL_BYTES", 100)
+    for index in range(10):
+        (repo / f"u{index:02}.txt").write_text("line\n" * 6)
+    thread_id = _thread_for_workspace(client, repo)
+    original = opencode_module._untracked_churn
+    read: list[str] = []
+
+    def counting_churn(path: Path):
+        read.append(path.name)
+        return original(path)
+
+    monkeypatch.setattr(opencode_module, "_untracked_churn", counting_churn)
+
+    response = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    untracked = {item["path"]: item for item in body["files"]}
+    assert len(untracked) == 10
+    # 30 bytes per file against a 100-byte budget: three reads, then stop.
+    assert len(read) == 3
+    assert sum(1 for item in untracked.values() if "additions" in item) == 3
+    assert all(item["status"] == "U" for item in untracked.values())
+
+
+def test_git_status_cache_serves_repeat_and_refresh_bypasses(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "a.txt").write_text("two\n")
+    thread_id = _thread_for_workspace(client, repo)
+    original = opencode_module._run_git
+    calls_made: list[list[str]] = []
+
+    def spy_run_git(workspace, args):
+        calls_made.append(args)
+        return original(workspace, args)
+
+    monkeypatch.setattr(opencode_module, "_run_git", spy_run_git)
+
+    first = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    )
+    assert first.status_code == 200
+    after_first = len(calls_made)
+    assert after_first > 0
+
+    second = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    )
+    assert second.status_code == 200
+    assert second.json() == first.json()
+    assert len(calls_made) == after_first
+
+    refreshed = client.get(
+        "/api/opencode/git/status",
+        params={"thread_id": thread_id, "refresh": 1},
+    )
+    assert refreshed.status_code == 200
+    assert refreshed.json() == first.json()
+    assert len(calls_made) > after_first
+
+
+def test_git_status_cache_expires(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    monkeypatch.setattr(opencode_module, "_GIT_STATUS_CACHE_TTL", 0.0)
+    thread_id = _thread_for_workspace(client, repo)
+    original = opencode_module._run_git
+    calls_made: list[list[str]] = []
+
+    def spy_run_git(workspace, args):
+        calls_made.append(args)
+        return original(workspace, args)
+
+    monkeypatch.setattr(opencode_module, "_run_git", spy_run_git)
+
+    assert client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).status_code == 200
+    after_first = len(calls_made)
+    assert client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).status_code == 200
+    assert len(calls_made) > after_first
+
+
+def test_git_status_cache_invalidates_on_head_and_index_changes(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    (repo / "a.txt").write_text("two\n")
+    thread_id = _thread_for_workspace(client, repo)
+
+    first = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+    assert any(item["path"] == "a.txt" for item in first["files"])
+
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-qm", "two")
+    second = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+    assert second["files"] == []
+
+    _git(repo, "checkout", "-q", "-b", "feature/cache")
+    third = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+    assert third["branch"] == "feature/cache"
+
+
+def test_git_status_cache_invalidates_in_linked_worktree(
+    client, calls, repo, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    worktree = tmp_path / "linked"
+    _git(repo, "worktree", "add", "-q", str(worktree), "-b", "linked-one")
+    thread_id = _thread_for_workspace(client, worktree)
+
+    first = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+    assert first["branch"] == "linked-one"
+
+    _git(worktree, "checkout", "-q", "-b", "linked-two")
+    second = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+    assert second["branch"] == "linked-two"
+
+
+def test_git_status_signature_failure_still_returns_200(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    thread_id = _thread_for_workspace(client, repo)
+
+    def failing_signature(repo_path):
+        raise RuntimeError("signature failed")
+
+    monkeypatch.setattr(opencode_module, "_git_status_signature", failing_signature)
+
+    for _ in range(2):
+        response = client.get(
+            "/api/opencode/git/status", params={"thread_id": thread_id}
+        )
+        assert response.status_code == 200
+        assert response.json()["is_repo"] is True
 
 
 def test_git_status_missing_git_reports_503(

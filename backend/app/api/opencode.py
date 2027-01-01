@@ -100,6 +100,17 @@ _GIT_TIMEOUT = 5.0
 _MAX_STATUS_FILES = 2000
 _MAX_CHURN_FILE_BYTES = 512 * 1024
 _MAX_CHURN_LINES = 50_000
+# Bound the total untracked churn work per git-status call: at most this many
+# bytes are read across untracked files, and at most this many files are
+# considered (empty files consume no byte budget).
+_MAX_UNTRACKED_CHURN_TOTAL_BYTES = 2 * 1024 * 1024
+_MAX_UNTRACKED_CHURN_FILES = 500
+_GIT_STATUS_CACHE_TTL = 2.0
+_GIT_STATUS_CACHE_MAX_ENTRIES = 64
+# workspace path -> (monotonic timestamp, HEAD/index signature, payload)
+_git_status_cache: dict[
+    str, tuple[float, tuple[object, ...] | None, dict[str, Any]]
+] = {}
 
 
 def _run_git(workspace: Path, args: list[str]) -> subprocess.CompletedProcess[bytes]:
@@ -133,6 +144,140 @@ def _git_toplevel(workspace: Path) -> Path | None:
         return None
     top = result.stdout.decode().strip()
     return Path(top) if top else None
+
+
+def _git_dir(repo: Path) -> Path | None:
+    """Return the git directory for *repo*, handling linked worktree files."""
+    dotgit = repo / ".git"
+    if dotgit.is_dir():
+        return dotgit
+    if dotgit.is_file():
+        try:
+            raw = dotgit.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return None
+        prefix = "gitdir:"
+        if raw.startswith(prefix):
+            target = raw[len(prefix) :].strip()
+            if target:
+                path = Path(target)
+                if not path.is_absolute():
+                    path = (repo / path).resolve()
+                return path
+    return None
+
+
+def _git_common_dir(git_dir: Path) -> Path:
+    """Return the shared git directory, resolving a worktree's ``commondir``."""
+    try:
+        raw = (git_dir / "commondir").read_text(
+            encoding="utf-8", errors="replace"
+        ).strip()
+    except OSError:
+        return git_dir
+    if not raw:
+        return git_dir
+    path = Path(raw)
+    if not path.is_absolute():
+        path = (git_dir / path).resolve()
+    return path
+
+
+def _git_status_signature(repo: Path | None) -> tuple[object, ...] | None:
+    """Return a cheap signature that changes when HEAD or the index changes.
+
+    Reads filesystem metadata only (no git subprocess), so cache hits stay
+    free. Returns ``None`` when the git metadata cannot be read, in which case
+    the caller simply recomputes.
+    """
+    if repo is None:
+        return None
+    git_dir = _git_dir(repo)
+    if git_dir is None:
+        return None
+    common = _git_common_dir(git_dir)
+    try:
+        head_path = git_dir / "HEAD"
+        head_stat = head_path.stat()
+        head_raw = head_path.read_bytes()
+    except OSError:
+        return None
+    try:
+        index_stat = (git_dir / "index").stat()
+        index_sig: tuple[object, ...] = (
+            "index",
+            index_stat.st_mtime_ns,
+            index_stat.st_size,
+        )
+    except OSError:
+        index_sig = ("index", None)
+    parts: list[object] = [
+        ("head", head_raw, head_stat.st_mtime_ns, head_stat.st_size),
+        index_sig,
+    ]
+    head_text = head_raw.decode("utf-8", errors="replace").strip()
+    if head_text.startswith("ref:"):
+        ref = head_text[4:].strip()
+        if ref:
+            for base in (git_dir, common):
+                ref_path = base / ref
+                try:
+                    ref_stat = ref_path.stat()
+                    ref_raw = ref_path.read_bytes()
+                except OSError:
+                    continue
+                parts.append(
+                    (
+                        "ref",
+                        str(ref_path),
+                        ref_stat.st_mtime_ns,
+                        ref_stat.st_size,
+                        ref_raw,
+                    )
+                )
+                break
+            else:
+                packed = common / "packed-refs"
+                try:
+                    packed_stat = packed.stat()
+                    parts.append(
+                        ("packed-refs", packed_stat.st_mtime_ns, packed_stat.st_size)
+                    )
+                except OSError:
+                    parts.append(("packed-refs", None))
+    return tuple(parts)
+
+
+def _cached_git_status(workspace: Path) -> dict[str, Any] | None:
+    """Return a fresh cached status payload for *workspace*, or ``None``."""
+    key = str(workspace)
+    cached = _git_status_cache.get(key)
+    if cached is None:
+        return None
+    timestamp, signature, payload = cached
+    if time.monotonic() - timestamp >= _GIT_STATUS_CACHE_TTL:
+        _git_status_cache.pop(key, None)
+        return None
+    if signature is None:
+        return payload
+    try:
+        repo_raw = payload.get("repo")
+        current = _git_status_signature(Path(repo_raw) if repo_raw else None)
+    except Exception:  # noqa: BLE001 - cache validation must never fail status
+        return None
+    if current is not None and current == signature:
+        return payload
+    return None
+
+
+def _remember_git_status(
+    workspace: Path, signature: tuple[object, ...] | None, payload: dict[str, Any]
+) -> None:
+    key = str(workspace)
+    _git_status_cache[key] = (time.monotonic(), signature, payload)
+    if len(_git_status_cache) > _GIT_STATUS_CACHE_MAX_ENTRIES:
+        oldest = min(_git_status_cache, key=lambda item: _git_status_cache[item][0])
+        _git_status_cache.pop(oldest, None)
 
 
 def _git_branch(workspace: Path) -> str | None:
@@ -728,25 +873,32 @@ def _churn_counts(
                     counts[relative] = count
     except Exception:  # noqa: BLE001 - churn is optional, status must not fail
         pass
+    remaining = _MAX_UNTRACKED_CHURN_TOTAL_BYTES
+    considered = 0
     for relative, xy in entries:
         if xy != "??":
             continue
-        untracked = _untracked_churn(workspace / relative)
+        if remaining <= 0 or considered >= _MAX_UNTRACKED_CHURN_FILES:
+            break
+        path = workspace / relative
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size > _MAX_CHURN_FILE_BYTES:
+            continue
+        if size > remaining:
+            break
+        remaining -= size
+        considered += 1
+        untracked = _untracked_churn(path)
         if untracked is not None:
             counts[relative] = untracked
     return counts
 
 
-@router.get("/git/status")
-def git_status(thread_id: int, conn: Conn) -> dict[str, Any]:
-    """List a thread workspace's changed files, read-only, against HEAD."""
-    row = opencode_threads_service.get_opencode_thread(conn, thread_id)
-    if row is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Thread {thread_id} is not backed by an OpenCode session.",
-        )
-    workspace = Path(str(row["workspace"])).expanduser().resolve()
+def _git_status_payload(workspace: Path) -> dict[str, Any]:
+    """Compute one workspace's git status and churn payload."""
     repo = _git_toplevel(workspace)
     if repo is None:
         return {
@@ -797,6 +949,38 @@ def git_status(thread_id: int, conn: Conn) -> dict[str, Any]:
         "files": files,
         "truncated": truncated,
     }
+
+
+@router.get("/git/status")
+def git_status(
+    thread_id: int, conn: Conn, refresh: bool = False
+) -> dict[str, Any]:
+    """List a thread workspace's changed files, read-only, against HEAD."""
+    row = opencode_threads_service.get_opencode_thread(conn, thread_id)
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Thread {thread_id} is not backed by an OpenCode session.",
+        )
+    workspace = Path(str(row["workspace"])).expanduser().resolve()
+    if not refresh:
+        try:
+            cached = _cached_git_status(workspace)
+        except Exception:  # noqa: BLE001 - cache must never break status
+            cached = None
+        if cached is not None:
+            return cached
+    payload = _git_status_payload(workspace)
+    try:
+        signature = (
+            _git_status_signature(Path(str(payload["repo"])))
+            if payload.get("is_repo") and payload.get("repo")
+            else None
+        )
+        _remember_git_status(workspace, signature, payload)
+    except Exception:  # noqa: BLE001 - caching must never break status
+        pass
+    return payload
 
 
 @router.get("/git/diff")

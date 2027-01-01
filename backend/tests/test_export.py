@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api import export as export_api
 from app.config import Settings
 from app.db import get_db, init_db
 from app.main import create_app
@@ -348,6 +349,104 @@ def test_export_skips_symlinked_memory_and_unreadable_manifest(
 
     assert "memory/agents/writer/link.md" not in names
     assert manifest == {"app": "personal-chatbot", "schema": 1}
+
+
+def test_export_streams_temp_zip_matching_build_export_and_cleans_up(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _seed(conn, tmp_path)
+    expected = build_export(conn, tmp_path)
+    created: list[Path] = []
+    original = export_api.tempfile.NamedTemporaryFile
+
+    def tracking_named_temp(*args, **kwargs):
+        handle = original(*args, **kwargs)
+        created.append(Path(handle.name))
+        return handle
+
+    monkeypatch.setattr(export_api.tempfile, "NamedTemporaryFile", tracking_named_temp)
+
+    response = client.get("/api/export")
+
+    assert response.status_code == 200
+    assert len(created) == 1
+    assert not created[0].exists()
+    with (
+        zipfile.ZipFile(io.BytesIO(response.content)) as actual,
+        zipfile.ZipFile(io.BytesIO(expected)) as wanted,
+    ):
+        assert actual.namelist() == wanted.namelist()
+        for name in wanted.namelist():
+            assert actual.read(name) == wanted.read(name)
+
+
+def test_export_empty_database_still_produces_a_valid_zip(
+    db_path: Path, conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    app = create_app(Settings(database_path=db_path, app_data_dir=tmp_path))
+    app.dependency_overrides[get_db] = lambda: conn
+
+    response = TestClient(app).get("/api/export")
+
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert set(archive.namelist()) == {
+            "manifest.json",
+            "projects.jsonl",
+            "folders.jsonl",
+            "agents.jsonl",
+            "threads.jsonl",
+            "messages.jsonl",
+            "session_notes.jsonl",
+        }
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["app"] == "personal-chatbot"
+        for table in (
+            "projects",
+            "folders",
+            "agents",
+            "threads",
+            "messages",
+            "session_notes",
+        ):
+            payload = archive.read(f"{table}.jsonl")
+            if payload:
+                assert payload.endswith(b"\n")
+                assert all(
+                    isinstance(json.loads(line), dict)
+                    for line in payload.decode("utf-8").splitlines()
+                )
+
+
+def test_export_failure_removes_temp_file(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _seed(conn, tmp_path)
+    created: list[Path] = []
+    original = export_api.tempfile.NamedTemporaryFile
+
+    def tracking_named_temp(*args, **kwargs):
+        handle = original(*args, **kwargs)
+        created.append(Path(handle.name))
+        return handle
+
+    def failing_write(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(export_api.tempfile, "NamedTemporaryFile", tracking_named_temp)
+    monkeypatch.setattr(export_api.export, "write_export", failing_write)
+
+    response = client.get("/api/export")
+
+    assert response.status_code == 500
+    assert len(created) == 1
+    assert not created[0].exists()
 
 
 def test_export_missing_data_dir_returns_500(

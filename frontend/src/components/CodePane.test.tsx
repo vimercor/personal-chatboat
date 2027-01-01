@@ -627,6 +627,36 @@ describe('CodePane', () => {
     expect(await screen.findByText('-print(1)')).toBeTruthy()
   })
 
+  it('requests fresh git status for manual refreshes only', async () => {
+    const user = userEvent.setup()
+    renderPane()
+    await waitFor(() => expect(gitStatus).toHaveBeenCalledTimes(1))
+    expect(gitStatus).toHaveBeenLastCalledWith(1)
+
+    await user.click(screen.getByRole('button', { name: 'Refresh files' }))
+    await waitFor(() =>
+      expect(gitStatus).toHaveBeenLastCalledWith(1, { refresh: true }),
+    )
+
+    const beforeChanges = vi.mocked(gitStatus).mock.calls.length
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    await waitFor(() =>
+      expect(vi.mocked(gitStatus).mock.calls.length).toBeGreaterThan(
+        beforeChanges,
+      ),
+    )
+    expect(gitStatus).toHaveBeenLastCalledWith(1, { refresh: true })
+
+    const beforeSidebar = vi.mocked(gitStatus).mock.calls.length
+    await user.click(screen.getByRole('button', { name: 'Changes' }))
+    await waitFor(() =>
+      expect(vi.mocked(gitStatus).mock.calls.length).toBeGreaterThan(
+        beforeSidebar,
+      ),
+    )
+    expect(gitStatus).toHaveBeenLastCalledWith(1, { refresh: true })
+  })
+
   it('hides the git button outside a repo', async () => {
     vi.mocked(gitStatus).mockResolvedValue({
       ...git,

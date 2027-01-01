@@ -344,8 +344,14 @@ export interface GitDiff {
 }
 
 /** Changed files in a thread workspace, relative to HEAD (read-only). */
-export function gitStatus(threadId: number): Promise<GitStatus> {
-  return getJSON<GitStatus>(`/api/opencode/git/status?thread_id=${threadId}`)
+export function gitStatus(
+  threadId: number,
+  opts?: { refresh?: boolean },
+): Promise<GitStatus> {
+  const refresh = opts?.refresh ? '&refresh=1' : ''
+  return getJSON<GitStatus>(
+    `/api/opencode/git/status?thread_id=${threadId}${refresh}`,
+  )
 }
 
 /** Unified diff of one workspace file against HEAD (read-only). */

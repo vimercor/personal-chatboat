@@ -242,6 +242,25 @@ describe('git', () => {
     )
   })
 
+  it('bypasses the server cache when refresh is requested', async () => {
+    const body = {
+      workspace: '/ws',
+      repo: '/ws',
+      is_repo: true,
+      files: [],
+      truncated: false,
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(body), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(gitStatus(7, { refresh: true })).resolves.toEqual(body)
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/api/opencode/git/status?thread_id=7&refresh=1',
+    )
+  })
+
   it('passes both diff sides through, leaving them nullable', async () => {
     const body = {
       path: 'a.txt',

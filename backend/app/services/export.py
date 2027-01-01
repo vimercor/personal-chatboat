@@ -31,6 +31,7 @@ import sqlite3
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import BinaryIO
 
 from app.services.data_dir import APP_NAME, MANIFEST_SCHEMA, manifest_path
 
@@ -55,8 +56,8 @@ _TABLES = (
 _EXCLUDED_STATUSES = ("streaming",)
 
 
-def _rows(conn: sqlite3.Connection, table: str) -> list[dict[str, object]]:
-    """Return the exportable rows of *table* as plain column dicts, by id."""
+def _table_query(table: str) -> tuple[str, tuple[str, ...]]:
+    """Return the SELECT and parameters for the exportable rows of *table*."""
     query = f"SELECT * FROM {table}"
     params: tuple[str, ...] = ()
     if table == "messages":
@@ -64,6 +65,12 @@ def _rows(conn: sqlite3.Connection, table: str) -> list[dict[str, object]]:
         query += f" WHERE status NOT IN ({placeholders})"
         params = _EXCLUDED_STATUSES
     query += " ORDER BY id"
+    return query, params
+
+
+def _rows(conn: sqlite3.Connection, table: str) -> list[dict[str, object]]:
+    """Return the exportable rows of *table* as plain column dicts, by id."""
+    query, params = _table_query(table)
     return [dict(row) for row in conn.execute(query, params)]
 
 
@@ -109,18 +116,31 @@ def _memory_files(data_dir: Path) -> list[Path]:
     )
 
 
-def build_export(conn: sqlite3.Connection, data_dir: Path) -> bytes:
-    """Build the tier-one zip: manifest, JSONL tables, and memory markdown.
+def write_export(conn: sqlite3.Connection, data_dir: Path, target: BinaryIO) -> None:
+    """Write the tier-one zip to *target*, streaming rows and files.
 
     Every read happens inside one deferred transaction on *conn*, which is then
     committed (or rolled back) before returning so no transaction is left open
-    on the shared request connection.
+    on the shared request connection. Rows are serialized one at a time into
+    the archive; memory files are copied in chunks by ``ZipFile.write``.
     """
     data_dir = Path(data_dir)
     conn.execute("BEGIN")
     try:
-        rows = {table: _rows(conn, table) for table in _TABLES}
         memory_files = _memory_files(data_dir)
+        manifest = _manifest_bytes(data_dir)
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("manifest.json", manifest)
+            for table in _TABLES:
+                query, params = _table_query(table)
+                with archive.open(f"{table}.jsonl", "w") as entry:
+                    for row in conn.execute(query, params):
+                        entry.write(
+                            json.dumps(dict(row), ensure_ascii=False).encode("utf-8")
+                        )
+                        entry.write(b"\n")
+            for path in memory_files:
+                archive.write(path, path.relative_to(data_dir).as_posix())
     except BaseException:
         if conn.in_transaction:
             conn.rollback()
@@ -128,13 +148,11 @@ def build_export(conn: sqlite3.Connection, data_dir: Path) -> bytes:
     else:
         conn.commit()
 
+
+def build_export(conn: sqlite3.Connection, data_dir: Path) -> bytes:
+    """Build the tier-one zip in memory: manifest, JSONL tables, memory markdown."""
     buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("manifest.json", _manifest_bytes(data_dir))
-        for table, table_rows in rows.items():
-            archive.writestr(f"{table}.jsonl", _jsonl(table_rows))
-        for path in memory_files:
-            archive.write(path, path.relative_to(data_dir).as_posix())
+    write_export(conn, data_dir, buffer)
     return buffer.getvalue()
 
 
