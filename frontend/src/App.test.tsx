@@ -1496,6 +1496,10 @@ describe('App', () => {
 
     render(<App />)
     await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Agents' }),
+    )
 
     await userEvent.click(
       await screen.findByRole('button', { name: 'Delete agent Assistant' }),
@@ -1504,6 +1508,188 @@ describe('App', () => {
     await waitFor(() => {
       expect(alert).toHaveBeenCalledWith('Agent is in use by existing chats')
     })
+  })
+
+  it('opens and closes the Settings modal over the current session', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    await screen.findByText('Hello from the chat view')
+
+    for (const how of ['close-button', 'escape', 'backdrop'] as const) {
+      await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+      if (how === 'close-button') {
+        await userEvent.click(
+          within(dialog).getByRole('button', { name: /close settings/i }),
+        )
+      } else if (how === 'escape') {
+        fireEvent.keyDown(window, { key: 'Escape' })
+      } else {
+        await userEvent.click(dialog.parentElement as HTMLElement)
+      }
+      await waitFor(() =>
+        expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull(),
+      )
+      // The session view stayed mounted while the modal was open.
+      expect(screen.getByText('Hello from the chat view')).toBeTruthy()
+      expect(
+        screen.getByRole('textbox', { name: 'Message draft' }),
+      ).toBeTruthy()
+    }
+  })
+
+  it('opens Settings from the command palette over Home', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+
+    render(<App />)
+    await screen.findByText('First thread')
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const palette = await screen.findByRole('dialog', {
+      name: 'Command palette',
+    })
+    await userEvent.click(
+      within(palette).getByRole('option', { name: 'Settings' }),
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull()
+    expect(
+      within(dialog).getByRole('heading', { name: 'Appearance' }),
+    ).toBeTruthy()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull(),
+    )
+    expect(await screen.findByRole('heading', { name: 'Sessions' })).toBeTruthy()
+  })
+
+  it('creates, edits, and deletes agents inline from Settings', async () => {
+    const { listAgents, createAgent, updateAgent, deleteAgent } =
+      await import('./api/agents')
+    const { listThreads } = await import('./api/threads')
+    const modelsMod = await import('./api/models')
+    const listModels = vi
+      .spyOn(modelsMod, 'listModels')
+      .mockRejectedValue(new Error('down'))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([])
+    vi.mocked(createAgent).mockReset().mockResolvedValue({
+      ...agent,
+      id: 2,
+      name: 'Scout',
+    })
+    vi.mocked(updateAgent).mockReset().mockResolvedValue(agent)
+    vi.mocked(deleteAgent).mockReset().mockResolvedValue(undefined)
+
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Agents' }),
+    )
+
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: /new agent/i }),
+    )
+    await userEvent.type(screen.getByLabelText(/name/i), 'Scout')
+    await userEvent.type(screen.getByLabelText(/model/i), 'openai/gpt-4o-mini')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(createAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Scout',
+          model: 'openai/gpt-4o-mini',
+        }),
+      ),
+    )
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole('button', { name: /new agent/i }),
+      ).toBeTruthy(),
+    )
+
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Edit agent Assistant' }),
+    )
+    const prompt = screen.getByLabelText(/system prompt/i)
+    await userEvent.clear(prompt)
+    await userEvent.type(prompt, 'be terse')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(updateAgent).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ system_prompt: 'be terse' }),
+      ),
+    )
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole('button', { name: 'Edit agent Assistant' }),
+      ).toBeTruthy(),
+    )
+
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete agent Assistant' }),
+    )
+    await waitFor(() => expect(deleteAgent).toHaveBeenCalledWith(1))
+
+    listModels.mockRestore()
+    confirm.mockRestore()
+  })
+
+  it('creates the first agent through AgentModal when there are no agents', async () => {
+    const { listAgents, createAgent } = await import('./api/agents')
+    const { listThreads, createThread } = await import('./api/threads')
+    const modelsMod = await import('./api/models')
+    const listModels = vi
+      .spyOn(modelsMod, 'listModels')
+      .mockRejectedValue(new Error('down'))
+    vi.mocked(listAgents).mockResolvedValue([])
+    vi.mocked(listThreads).mockResolvedValue([])
+    vi.mocked(createThread).mockClear()
+    vi.mocked(createAgent).mockReset().mockResolvedValue({
+      ...agent,
+      id: 2,
+      name: 'First',
+    })
+
+    render(<App />)
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Review a diff' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'New agent' })
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
+
+    await userEvent.type(within(dialog).getByLabelText(/name/i), 'First')
+    await userEvent.type(
+      within(dialog).getByLabelText(/model/i),
+      'openai/gpt-4o-mini',
+    )
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() =>
+      expect(createAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'First',
+          model: 'openai/gpt-4o-mini',
+        }),
+      ),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'New agent' })).toBeNull(),
+    )
+    expect(createThread).not.toHaveBeenCalled()
+    listModels.mockRestore()
   })
 
   it('keeps a draft per conversation across switches', async () => {
@@ -1794,7 +1980,7 @@ describe('App', () => {
     ).toBeTruthy()
   })
 
-  it('Settings and Help breadcrumbs navigate back to Home', async () => {
+  it('Settings opens a modal over Home while the Help breadcrumb navigates back to Home', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads } = await import('./api/threads')
     vi.mocked(listAgents).mockResolvedValue([agent])
@@ -1803,13 +1989,19 @@ describe('App', () => {
     render(<App />)
 
     await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
-    let trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
-    expect(within(trail).getByRole('heading', { name: 'Settings' })).toBeTruthy()
-    await userEvent.click(within(trail).getByRole('button', { name: 'Home' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' })
+    // No Settings breadcrumb page path: Home stays mounted underneath.
+    expect(screen.getByRole('heading', { name: 'Sessions' })).toBeTruthy()
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: /close settings/i }),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull(),
+    )
     expect(await screen.findByRole('heading', { name: 'Sessions' })).toBeTruthy()
 
     await userEvent.click(screen.getByRole('button', { name: 'Help' }))
-    trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
+    const trail = screen.getByRole('navigation', { name: 'Breadcrumb' })
     expect(within(trail).getByRole('heading', { name: 'Help' })).toBeTruthy()
     await userEvent.click(within(trail).getByRole('button', { name: 'Home' }))
     expect(await screen.findByRole('heading', { name: 'Sessions' })).toBeTruthy()

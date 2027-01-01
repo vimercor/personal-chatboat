@@ -76,7 +76,8 @@ import { FollowUpSuggestions } from './components/FollowUpSuggestions'
 import { HomeView } from './components/HomeView'
 import { PanelLeftIcon } from './components/icons'
 import { OpenCodeThreadModal } from './components/OpenCodeThreadModal'
-import { SettingsView } from './components/SettingsView'
+import { SettingsModal } from './components/SettingsModal'
+import type { AgentInput } from './components/AgentForm'
 import { Toaster } from './components/Toaster'
 import {
   clampCodeWidth,
@@ -99,7 +100,6 @@ interface ModalState {
 
 type View =
   | { kind: 'home' }
-  | { kind: 'settings' }
   | { kind: 'help' }
   | { kind: 'session'; threadId: number }
 
@@ -149,6 +149,7 @@ export default function App() {
   const [view, setView] = useState<View>({ kind: 'home' })
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null)
   const [modal, setModal] = useState<ModalState | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [openCodeModal, setOpenCodeModal] = useState(false)
   const [addProjectOpen, setAddProjectOpen] = useState(false)
   const [drafts, setDrafts] = useState<DraftMap>(() => readDrafts())
@@ -421,6 +422,7 @@ export default function App() {
     chat.isStreaming,
     chat.abort,
     modal !== null ||
+      settingsOpen ||
       openCodeModal ||
       addProjectOpen ||
       shortcutsOpen ||
@@ -672,6 +674,7 @@ export default function App() {
     },
     !shortcutsOpen &&
       modal === null &&
+      !settingsOpen &&
       !openCodeModal &&
       !addProjectOpen &&
       !paletteOpen,
@@ -806,40 +809,43 @@ export default function App() {
     [activeThreadId, chat, engine, opencodeCommands, opencodeSkills],
   )
 
-  const handleSaveAgent = useCallback(
-    async (input: {
-      name: string
-      system_prompt: string
-      model: string
-      temperature: number
-    }) => {
-      if (modal?.agent) {
-        await updateAgent(modal.agent.id, input)
-      } else {
-        await createAgent(input)
-      }
-      await refreshAgents()
-    },
-    [modal, refreshAgents],
-  )
-
-  const handleDeleteAgent = useCallback(async () => {
-    if (!modal?.agent) return
-    await deleteAgent(modal.agent.id)
-    await Promise.all([refreshAgents(), refreshThreads()])
-  }, [modal, refreshAgents, refreshThreads])
-
-  const handleDeleteAgentFromSettings = useCallback(
-    async (agent: Agent) => {
-      try {
-        await deleteAgent(agent.id) // 409 (in use) is surfaced to the user
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : 'Delete failed')
-      }
+  const handleCreateAgent = useCallback(
+    async (input: AgentInput) => {
+      await createAgent(input)
       await refreshAgents()
     },
     [refreshAgents],
   )
+
+  const handleUpdateAgent = useCallback(
+    async (agent: Agent, input: AgentInput) => {
+      await updateAgent(agent.id, input)
+      await refreshAgents()
+    },
+    [refreshAgents],
+  )
+
+  const handleDeleteAgent = useCallback(
+    async (agent: Agent) => {
+      await deleteAgent(agent.id) // 409 (in use) is surfaced to the caller
+      await Promise.all([refreshAgents(), refreshThreads()])
+    },
+    [refreshAgents, refreshThreads],
+  )
+
+  const handleSaveAgent = useCallback(
+    async (input: AgentInput) => {
+      if (!modal) return
+      if (modal.agent) await handleUpdateAgent(modal.agent, input)
+      else await handleCreateAgent(input)
+    },
+    [handleCreateAgent, handleUpdateAgent, modal],
+  )
+
+  const handleDeleteModalAgent = useCallback(async () => {
+    if (!modal?.agent) return
+    await handleDeleteAgent(modal.agent)
+  }, [handleDeleteAgent, modal])
 
   const handleRenameThread = useCallback(
     async (threadId: number, title: string) => {
@@ -1066,11 +1072,7 @@ export default function App() {
       onRenameFolder={handleRenameFolder}
       onDeleteFolder={handleDeleteFolder}
       section={
-        view.kind === 'settings'
-          ? 'settings'
-          : view.kind === 'help'
-            ? 'help'
-            : 'home'
+        settingsOpen ? 'settings' : view.kind === 'help' ? 'help' : 'home'
       }
       onHome={handleHome}
       onSelectProject={handleSelectProject}
@@ -1082,7 +1084,7 @@ export default function App() {
         setSidebarOpen(false)
       }}
       onSettings={() => {
-        setView({ kind: 'settings' })
+        setSettingsOpen(true)
         setSidebarOpen(false)
       }}
       onHelp={() => {
@@ -1423,22 +1425,6 @@ export default function App() {
               />
             )}
 
-            {view.kind === 'settings' && (
-              <SettingsView
-                agents={agents}
-                config={config}
-                onNewAgent={() => setModal({ agent: null })}
-                onEditAgent={(agent) => setModal({ agent })}
-                onDeleteAgent={handleDeleteAgentFromSettings}
-                theme={theme}
-                onThemeChange={handleThemeChange}
-                themeError={themeError}
-                fontSize={fontSize}
-                onFontSizeChange={handleFontSizeChange}
-                onHome={handleHome}
-              />
-            )}
-
             {view.kind === 'help' && (
               <HelpView
                 onHome={handleHome}
@@ -1451,11 +1437,27 @@ export default function App() {
         </>
       )}
 
+      {settingsOpen && (
+        <SettingsModal
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          agents={agents}
+          config={config}
+          onCreateAgent={handleCreateAgent}
+          onUpdateAgent={handleUpdateAgent}
+          onDeleteAgent={handleDeleteAgent}
+          theme={theme}
+          onThemeChange={handleThemeChange}
+          themeError={themeError}
+          fontSize={fontSize}
+          onFontSizeChange={handleFontSizeChange}
+        />
+      )}
       {modal && (
         <AgentModal
           agent={modal.agent}
           onSave={handleSaveAgent}
-          onDelete={handleDeleteAgent}
+          onDelete={handleDeleteModalAgent}
           onClose={() => setModal(null)}
         />
       )}
@@ -1490,7 +1492,7 @@ export default function App() {
             if (id === 'new-chat') void handleNewChat()
             else if (id === 'new-session') setOpenCodeModal(true)
             else if (id === 'add-project') setAddProjectOpen(true)
-            else setView({ kind: 'settings' })
+            else setSettingsOpen(true)
           }}
           onClose={() => setPaletteOpen(false)}
         />
