@@ -1,7 +1,8 @@
 /** Collapsible list of the current turn's subagent child sessions. */
-import { useEffect, useId, useState } from 'react'
+import { memo, useEffect, useId, useState } from 'react'
 import { prefersReducedMotion } from '../lib/reducedMotion'
 import { formatElapsed } from '../lib/subagentView'
+import { toolDetail } from '../lib/toolDetail'
 import type { SubagentRun, SubagentStatus, ToolCall } from '../types'
 import { ChevronRightIcon } from './icons'
 
@@ -53,11 +54,7 @@ function SubagentStatusIcon({ status }: { status: SubagentStatus }) {
   )
 }
 
-function detail(value: unknown): string {
-  return typeof value === 'string' ? value : JSON.stringify(value, null, 2)
-}
-
-export function SubagentList({ subagents }: { subagents: SubagentRun[] }) {
+function SubagentListImpl({ subagents }: { subagents: SubagentRun[] }) {
   const reducedMotion = prefersReducedMotion()
   const [now, setNow] = useState(Date.now)
   // Expanded keeps the at-a-glance card stack; collapsing folds the block to a
@@ -132,91 +129,111 @@ export function SubagentList({ subagents }: { subagents: SubagentRun[] }) {
   )
 }
 
-/** One persisted or live child session card with expandable tool calls. */
-function SubagentCard({ run, now }: { run: SubagentRun; now: number }) {
-  const header = [run.agent || 'subagent', run.title].filter(Boolean).join(' · ')
-  const time = formatElapsed(run.startedAt, run.endedAt ?? now)
-  const failure = run.status === 'failed'
-  const color =
-    run.status === 'interrupted'
-      ? 'var(--ink-muted)'
-      : failure
-        ? 'var(--danger)'
-        : 'var(--ink)'
+export const SubagentList = memo(
+  SubagentListImpl,
+  (prev, next) => prev.subagents === next.subagents,
+)
 
-  return (
-    <li
-      className="min-w-0 rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)]"
-      style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
-    >
-      <details>
-        <summary
-          className="flex cursor-pointer list-none items-start gap-[var(--space-2)] focus-visible:outline-none"
-          style={{ color }}
-        >
-          <SubagentStatusIcon status={run.status} />
-          <span className="flex min-w-0 flex-1 flex-col gap-[2px]">
-            <span className="flex min-w-0 items-center gap-[var(--space-2)]">
-              <span className="min-w-0 flex-1 truncate">{header}</span>
-              {run.model && (
-                <span
-                  className="shrink-0 font-mono text-xs"
-                  style={{ color: 'var(--ink-muted)' }}
-                >
-                  {run.model}
-                </span>
-              )}
-            </span>
-            <span
-              className="text-xs tabular-nums"
-              style={{ color: failure ? 'var(--danger)' : 'var(--ink-muted)' }}
-            >
-              {statusLabel(run.status)} · {time}
-            </span>
-          </span>
-          <ChevronRightIcon className="mt-[0.15rem] h-3 w-3 shrink-0 [details[open]_&]:rotate-90" />
-        </summary>
-        <div
-          className="ms-[var(--space-5)] flex flex-col gap-[var(--space-1)] pt-[var(--space-2)] text-xs"
-          style={{ color: 'var(--ink-muted)' }}
-        >
-          {run.calls.length === 0 ? (
-            <span>No tool calls</span>
-          ) : (
-            run.calls.map((call: ToolCall) => (
-              <details key={call.id}>
-                <summary
-                  className="flex cursor-pointer list-none items-center gap-[var(--space-2)] py-[var(--space-1)] focus-visible:outline-none"
-                  style={{
-                    color: call.status === 'failed' ? 'var(--danger)' : 'var(--ink-muted)',
-                  }}
-                >
-                  <span className="min-w-0 flex-1 truncate">
-                    {call.name} · {call.status}
+/** One persisted or live child session card with expandable tool calls. */
+const SubagentCard = memo(
+  function SubagentCard({ run, now }: { run: SubagentRun; now: number }) {
+    const header = [run.agent || 'subagent', run.title].filter(Boolean).join(' · ')
+    const time = formatElapsed(run.startedAt, run.endedAt ?? now)
+    const failure = run.status === 'failed'
+    const color =
+      run.status === 'interrupted'
+        ? 'var(--ink-muted)'
+        : failure
+          ? 'var(--danger)'
+          : 'var(--ink)'
+
+    return (
+      <li
+        className="min-w-0 rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)]"
+        style={{ borderColor: 'var(--edge)', backgroundColor: 'var(--surface)' }}
+      >
+        <details>
+          <summary
+            className="flex cursor-pointer list-none items-start gap-[var(--space-2)] focus-visible:outline-none"
+            style={{ color }}
+          >
+            <SubagentStatusIcon status={run.status} />
+            <span className="flex min-w-0 flex-1 flex-col gap-[2px]">
+              <span className="flex min-w-0 items-center gap-[var(--space-2)]">
+                <span className="min-w-0 flex-1 truncate">{header}</span>
+                {run.model && (
+                  <span
+                    className="shrink-0 font-mono text-xs"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    {run.model}
                   </span>
-                  <ChevronRightIcon className="h-3 w-3 shrink-0 [details[open]_&]:rotate-90" />
-                </summary>
-                <div className="ms-[var(--space-4)] flex flex-col gap-[var(--space-1)] pb-[var(--space-1)]">
-                  {call.input != null && (
-                    <pre className="overflow-x-auto text-xs">{detail(call.input)}</pre>
-                  )}
-                  {call.output != null && (
-                    <pre className="overflow-x-auto text-xs">{detail(call.output)}</pre>
-                  )}
-                  {call.error != null && (
-                    <pre
-                      className="overflow-x-auto text-xs"
-                      style={{ color: 'var(--danger)' }}
-                    >
-                      {detail(call.error)}
-                    </pre>
-                  )}
-                </div>
-              </details>
-            ))
-          )}
-        </div>
-      </details>
-    </li>
+                )}
+              </span>
+              <span
+                className="text-xs tabular-nums"
+                style={{ color: failure ? 'var(--danger)' : 'var(--ink-muted)' }}
+              >
+                {statusLabel(run.status)} · {time}
+              </span>
+            </span>
+            <ChevronRightIcon className="mt-[0.15rem] h-3 w-3 shrink-0 [details[open]_&]:rotate-90" />
+          </summary>
+          <div
+            className="ms-[var(--space-5)] flex flex-col gap-[var(--space-1)] pt-[var(--space-2)] text-xs"
+            style={{ color: 'var(--ink-muted)' }}
+          >
+            {run.calls.length === 0 ? (
+              <span>No tool calls</span>
+            ) : (
+              run.calls.map((call: ToolCall) => (
+                <SubagentCall key={call.id} call={call} />
+              ))
+            )}
+          </div>
+        </details>
+      </li>
+    )
+  },
+  (prev, next) => {
+    if (prev.run !== next.run) return false
+    // Ended cards ignore the clock; running cards re-render to tick elapsed.
+    if (prev.run.endedAt !== undefined) return true
+    return prev.now === next.now
+  },
+)
+
+/** One nested tool call; unchanged calls skip re-renders during elapsed ticks. */
+const SubagentCall = memo(function SubagentCall({ call }: { call: ToolCall }) {
+  return (
+    <details>
+      <summary
+        className="flex cursor-pointer list-none items-center gap-[var(--space-2)] py-[var(--space-1)] focus-visible:outline-none"
+        style={{
+          color: call.status === 'failed' ? 'var(--danger)' : 'var(--ink-muted)',
+        }}
+      >
+        <span className="min-w-0 flex-1 truncate">
+          {call.name} · {call.status}
+        </span>
+        <ChevronRightIcon className="h-3 w-3 shrink-0 [details[open]_&]:rotate-90" />
+      </summary>
+      <div className="ms-[var(--space-4)] flex flex-col gap-[var(--space-1)] pb-[var(--space-1)]">
+        {call.input != null && (
+          <pre className="overflow-x-auto text-xs">{toolDetail(call.input)}</pre>
+        )}
+        {call.output != null && (
+          <pre className="overflow-x-auto text-xs">{toolDetail(call.output)}</pre>
+        )}
+        {call.error != null && (
+          <pre
+            className="overflow-x-auto text-xs"
+            style={{ color: 'var(--danger)' }}
+          >
+            {toolDetail(call.error)}
+          </pre>
+        )}
+      </div>
+    </details>
   )
-}
+})

@@ -1,12 +1,15 @@
 /** Collapsible tool-call activity and collapsible subagent list above the composer. */
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { matchedCallIds, subagentLabel } from '../lib/subagentView'
 import { filePathFromToolCall } from '../lib/toolCallFiles'
 import { terminalCommand } from '../lib/toolTerminal'
+import { toolDetail } from '../lib/toolDetail'
 import type { SubagentRun, ToolCall } from '../types'
 import { ChevronRightIcon } from './icons'
 import { SubagentList } from './SubagentList'
 import { TerminalBlock } from './TerminalBlock'
+
+const EMPTY_SUBAGENTS: SubagentRun[] = []
 
 /** Small status glyph matching the assistant-ui Elements activity rows. */
 function StatusIcon({ status }: { status: string }) {
@@ -45,9 +48,9 @@ function StatusIcon({ status }: { status: string }) {
  * scrollable list. Sits outside the transcript so streaming calls never push
  * the conversation around.
  */
-export function ActivityDrawer({
+function ActivityDrawerImpl({
   calls,
-  subagents = [],
+  subagents = EMPTY_SUBAGENTS,
   threadId,
   onOpenFile,
   workspace,
@@ -105,19 +108,32 @@ export function ActivityDrawer({
     )
   }, [subagents])
 
-  if (calls.length === 0 && subagents.length === 0) return null
-
   // A card and the `subagent`/`task` call that spawned it must not both show.
-  const hidden = matchedCallIds(calls, subagents)
-  const visible = calls.filter((call) => !hidden.has(call.id))
-  const running = visible.some((call) => call.status === 'running')
-  const summary = [
-    'Activity',
-    `${visible.length} tool call${visible.length === 1 ? '' : 's'}`,
-    running ? 'running' : null,
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const hidden = useMemo(
+    () => matchedCallIds(calls, subagents),
+    [calls, subagents],
+  )
+  const visible = useMemo(
+    () => calls.filter((call) => !hidden.has(call.id)),
+    [calls, hidden],
+  )
+  const running = useMemo(
+    () => visible.some((call) => call.status === 'running'),
+    [visible],
+  )
+  const summary = useMemo(
+    () =>
+      [
+        'Activity',
+        `${visible.length} tool call${visible.length === 1 ? '' : 's'}`,
+        running ? 'running' : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    [visible.length, running],
+  )
+
+  if (calls.length === 0 && subagents.length === 0) return null
 
   return (
     <div className="flex min-w-0 flex-col">
@@ -167,8 +183,10 @@ export function ActivityDrawer({
   )
 }
 
+export const ActivityDrawer = memo(ActivityDrawerImpl)
+
 /** Collapsible tool-call card: name, status, input and output. */
-function ToolCallCard({
+const ToolCallCard = memo(function ToolCallCard({
   call,
   onOpenFile,
   workspace,
@@ -177,8 +195,6 @@ function ToolCallCard({
   onOpenFile?: (path: string) => void
   workspace?: string
 }) {
-  const detail = (value: unknown) =>
-    typeof value === 'string' ? value : JSON.stringify(value, null, 2)
   // The button stays visible while the payload stays collapsed, so a path in
   // a long edit call is one click away.
   const path = onOpenFile ? filePathFromToolCall(call, workspace) : null
@@ -186,6 +202,8 @@ function ToolCallCard({
   // is noise once the label has said the same thing.
   const label = subagentLabel(call)
   const command = terminalCommand(call)
+  const output = call.output != null ? toolDetail(call.output) : undefined
+  const error = call.error != null ? toolDetail(call.error) : undefined
   return (
     <li className="flex min-w-0 flex-col text-sm">
       <details>
@@ -208,24 +226,24 @@ function ToolCallCard({
           {command ? (
             <TerminalBlock
               command={command}
-              output={call.output != null ? detail(call.output) : undefined}
-              error={call.error != null ? detail(call.error) : undefined}
+              output={output}
+              error={error}
               status={call.status}
             />
           ) : (
             <>
               {!label && call.input != null && (
-                <pre className="overflow-x-auto text-xs">{detail(call.input)}</pre>
+                <pre className="overflow-x-auto text-xs">{toolDetail(call.input)}</pre>
               )}
-              {call.output != null && (
-                <pre className="overflow-x-auto text-xs">{detail(call.output)}</pre>
+              {output !== undefined && (
+                <pre className="overflow-x-auto text-xs">{output}</pre>
               )}
-              {call.error != null && (
+              {error !== undefined && (
                 <pre
                   className="overflow-x-auto text-xs"
                   style={{ color: 'var(--danger)' }}
                 >
-                  {detail(call.error)}
+                  {error}
                 </pre>
               )}
             </>
@@ -245,4 +263,4 @@ function ToolCallCard({
       )}
     </li>
   )
-}
+})

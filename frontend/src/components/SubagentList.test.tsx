@@ -215,4 +215,84 @@ describe('SubagentList', () => {
     expect(list.className).toContain('max-h-[35vh]')
     expect(list.className).toContain('overflow-y-auto')
   })
+
+  it('test_memo_skips_render_and_payload_formatting_when_subagents_are_unchanged', () => {
+    let statusReads = 0
+    const payload = { nested: { big: 'value' } }
+    const run: SubagentRun = {
+      ...done,
+      calls: [{ id: 'c1', name: 'read', status: 'success', output: payload }],
+    }
+    Object.defineProperty(run, 'status', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        statusReads += 1
+        return 'success' as const
+      },
+    })
+    const subagents = [run]
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      const { rerender } = render(<SubagentList subagents={subagents} />)
+      expect(screen.getByText('librarian · Research docs')).toBeTruthy()
+      const payloadCalls = () =>
+        stringify.mock.calls.filter(([value]) => value === payload).length
+      const initialReads = statusReads
+      const initialStringifies = payloadCalls()
+      expect(initialStringifies).toBe(1)
+
+      rerender(<SubagentList subagents={subagents} />)
+
+      expect(statusReads).toBe(initialReads)
+      expect(payloadCalls()).toBe(initialStringifies)
+    } finally {
+      stringify.mockRestore()
+    }
+  })
+
+  it('test_elapsed_tick_does_not_reformat_unchanged_call_payloads', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:10.000Z'))
+    const payload = { pattern: 'tick' }
+    const run: SubagentRun = {
+      ...running,
+      startedAt: Date.parse('2026-01-01T00:00:05.000Z'),
+      calls: [{ id: 'c1', name: 'grep', status: 'success', input: payload }],
+    }
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      render(<SubagentList subagents={[run]} />)
+      const payloadCalls = () =>
+        stringify.mock.calls.filter(([value]) => value === payload).length
+      expect(payloadCalls()).toBe(1)
+
+      act(() => {
+        vi.advanceTimersByTime(1_000)
+      })
+
+      expect(screen.getByText(/running · 0:06/)).toBeTruthy()
+      expect(payloadCalls()).toBe(1)
+    } finally {
+      stringify.mockRestore()
+    }
+  })
+
+  it('test_changed_subagent_call_output_updates_rendered_text', () => {
+    const first: SubagentRun = {
+      ...done,
+      calls: [{ id: 'c1', name: 'read', status: 'success', output: 'first output' }],
+    }
+    const { rerender } = render(<SubagentList subagents={[first]} />)
+    expect(screen.getByText('first output')).toBeTruthy()
+
+    const updated: SubagentRun = {
+      ...first,
+      calls: [{ id: 'c1', name: 'read', status: 'success', output: 'second output' }],
+    }
+    rerender(<SubagentList subagents={[updated]} />)
+
+    expect(screen.getByText('second output')).toBeTruthy()
+    expect(screen.queryByText('first output')).toBeNull()
+  })
 })

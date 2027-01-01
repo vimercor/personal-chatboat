@@ -655,6 +655,70 @@ describe('App', () => {
     expect(vi.mocked(getMessages)).toHaveBeenCalledWith(10)
   })
 
+  it('does not reformat settled subagent payloads on streaming text tokens', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { streamChat } = await import('./api/chat')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+    const payload = { big: 'x'.repeat(100) }
+    let releaseToken!: () => void
+    let finish!: () => void
+    const tokenGate = new Promise<void>((resolve) => {
+      releaseToken = resolve
+    })
+    const finishGate = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(streamChat).mockImplementation(async function* () {
+      yield { type: 'RUN_STARTED', runId: 'r1' }
+      yield { type: 'TEXT_MESSAGE_START', messageId: 101 }
+      yield { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'a' }
+      yield {
+        type: 'SUBAGENT_START',
+        subagentId: 'ses_1',
+        agent: 'general',
+        title: 'Long task',
+      }
+      yield {
+        type: 'SUBAGENT_TOOL',
+        subagentId: 'ses_1',
+        toolCallId: 'tc1',
+        name: 'grep',
+        status: 'success',
+        output: payload,
+      }
+      yield { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'b' }
+      await tokenGate
+      yield { type: 'TEXT_MESSAGE_CONTENT', messageId: 101, delta: 'c' }
+      await finishGate
+      yield { type: 'TEXT_MESSAGE_END', messageId: 101 }
+      yield { type: 'RUN_FINISHED' }
+    })
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const textarea = await screen.findByPlaceholderText('Ask anything…')
+    fireEvent.change(textarea, { target: { value: 'hello' } })
+    fireEvent.click(screen.getByRole('button', { name: /send/i }))
+    await screen.findByText('general · Long task')
+
+    const stringify = vi.spyOn(JSON, 'stringify')
+    releaseToken()
+    try {
+      await screen.findByText(/abc/)
+      const payloadCalls = stringify.mock.calls.filter(([value]) => value === payload)
+      expect(payloadCalls).toHaveLength(0)
+    } finally {
+      finish()
+      stringify.mockRestore()
+    }
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /stop/i })).toBeNull()
+    })
+  })
+
   it('shows the live OpenCode agent on assistant badges', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads, getMessages } = await import('./api/threads')

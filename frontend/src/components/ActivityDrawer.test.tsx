@@ -2,7 +2,16 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, cleanup, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ActivityDrawer } from './ActivityDrawer'
+import { matchedCallIds } from '../lib/subagentView'
 import type { SubagentRun, ToolCall } from '../types'
+
+vi.mock('../lib/subagentView', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/subagentView')>()
+  return {
+    ...actual,
+    matchedCallIds: vi.fn(actual.matchedCallIds),
+  }
+})
 
 const calls: ToolCall[] = [
   {
@@ -208,6 +217,69 @@ describe('ActivityDrawer', () => {
       'false',
     )
     expect(document.getElementById('activity-panel')).toBeNull()
+  })
+
+  it('test_memo_skips_matching_when_calls_and_subagents_are_unchanged', () => {
+    vi.mocked(matchedCallIds).mockClear()
+    const stableCalls = calls
+    const stableSubagents = [subagent]
+    const { rerender } = render(
+      <ActivityDrawer calls={stableCalls} subagents={stableSubagents} />,
+    )
+    expect(matchedCallIds).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <ActivityDrawer
+        calls={stableCalls}
+        subagents={stableSubagents}
+        workspace="/repo"
+      />,
+    )
+    expect(matchedCallIds).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: /activity/i }).textContent).toContain(
+      '2 tool calls',
+    )
+
+    const updatedCalls: ToolCall[] = [
+      ...stableCalls,
+      { id: 't3', name: 'glob', status: 'success' },
+    ]
+    rerender(
+      <ActivityDrawer
+        calls={updatedCalls}
+        subagents={stableSubagents}
+        workspace="/repo"
+      />,
+    )
+    expect(matchedCallIds).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('button', { name: /activity/i }).textContent).toContain(
+      '3 tool calls',
+    )
+  })
+
+  it('test_unchanged_call_payloads_are_not_reformatted_on_parent_render', async () => {
+    const user = userEvent.setup()
+    const payload = { path: 'src/a.ts' }
+    const stableCalls: ToolCall[] = [
+      { id: 'p1', name: 'read', status: 'success', input: payload },
+    ]
+    const stringify = vi.spyOn(JSON, 'stringify')
+    try {
+      const { rerender } = render(
+        <ActivityDrawer calls={stableCalls} workspace="/one" />,
+      )
+      await user.click(screen.getByRole('button', { name: /activity/i }))
+      const payloadCalls = () =>
+        stringify.mock.calls.filter(([value]) => value === payload).length
+      const initial = payloadCalls()
+      expect(initial).toBeGreaterThan(0)
+
+      rerender(<ActivityDrawer calls={stableCalls} workspace="/two" />)
+
+      expect(payloadCalls()).toBe(initial)
+    } finally {
+      stringify.mockRestore()
+    }
   })
 })
 

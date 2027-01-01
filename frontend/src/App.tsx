@@ -98,7 +98,7 @@ import {
   type PaneId,
   type PaneLayout,
 } from './lib/paneLayout'
-import { currentRunCalls } from './lib/toolCalls'
+import { currentRunCalls, lastUserTurnKey } from './lib/toolCalls'
 import type { Agent, Folder, Project, Thread } from './types'
 
 /** Split the editor (CodeMirror + language packs) out of the entry chunk. */
@@ -412,6 +412,14 @@ export default function App() {
     }
   }, [activeThreadId, engine])
   const chat = useChat(activeThreadId ?? 0, engine)
+  const currentTurnKey = lastUserTurnKey(chat.messages)
+  // Token updates rewrite the assistant row but keep the last user cutoff, so
+  // the filtered calls stay referentially stable for memoized activity views.
+  const runCalls = useMemo(
+    () => currentRunCalls(chat.toolCalls, chat.messages),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [chat.toolCalls, currentTurnKey],
+  )
   const { suggestions: followUps, dismiss: dismissFollowUps } = useFollowUps(
     activeThreadId ?? 0,
     chat.messages,
@@ -1099,7 +1107,7 @@ export default function App() {
         paneMenu={isNarrow ? overlayCloseButton : codeMenu}
         openRequest={openRequest}
         onOpenRequestHandled={handleOpenRequestHandled}
-        toolCalls={currentRunCalls(chat.toolCalls, chat.messages)}
+        toolCalls={runCalls}
       />
     </Suspense>
   )
@@ -1275,7 +1283,7 @@ export default function App() {
             className="max-h-[min(45dvh,calc(100dvh-16rem))] overflow-y-auto"
           >
             <ActivityDrawer
-              calls={currentRunCalls(chat.toolCalls, chat.messages)}
+              calls={runCalls}
               subagents={chat.subagents}
               threadId={activeThreadId ?? undefined}
               onOpenFile={engine === 'opencode' ? openFile : undefined}

@@ -15,3 +15,15 @@ export function currentRunCalls(calls: ToolCall[], messages: Message[]): ToolCal
 
   return calls.filter((call) => !call.created_at || call.created_at > cutoff)
 }
+
+/**
+ * Stable identity for the current turn's cutoff (the last user message).
+ * Streaming assistant content changes without changing this key.
+ */
+export function lastUserTurnKey(messages: Message[]): string {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]
+    if (message.role === 'user') return `${message.id}:${message.created_at}`
+  }
+  return ''
+}
