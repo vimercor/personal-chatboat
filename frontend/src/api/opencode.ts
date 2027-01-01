@@ -324,6 +324,7 @@ export interface GitChangedFile {
 export interface GitStatus {
   workspace: string
   repo: string | null
+  branch?: string | null
   is_repo: boolean
   files: GitChangedFile[]
   truncated: boolean

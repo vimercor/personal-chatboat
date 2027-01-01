@@ -135,6 +135,24 @@ def _git_toplevel(workspace: Path) -> Path | None:
     return Path(top) if top else None
 
 
+def _git_branch(workspace: Path) -> str | None:
+    """Return the checked-out branch, or the short HEAD sha when detached."""
+    try:
+        result = _run_git(workspace, ["rev-parse", "--abbrev-ref", "HEAD"])
+        if result.returncode == 0:
+            name = result.stdout.decode().strip()
+            if name and name != "HEAD":
+                return name
+        head = _run_git(workspace, ["rev-parse", "--short", "HEAD"])
+        if head.returncode == 0:
+            sha = head.stdout.decode().strip()
+            if sha:
+                return sha
+    except Exception:  # noqa: BLE001 - branch is optional, status must not fail
+        pass
+    return None
+
+
 def _status_letter(xy: str) -> str:
     """Collapse a porcelain ``XY`` pair into one list letter."""
     if xy[0] in "U" or xy[1] in "U" or xy in {"AA", "DD"}:
@@ -734,6 +752,7 @@ def git_status(thread_id: int, conn: Conn) -> dict[str, Any]:
         return {
             "workspace": str(workspace),
             "repo": None,
+            "branch": None,
             "is_repo": False,
             "files": [],
             "truncated": False,
@@ -773,6 +792,7 @@ def git_status(thread_id: int, conn: Conn) -> dict[str, Any]:
     return {
         "workspace": str(workspace),
         "repo": str(repo),
+        "branch": _git_branch(workspace),
         "is_repo": True,
         "files": files,
         "truncated": truncated,

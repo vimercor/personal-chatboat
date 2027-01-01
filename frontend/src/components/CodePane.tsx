@@ -872,6 +872,8 @@ export function CodePane({
               <ChangesList
                 files={git?.files ?? []}
                 toolFiles={toolFiles}
+                repo={git?.repo ?? null}
+                branch={git?.branch ?? null}
                 activePath={active !== null && mode === 'diff' ? active : null}
                 error={gitError}
                 loading={git === null && gitError === null}

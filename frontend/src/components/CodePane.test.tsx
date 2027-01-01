@@ -640,6 +640,37 @@ describe('CodePane', () => {
     )
   })
 
+  it('passes the repo and branch from git status to the changes header', async () => {
+    vi.mocked(gitStatus).mockResolvedValue({
+      ...git,
+      repo: '/worktrees/b65d1d/feature-x',
+      branch: 'feat/elements-phase-c',
+    })
+    const user = userEvent.setup()
+    renderPane()
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    expect(await screen.findByText('feature-x')).toBeTruthy()
+    expect(screen.getByText('feature-x').getAttribute('title')).toBe(
+      '/worktrees/b65d1d/feature-x',
+    )
+    expect(screen.getByText('⎇ feat/elements-phase-c')).toBeTruthy()
+  })
+
+  it('shows the repo header on a clean working tree', async () => {
+    vi.mocked(gitStatus).mockResolvedValue({
+      ...git,
+      repo: '/repo/feature-x',
+      branch: 'main',
+      files: [],
+    })
+    const user = userEvent.setup()
+    renderPane()
+    await user.click(screen.getByRole('button', { name: 'Git changes' }))
+    expect(await screen.findByText('Working tree clean')).toBeTruthy()
+    expect(screen.getByText('feature-x')).toBeTruthy()
+    expect(screen.getByText('⎇ main')).toBeTruthy()
+  })
+
   it('shows a git error in the changes list', async () => {
     vi.mocked(gitStatus).mockRejectedValue(new Error('git is not installed'))
     const user = userEvent.setup()

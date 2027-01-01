@@ -2107,11 +2107,78 @@ def test_git_status_lists_changes(client, calls, repo, monkeypatch) -> None:
     body = client.get("/api/opencode/git/status", params={"thread_id": thread_id}).json()
 
     assert body["is_repo"] is True
+    assert isinstance(body["branch"], str) and body["branch"]
     assert body["files"] == [
         {"path": "a.txt", "status": "M", "additions": 1, "deletions": 1},
         {"path": "gone.txt", "status": "D", "additions": 0, "deletions": 1},
         {"path": "new.txt", "status": "U", "additions": 1, "deletions": 0},
     ]
+
+
+def test_git_status_reports_current_branch(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    _git(repo, "checkout", "-q", "-b", "feature/worktree")
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+
+    assert body["branch"] == "feature/worktree"
+
+
+def test_git_status_detached_head_uses_short_sha(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    _git(repo, "checkout", "-q", "--detach", "HEAD")
+    short = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--short", "HEAD"],
+        check=True,
+        capture_output=True,
+    ).stdout.decode().strip()
+    thread_id = _thread_for_workspace(client, repo)
+
+    body = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    ).json()
+
+    assert body["branch"] == short
+
+
+def test_git_status_branch_failure_still_returns_200(
+    client, calls, repo, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        opencode_threads_service.workspaces, "resolve_allowed",
+        lambda path, extra=(): Path(path),
+    )
+    thread_id = _thread_for_workspace(client, repo)
+    original = opencode_module._run_git
+
+    def failing_branch(workspace, args):
+        if args[:2] == ["rev-parse", "--abbrev-ref"]:
+            raise RuntimeError("branch lookup failed")
+        return original(workspace, args)
+
+    monkeypatch.setattr(opencode_module, "_run_git", failing_branch)
+
+    response = client.get(
+        "/api/opencode/git/status", params={"thread_id": thread_id}
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["is_repo"] is True
+    assert body["branch"] is None
 
 
 def test_git_status_reports_additions_and_deletions(
@@ -2240,6 +2307,11 @@ def test_git_status_from_subfolder_workspace(
     ).json()
 
     assert body["is_repo"] is True
+    assert body["branch"] == subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD"],
+        check=True,
+        capture_output=True,
+    ).stdout.decode().strip()
     assert body["workspace"] == str(sub)
     assert Path(body["repo"]) == repo
     assert body["files"] == [
@@ -2265,6 +2337,7 @@ def test_git_status_not_a_repo(
 
     assert body["workspace"] == str(plain)
     assert body["repo"] is None
+    assert body["branch"] is None
     assert body["is_repo"] is False
     assert body["files"] == []
     assert body["truncated"] is False

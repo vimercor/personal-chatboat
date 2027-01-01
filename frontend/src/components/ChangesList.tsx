@@ -14,10 +14,77 @@ import {
 interface ChangesListProps {
   files: GitChangedFile[]
   toolFiles?: ToolFileChange[]
+  repo?: string | null
+  branch?: string | null
   activePath: string | null
   error: string | null
   loading: boolean
   onOpen: (path: string) => void
+}
+
+/** Last path segment of a repository/worktree path. */
+function pathBase(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '')
+  return trimmed.split(/[\\/]/).pop() || path
+}
+
+/** Parent directory of a repository/worktree path, when there is one. */
+function pathParent(path: string): string | null {
+  const trimmed = path.replace(/[\\/]+$/, '')
+  const index = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  return index > 0 ? trimmed.slice(0, index) : null
+}
+
+/** Compact repository/worktree + branch header shown in every panel state. */
+function ChangesHeader({
+  repo,
+  branch,
+}: {
+  repo?: string | null
+  branch?: string | null
+}) {
+  const repoName = repo ? pathBase(repo) : null
+  const parent = repo ? pathParent(repo) : null
+  const branchName = branch?.trim() ? branch.trim() : null
+  if (repoName === null && branchName === null) return null
+  return (
+    <div
+      data-testid="changes-repo-header"
+      className="flex flex-none items-center gap-[var(--space-1)] overflow-hidden border-b px-[var(--space-2)] py-[var(--space-1)] text-[0.7rem]"
+      style={{ borderColor: 'var(--edge)' }}
+    >
+      {repoName !== null && (
+        <span
+          className="min-w-0 flex-none truncate font-medium"
+          title={repo ?? undefined}
+          style={{ color: 'var(--ink-muted)' }}
+        >
+          {repoName}
+        </span>
+      )}
+      {repoName !== null && parent !== null && (
+        <span
+          className="min-w-0 truncate font-mono text-[0.65rem]"
+          title={repo ?? undefined}
+          style={{ color: 'var(--ink-faint)' }}
+        >
+          {parent}
+        </span>
+      )}
+      {branchName !== null && (
+        <span
+          className="ml-auto min-w-0 flex-none truncate rounded-[var(--radius-sm)] px-[var(--space-1)] font-mono text-[0.65rem]"
+          title="Current branch"
+          style={{
+            backgroundColor: 'var(--surface)',
+            color: 'var(--ink-muted)',
+          }}
+        >
+          ⎇ {branchName}
+        </span>
+      )}
+    </div>
+  )
 }
 
 /** The porcelain letter keeps its conventional colour. */
@@ -55,27 +122,45 @@ function countFiles(node: ChangeTreeNode<MergedChange>): number {
 export function ChangesList({
   files,
   toolFiles = [],
+  repo,
+  branch,
   activePath,
   error,
   loading,
   onOpen,
 }: ChangesListProps) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const header = <ChangesHeader repo={repo} branch={branch} />
 
   if (error !== null) {
     return (
-      <p
-        role="alert"
-        className="px-[var(--space-2)] py-[var(--space-1)] text-[0.7rem]"
-        style={{ color: 'var(--danger)' }}
-      >
-        {error}
-      </p>
+      <>
+        {header}
+        <p
+          role="alert"
+          className="px-[var(--space-2)] py-[var(--space-1)] text-[0.7rem]"
+          style={{ color: 'var(--danger)' }}
+        >
+          {error}
+        </p>
+      </>
     )
   }
-  if (loading) return <Note>Loading…</Note>
+  if (loading) {
+    return (
+      <>
+        {header}
+        <Note>Loading…</Note>
+      </>
+    )
+  }
   if (files.length === 0 && toolFiles.length === 0) {
-    return <Note>Working tree clean</Note>
+    return (
+      <>
+        {header}
+        <Note>Working tree clean</Note>
+      </>
+    )
   }
 
   const entries = mergeChangeLists(files, toolFiles)
@@ -192,8 +277,11 @@ export function ChangesList({
   }
 
   return (
-    <ul className="flex flex-col p-[var(--space-1)] text-sm">
-      {tree.map(renderNode)}
-    </ul>
+    <>
+      {header}
+      <ul className="flex flex-col p-[var(--space-1)] text-sm">
+        {tree.map(renderNode)}
+      </ul>
+    </>
   )
 }

@@ -288,6 +288,110 @@ describe('ChangesList', () => {
     expect(plain.textContent).not.toContain('−')
   })
 
+  it('shows the repo basename and branch in the header', () => {
+    render(
+      <ChangesList
+        files={files}
+        repo="/worktrees/b65d1d/feature-x"
+        branch="feat/elements-phase-c"
+        activePath={null}
+        error={null}
+        loading={false}
+        onOpen={noop}
+      />,
+    )
+    const header = screen.getByTestId('changes-repo-header')
+    expect(header.textContent).toContain('feature-x')
+    const repoName = screen.getByText('feature-x')
+    expect(repoName.getAttribute('title')).toBe('/worktrees/b65d1d/feature-x')
+    expect(screen.getByText('/worktrees/b65d1d')).toBeTruthy()
+    const badge = screen.getByText('⎇ feat/elements-phase-c')
+    expect(badge.getAttribute('title')).toBe('Current branch')
+    expect(badge.style.color).toBe('var(--ink-muted)')
+  })
+
+  it('hides the branch pill when the branch is empty', () => {
+    render(
+      <ChangesList
+        files={files}
+        repo="/ws/repo"
+        branch="   "
+        activePath={null}
+        error={null}
+        loading={false}
+        onOpen={noop}
+      />,
+    )
+    expect(screen.getByText('repo')).toBeTruthy()
+    expect(screen.queryByText(/⎇/)).toBeNull()
+  })
+
+  it('omits the repo header when repo and branch are absent', () => {
+    render(
+      <ChangesList
+        files={files}
+        repo={null}
+        branch={null}
+        activePath={null}
+        error={null}
+        loading={false}
+        onOpen={noop}
+      />,
+    )
+    expect(screen.queryByTestId('changes-repo-header')).toBeNull()
+  })
+
+  it('keeps the header on the clean state', () => {
+    render(
+      <ChangesList
+        files={[]}
+        repo="/ws/repo"
+        branch="main"
+        activePath={null}
+        error={null}
+        loading={false}
+        onOpen={noop}
+      />,
+    )
+    expect(screen.getByText('Working tree clean')).toBeTruthy()
+    expect(screen.getByText('repo')).toBeTruthy()
+    expect(screen.getByText('⎇ main')).toBeTruthy()
+  })
+
+  it('keeps the header on loading and error states', () => {
+    const { rerender } = render(
+      <ChangesList
+        files={[]}
+        repo="/ws/repo"
+        branch="main"
+        activePath={null}
+        error={null}
+        loading
+        onOpen={noop}
+      />,
+    )
+    expect(screen.getByText('Loading…')).toBeTruthy()
+    expect(screen.getByText('repo')).toBeTruthy()
+    expect(screen.getByText('⎇ main')).toBeTruthy()
+
+    rerender(
+      <ChangesList
+        files={files}
+        repo="/ws/repo"
+        branch="main"
+        activePath={null}
+        error="git is not installed"
+        loading={false}
+        onOpen={noop}
+      />,
+    )
+    expect(screen.getByRole('alert').textContent).toContain(
+      'git is not installed',
+    )
+    expect(screen.getByText('repo')).toBeTruthy()
+    expect(screen.getByText('⎇ main')).toBeTruthy()
+  })
+
   it('keeps tool entries in the tree with a run badge and churn when merged', () => {
     render(
       <ChangesList
