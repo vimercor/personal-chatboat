@@ -26,8 +26,10 @@ from app.api.suggestions import router as suggestions_router
 from app.api.threads import router as threads_router
 from app.config import Settings
 from app.db import ensure_initialized, set_db_path
+from app.providers import opencode as opencode_provider
+from app.providers import openrouter as openrouter_provider
 from app.services import app_settings, opencode_state, run_manager
-from app.services.chat import mark_stale_streaming_interrupted
+from app.services.chat import mark_stale_streaming_interrupted, shutdown_sweeps
 from app.services.data_dir import _row_counts, adopt_legacy_database, ensure_data_dir
 from app.services.session_notes import sweep_notes
 
@@ -174,6 +176,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             await run_manager.manager.shutdown()
+            await shutdown_sweeps()
+            await opencode_provider.close_clients()
+            await openrouter_provider.close_clients()
 
     app = FastAPI(title="Personal Chatbot", lifespan=lifespan)
     app.state.settings = settings

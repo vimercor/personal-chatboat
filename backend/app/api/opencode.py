@@ -6,7 +6,9 @@ import hashlib
 import os
 import sqlite3
 import subprocess
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -62,21 +64,34 @@ _MAX_FILE_RESULTS = 20
 MAX_PREVIEW_BYTES = 512 * 1024
 BINARY_SNIFF_BYTES = 8192
 _WORKSPACE_CACHE_TTL = 30.0
-# workspace path -> (monotonic timestamp, relative paths, truncated)
-_workspace_cache: dict[str, tuple[float, list[str], bool]] = {}
+_WORKSPACE_CACHE_MAX_ENTRIES = 32
+# workspace path -> (monotonic timestamp, relative paths, truncated), LRU order
+_workspace_cache: OrderedDict[str, tuple[float, list[str], bool]] = OrderedDict()
+_workspace_cache_lock = threading.Lock()
+
+
+def clear_workspace_cache() -> None:
+    """Drop every cached workspace listing (for example on project delete)."""
+    with _workspace_cache_lock:
+        _workspace_cache.clear()
 
 
 def _workspace_listing(root: Path) -> tuple[list[str], bool]:
     """Return the (cached) relative file listing for *root*.
 
     The walk stops at ``_MAX_WORKSPACE_FILES``; ``truncated`` reports whether
-    that cap was reached. A 30-second cache keeps repeated keystrokes cheap.
+    that cap was reached. A 30-second LRU cache keeps repeated keystrokes cheap
+    without growing without bound.
     """
     key = str(root)
-    cached = _workspace_cache.get(key)
     now = time.monotonic()
-    if cached is not None and now - cached[0] < _WORKSPACE_CACHE_TTL:
-        return cached[1], cached[2]
+    with _workspace_cache_lock:
+        cached = _workspace_cache.get(key)
+        if cached is not None:
+            if now - cached[0] < _WORKSPACE_CACHE_TTL:
+                _workspace_cache.move_to_end(key)
+                return cached[1], cached[2]
+            _workspace_cache.pop(key, None)
 
     files: list[str] = []
     truncated = False
@@ -92,7 +107,11 @@ def _workspace_listing(root: Path) -> tuple[list[str], bool]:
             break
 
     files.sort()
-    _workspace_cache[key] = (now, files, truncated)
+    with _workspace_cache_lock:
+        _workspace_cache[key] = (now, files, truncated)
+        _workspace_cache.move_to_end(key)
+        while len(_workspace_cache) > _WORKSPACE_CACHE_MAX_ENTRIES:
+            _workspace_cache.popitem(last=False)
     return files, truncated
 
 

@@ -1,9 +1,10 @@
 """Lazy session notes: one compaction call per finished thread, on a later sweep.
 
 A completed run only sets ``threads.notes_pending``. The sweep runs at startup
-and at the start of the next run, writes at most one ``session_notes`` row per
-pending thread, and clears the flag. A failed model call leaves the flag set and
-moves on to the other threads; storing a note never blocks or breaks a turn.
+and in the background when a run starts, writes at most one ``session_notes``
+row per pending thread, and clears the flag. A failed model call leaves the
+flag set and moves on to the other threads; storing a note never blocks or
+breaks a turn.
 
 Notes are never written to markdown memory files: ``facts`` are candidate
 memory lines, and only the note row (with its ``thread_id``) records them.

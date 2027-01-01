@@ -8,6 +8,7 @@ from typing import Annotated
 import pydantic
 from fastapi import APIRouter, Depends, HTTPException, status
 
+from app.api import opencode as opencode_api
 from app.db import get_db
 from app.models import Project
 from app.services import projects as projects_service
@@ -82,3 +83,4 @@ def delete_project(project_id: int, conn: Conn) -> None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
+    opencode_api.clear_workspace_cache()

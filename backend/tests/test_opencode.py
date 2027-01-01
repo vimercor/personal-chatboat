@@ -89,8 +89,10 @@ def client(db_path: Path, conn: sqlite3.Connection) -> TestClient:
 @pytest.fixture(autouse=True)
 def clear_git_status_cache():
     opencode_module._git_status_cache.clear()
+    opencode_module.clear_workspace_cache()
     yield
     opencode_module._git_status_cache.clear()
+    opencode_module.clear_workspace_cache()
 
 
 @pytest.fixture
@@ -2070,6 +2072,47 @@ def test_workspace_listing_reports_truncation(
     ).json()
     assert body["truncated"] is True
     assert len(body["files"]) == 2
+
+
+def test_workspace_cache_evicts_least_recently_used(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(opencode_module, "_WORKSPACE_CACHE_MAX_ENTRIES", 2)
+    workspaces = []
+    for name in ("a", "b", "c"):
+        workspace = tmp_path / name
+        workspace.mkdir()
+        (workspace / "file.txt").write_text("")
+        workspaces.append(workspace)
+
+    opencode_module._workspace_listing(workspaces[0])
+    opencode_module._workspace_listing(workspaces[1])
+    # Touching the oldest entry makes it the most recently used.
+    opencode_module._workspace_listing(workspaces[0])
+    opencode_module._workspace_listing(workspaces[2])
+
+    cache = opencode_module._workspace_cache
+    assert set(cache) == {str(workspaces[0]), str(workspaces[2])}
+    assert str(workspaces[1]) not in cache
+
+
+def test_workspace_cache_ttl_refreshes_after_expiry(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "one.txt").write_text("")
+
+    assert opencode_module._workspace_listing(workspace)[0] == ["one.txt"]
+    (workspace / "two.txt").write_text("")
+    assert opencode_module._workspace_listing(workspace)[0] == ["one.txt"]
+
+    key = str(workspace)
+    timestamp, files, truncated = opencode_module._workspace_cache[key]
+    stale = timestamp - opencode_module._WORKSPACE_CACHE_TTL - 1
+    opencode_module._workspace_cache[key] = (stale, files, truncated)
+
+    assert opencode_module._workspace_listing(workspace)[0] == ["one.txt", "two.txt"]
+    refreshed, _, _ = opencode_module._workspace_cache[key]
+    assert refreshed > stale
 
 
 def _git(workspace: Path, *args: str) -> None:

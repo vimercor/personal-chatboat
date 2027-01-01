@@ -7,8 +7,11 @@ place that talks to it.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
+import threading
+import weakref
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -111,6 +114,37 @@ def _timeout() -> httpx.Timeout:
     )
 
 
+# One shared client per event loop; the connection pool is reused across
+# requests and closed during app shutdown.
+_clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    weakref.WeakKeyDictionary()
+)
+_clients_lock = threading.Lock()
+
+
+def _new_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=_timeout())
+
+
+def _shared_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    with _clients_lock:
+        client = _clients.get(loop)
+        if client is None or client.is_closed:
+            client = _new_client()
+            _clients[loop] = client
+        return client
+
+
+async def close_clients() -> None:
+    """Close the shared client owned by the current event loop, if any."""
+    loop = asyncio.get_running_loop()
+    with _clients_lock:
+        client = _clients.pop(loop, None)
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
+
 async def _request(
     method: str,
     path: str,
@@ -119,15 +153,16 @@ async def _request(
     params: list[tuple[str, str]] | None = None,
 ) -> Any:
     base_url, password = _service()
+    client = _shared_client()
     try:
-        async with httpx.AsyncClient(timeout=_timeout()) as client:
-            response = await client.request(
-                method,
-                f"{base_url}{path}",
-                json=json_body,
-                params=params,
-                headers={"Authorization": _auth_header(password)},
-            )
+        response = await client.request(
+            method,
+            f"{base_url}{path}",
+            json=json_body,
+            params=params,
+            headers={"Authorization": _auth_header(password)},
+            timeout=_timeout(),
+        )
     except httpx.HTTPError as exc:
         raise OpenCodeError(f"OpenCode request failed: {exc}") from exc
 
@@ -469,23 +504,24 @@ async def event_stream(
     """
     base_url, password = _service()
     params = [("types", event_type) for event_type in types]
+    client = _shared_client()
     try:
-        async with httpx.AsyncClient(timeout=_timeout()) as client:
-            async with client.stream(
-                "GET",
-                f"{base_url}/api/event",
-                params=params,
-                headers={
-                    "Authorization": _auth_header(password),
-                    "Accept": "text/event-stream",
-                },
-            ) as response:
-                if response.status_code >= 400:
-                    body = await response.aread()
-                    raise OpenCodeError(
-                        f"OpenCode event stream returned HTTP {response.status_code}: "
-                        f"{body[:300]!r}"
-                    )
-                yield _iter_events(response)
+        async with client.stream(
+            "GET",
+            f"{base_url}/api/event",
+            params=params,
+            headers={
+                "Authorization": _auth_header(password),
+                "Accept": "text/event-stream",
+            },
+            timeout=_timeout(),
+        ) as response:
+            if response.status_code >= 400:
+                body = await response.aread()
+                raise OpenCodeError(
+                    f"OpenCode event stream returned HTTP {response.status_code}: "
+                    f"{body[:300]!r}"
+                )
+            yield _iter_events(response)
     except httpx.HTTPError as exc:
         raise OpenCodeError(f"OpenCode event stream failed: {exc}") from exc

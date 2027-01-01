@@ -1,10 +1,10 @@
 """Lazy memory sweep: review a finished thread and update memory.
 
-A run only leaves messages behind. Before a thread's next run, the sweep picks
-the most recently active thread that has messages it has not seen, asks the
-compaction model for ``memory`` tool operations, and applies them through
-:func:`app.services.memory_tool.execute`. One call per idle thread, never per
-turn; a failure is logged and never blocks the run.
+A run only leaves messages behind. In the background when a run starts, the
+sweep picks the most recently active thread that has messages it has not seen,
+asks the compaction model for ``memory`` tool operations, and applies them
+through :func:`app.services.memory_tool.execute`. One call per idle thread,
+never per turn; a failure is logged and never blocks the run.
 """
 
 import json

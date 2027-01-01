@@ -1,6 +1,9 @@
 """OpenRouter adapter: streaming chat completions and one-shot enhancement."""
 
+import asyncio
 import json
+import threading
+import weakref
 from collections.abc import AsyncIterator
 
 import httpx
@@ -9,6 +12,14 @@ from app.config import settings
 from app.providers.events import TextDelta, ToolCallDelta
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+_REQUEST_TIMEOUT = httpx.Timeout(60.0)
+
+# One shared client per event loop; the connection pool is reused across
+# requests and closed during app shutdown.
+_clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    weakref.WeakKeyDictionary()
+)
+_clients_lock = threading.Lock()
 
 ENHANCE_INSTRUCTION = (
     "Rewrite the following text into a clearer, fuller question, keeping intent. "
@@ -70,6 +81,29 @@ def _headers(api_key: str) -> dict[str, str]:
     }
 
 
+def _new_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(timeout=_REQUEST_TIMEOUT)
+
+
+def _shared_client() -> httpx.AsyncClient:
+    loop = asyncio.get_running_loop()
+    with _clients_lock:
+        client = _clients.get(loop)
+        if client is None or client.is_closed:
+            client = _new_client()
+            _clients[loop] = client
+        return client
+
+
+async def close_clients() -> None:
+    """Close the shared client owned by the current event loop, if any."""
+    loop = asyncio.get_running_loop()
+    with _clients_lock:
+        client = _clients.pop(loop, None)
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
+
 async def stream_chat(
     messages: list[dict[str, str]],
     model: str,
@@ -96,11 +130,14 @@ async def stream_chat(
     payload = {"model": wire_model, "messages": messages, "stream": True}
     if tools is not None:
         payload["tools"] = tools
-    owns_client = client is None
-    http = client or httpx.AsyncClient(timeout=httpx.Timeout(60.0))
+    http = client if client is not None else _shared_client()
     try:
         async with http.stream(
-            "POST", _chat_url(base_url), json=payload, headers=_headers(resolved_key)
+            "POST",
+            _chat_url(base_url),
+            json=payload,
+            headers=_headers(resolved_key),
+            timeout=_REQUEST_TIMEOUT,
         ) as response:
             if response.status_code >= 400:
                 body = (await response.aread()).decode(errors="replace")
@@ -120,9 +157,6 @@ async def stream_chat(
                     yield event
     except httpx.HTTPError as exc:
         raise ProviderError(f"OpenRouter request failed: {exc}") from exc
-    finally:
-        if owns_client:
-            await http.aclose()
 
 
 def _events_from_sse_line(line: str) -> list[TextDelta | ToolCallDelta]:
@@ -179,10 +213,12 @@ async def complete(
         "stream": False,
     }
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as http:
-            response = await http.post(
-                _chat_url(base_url), json=payload, headers=_headers(resolved_key)
-            )
+        response = await _shared_client().post(
+            _chat_url(base_url),
+            json=payload,
+            headers=_headers(resolved_key),
+            timeout=_REQUEST_TIMEOUT,
+        )
     except httpx.HTTPError as exc:
         raise ProviderError(f"OpenRouter request failed: {exc}") from exc
     if response.status_code >= 400:

@@ -179,6 +179,24 @@ def test_delete_unknown_project_is_404(client: TestClient) -> None:
     assert client.delete("/api/projects/999").status_code == 404
 
 
+def test_delete_project_clears_workspace_cache(
+    client: TestClient, root: Path
+) -> None:
+    import app.api.opencode as opencode_api
+
+    opencode_api.clear_workspace_cache()
+    project = client.post(
+        "/api/projects", json={"path": str(root / "project-a")}
+    ).json()
+    opencode_api._workspace_listing(root / "project-a")
+    assert opencode_api._workspace_cache
+
+    response = client.delete(f"/api/projects/{project['id']}")
+
+    assert response.status_code == 204
+    assert opencode_api._workspace_cache == {}
+
+
 def test_touch_project_moves_it_to_the_front(client: TestClient, root: Path) -> None:
     first = client.post("/api/projects", json={"path": str(root / "project-a")}).json()
     second = client.post("/api/projects", json={"path": str(root / "project-b")}).json()

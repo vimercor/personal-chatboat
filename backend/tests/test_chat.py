@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 import app.providers.openrouter as openrouter
 import app.services.chat as chat
+from app import db
 from app.config import Settings
 from app.db import ensure_initialized, get_db
 from app.main import create_app
@@ -21,6 +22,7 @@ from app.providers.events import TextDelta, ToolCallDelta
 from app.services.agent_memory import TRUNCATION_MARKER, set_budgets, write_memory
 from app.services.chat import _agent_of, _provider_messages, stream_run
 from app.services.memory_tool import MEMORY_TOOL, execute
+from app.services.session_notes import mark_pending
 from app.services.threads import create_thread, get_messages
 
 _CREATED_AT = "2026-01-01T00:00:00+00:00"
@@ -981,7 +983,10 @@ def test_tool_result_is_passed_back_verbatim(
 
 
 def test_a_failing_memory_sweep_never_blocks_the_turn(
-    conn: sqlite3.Connection, thread_id: int, monkeypatch: pytest.MonkeyPatch
+    conn: sqlite3.Connection,
+    thread_id: int,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     async def boom(*_args: object, **_kwargs: object) -> int:
         raise RuntimeError("sweep exploded")
@@ -989,13 +994,19 @@ def test_a_failing_memory_sweep_never_blocks_the_turn(
     monkeypatch.setattr(chat, "sweep_memory", boom)
     _patch_stream(monkeypatch, _ok_fake)
 
-    events = _collect(stream_run(conn, thread_id, "hello"))
+    async def run() -> list[dict]:
+        events = [event async for event in stream_run(conn, thread_id, "hello")]
+        await chat.wait_for_sweeps()
+        return events
+
+    events = asyncio.run(run())
 
     assert events[-1]["type"] == "RUN_FINISHED"
     assert any(event["type"] == "TEXT_MESSAGE_CONTENT" for event in events)
+    assert "memory sweep failed in background" in caplog.text
 
 
-def test_the_run_sees_a_note_the_sweep_just_wrote(
+def test_background_memory_sweep_writes_memory_for_the_next_run(
     conn: sqlite3.Connection,
     agent_id: int,
     tmp_path: Path,
@@ -1015,7 +1026,7 @@ def test_the_run_sees_a_note_the_sweep_just_wrote(
         (old, _CREATED_AT),
     )
     conn.commit()
-    new = create_thread(conn, agent_id).id
+    thread_id = create_thread(conn, agent_id).id
     payloads: list[list[dict[str, object]]] = []
 
     async def fake_complete(
@@ -1037,14 +1048,170 @@ def test_the_run_sees_a_note_the_sweep_just_wrote(
     monkeypatch.setattr(openrouter, "complete", fake_complete)
     _patch_stream(monkeypatch, fake_stream)
 
-    _collect(stream_run(conn, new, "what is my problem with c"))
+    async def first_run() -> list[dict]:
+        events = [event async for event in stream_run(conn, thread_id, "what is my problem with c")]
+        await chat.wait_for_sweeps()
+        return events
 
+    events = asyncio.run(first_run())
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    stored = (tmp_path / "memory/agents/writer/MEMORY.md").read_text(encoding="utf-8")
+    assert "Debugging ft_split." in stored
+
+    async def second_run() -> list[dict]:
+        result = [event async for event in stream_run(conn, thread_id, "and now?")]
+        await chat.wait_for_sweeps()
+        return result
+
+    asyncio.run(second_run())
     system = "\n".join(
         str(message["content"])
-        for message in payloads[0]
+        for message in payloads[1]
         if message["role"] == "system"
     )
     assert "Debugging ft_split." in system
+
+
+def test_run_yields_first_event_while_a_sweep_hangs(
+    conn: sqlite3.Connection,
+    agent_id: int,
+    thread_id: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_data_dir(monkeypatch, tmp_path)
+    old = create_thread(conn, agent_id).id
+    conn.execute(
+        "INSERT INTO messages (thread_id, role, content, status, created_at)"
+        " VALUES (?, 'user', 'split function in c', 'complete', ?)",
+        (old, _CREATED_AT),
+    )
+    conn.execute(
+        "INSERT INTO messages (thread_id, role, content, status, created_at)"
+        " VALUES (?, 'assistant', 'ok', 'complete', ?)",
+        (old, _CREATED_AT),
+    )
+    conn.commit()
+    mark_pending(conn, old)
+    _patch_stream(monkeypatch, _ok_fake)
+
+    async def run() -> tuple[dict, list[dict]]:
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hanging_complete(
+            messages: list[dict[str, str]], model: str, **_kwargs: object
+        ) -> str:
+            started.set()
+            await release.wait()
+            return json.dumps({"summary": "Talked about C.", "facts": []})
+
+        monkeypatch.setattr(openrouter, "complete", hanging_complete)
+        stream = stream_run(conn, thread_id, "hello")
+        try:
+            first = await asyncio.wait_for(anext(stream), timeout=1)
+            assert first["type"] == "RUN_STARTED"
+            await asyncio.wait_for(started.wait(), timeout=1)
+            rest = [event async for event in stream]
+        finally:
+            release.set()
+        await chat.wait_for_sweeps()
+        return first, rest
+
+    first, rest = asyncio.run(run())
+
+    assert first["type"] == "RUN_STARTED"
+    assert rest[-1]["type"] == "RUN_FINISHED"
+
+
+def test_rapid_runs_share_one_background_sweep_batch(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_stream(monkeypatch, _ok_fake)
+    calls = {"notes": 0, "memory": 0, "active": 0, "max_active": 0}
+
+    async def run() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def fake_notes(_conn: sqlite3.Connection) -> int:
+            calls["notes"] += 1
+            calls["active"] += 1
+            calls["max_active"] = max(calls["max_active"], calls["active"])
+            started.set()
+            await release.wait()
+            calls["active"] -= 1
+            return 0
+
+        async def fake_memory(_conn: sqlite3.Connection, _data_dir: Path) -> int:
+            calls["memory"] += 1
+            calls["active"] += 1
+            calls["max_active"] = max(calls["max_active"], calls["active"])
+            await release.wait()
+            calls["active"] -= 1
+            return 0
+
+        monkeypatch.setattr(chat, "sweep_notes", fake_notes)
+        monkeypatch.setattr(chat, "sweep_memory", fake_memory)
+        first = [event async for event in stream_run(conn, thread_id, "one")]
+        await asyncio.wait_for(started.wait(), timeout=1)
+        second = [event async for event in stream_run(conn, thread_id, "two")]
+        assert first[-1]["type"] == "RUN_FINISHED"
+        assert second[-1]["type"] == "RUN_FINISHED"
+        assert calls["notes"] == 1
+        assert calls["memory"] == 0
+        release.set()
+        await chat.wait_for_sweeps()
+
+    asyncio.run(run())
+
+    assert calls == {"notes": 1, "memory": 1, "active": 0, "max_active": 1}
+
+
+def test_background_sweep_uses_and_closes_its_own_connection(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_stream(monkeypatch, _ok_fake)
+    created: list[tuple[Path, object]] = []
+    real_connect_to = db.connect_to
+
+    class TrackedConnection:
+        def __init__(self, inner: sqlite3.Connection) -> None:
+            self._inner = inner
+            self.closed = False
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(self._inner, name)
+
+        def close(self) -> None:
+            self.closed = True
+            self._inner.close()
+
+    def spy_connect_to(path: Path) -> TrackedConnection:
+        tracked = TrackedConnection(real_connect_to(path))
+        created.append((path, tracked))
+        return tracked
+
+    monkeypatch.setattr(db, "connect_to", spy_connect_to)
+
+    async def run() -> list[dict]:
+        events = [event async for event in stream_run(conn, thread_id, "hello")]
+        await chat.wait_for_sweeps()
+        return events
+
+    events = asyncio.run(run())
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert len(created) == 1
+    path, tracked = created[0]
+    assert path == chat.settings.database_path
+    assert tracked.closed is True
+    assert tracked._inner is not conn
 
 
 # --- Message timing ----------------------------------------------------------

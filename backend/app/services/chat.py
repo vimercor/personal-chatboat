@@ -12,13 +12,16 @@ import json
 import logging
 import re
 import sqlite3
+import threading
 import time
 import uuid
+import weakref
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app import db
 from app.config import settings
 from app.models import Thread
 from app.providers import openrouter
@@ -43,6 +46,87 @@ from app.services.session_notes import mark_pending, sweep_notes
 from app.services.threads import get_messages, is_opencode_thread, maybe_autotitle, rewind
 
 log = logging.getLogger(__name__)
+
+# One background sweep batch per event loop at a time. The batch runs both
+# sweeps sequentially on its own connection, so the run's connection is never
+# shared with it and concurrent LLM calls stay bounded to one batch.
+_sweep_tasks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Task[None]] = (
+    weakref.WeakKeyDictionary()
+)
+_sweep_tasks_lock = threading.Lock()
+
+
+async def _run_sweep_batch(database_path: Path, data_dir: Path) -> None:
+    """Run both lazy sweeps on a connection of their own; never raise."""
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = db.connect_to(database_path)
+        try:
+            await sweep_notes(conn)
+        except Exception:
+            log.exception("session note sweep failed in background")
+        try:
+            await sweep_memory(conn, data_dir)
+        except Exception:
+            log.exception("memory sweep failed in background")
+    except Exception:
+        log.exception("background sweep batch could not start")
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _forget_sweep_task(loop: asyncio.AbstractEventLoop, task: asyncio.Task[None]) -> None:
+    with _sweep_tasks_lock:
+        if _sweep_tasks.get(loop) is task:
+            _sweep_tasks.pop(loop, None)
+
+
+def schedule_sweeps(
+    data_dir: Path, *, database_path: Path | None = None
+) -> asyncio.Task[None] | None:
+    """Kick one background sweep batch unless one is already running.
+
+    Returns the new task, or ``None`` when a batch is already in flight on
+    this event loop. The task reference is kept strongly until it finishes so
+    the loop cannot garbage-collect it.
+    """
+    loop = asyncio.get_running_loop()
+    with _sweep_tasks_lock:
+        existing = _sweep_tasks.get(loop)
+        if existing is not None and not existing.done():
+            return None
+        task = loop.create_task(
+            _run_sweep_batch(database_path or settings.database_path, data_dir),
+            name="sweep-batch",
+        )
+        _sweep_tasks[loop] = task
+    task.add_done_callback(lambda done: _forget_sweep_task(loop, done))
+    return task
+
+
+async def wait_for_sweeps() -> None:
+    """Wait for this event loop's current sweep batch, if one is pending."""
+    loop = asyncio.get_running_loop()
+    with _sweep_tasks_lock:
+        task = _sweep_tasks.get(loop)
+    if task is not None:
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def shutdown_sweeps() -> None:
+    """Cancel and await any in-flight sweep batch during app shutdown."""
+    loop = asyncio.get_running_loop()
+    with _sweep_tasks_lock:
+        task = _sweep_tasks.pop(loop, None)
+    if task is None or task.done():
+        return
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
 
 # Memory files are notes, not directions; the one system message carrying this
 # sentence introduces every injected file block.
@@ -694,21 +778,11 @@ async def stream_run(
     run_id = run_id or uuid.uuid4().hex
     base = {"runId": run_id, "threadId": thread_id}
 
-    # Lazy sweep "before the next run": annotate threads left pending by an
-    # earlier completed run, before this run's user message exists. A failure
-    # here must never stop the turn.
-    try:
-        await sweep_notes(conn)
-    except Exception:
-        log.exception("session note sweep failed before run for thread %s", thread_id)
-
-    # Same lazy point as the note sweep: review the thread the user just left
-    # before this run's payload is built, so a note it writes is already in the
-    # prompt. A failure must never stop the turn.
-    try:
-        await sweep_memory(conn, data_dir)
-    except Exception:
-        log.exception("memory sweep failed before run for thread %s", thread_id)
+    # Lazy sweeps stay off the run-start path: schedule one background batch
+    # and let it claim pending work from before this run without waiting for
+    # its LLM calls. A failure there is logged and can never stop the turn.
+    schedule_sweeps(data_dir)
+    await asyncio.sleep(0)
 
     _insert_briefing(conn, thread_id, agent, user_text)
     provider_messages = _provider_messages(
@@ -897,8 +971,11 @@ async def continue_run(
     """Resume a stopped reply in its own row, prefilled with what it already said."""
     content = validate_continue_target(conn, thread_id, assistant_message_id)["content"]
     agent = _agent_of(conn, get_thread(conn, thread_id).agent_id)
+    data_dir = settings.app_data_dir
+    schedule_sweeps(data_dir)
+    await asyncio.sleep(0)
     messages = _system_messages(
-        conn, thread_id, agent, settings.app_data_dir, include_tools=False
+        conn, thread_id, agent, data_dir, include_tools=False
     )
     messages.extend(
         {"role": message.role, "content": message.content}
