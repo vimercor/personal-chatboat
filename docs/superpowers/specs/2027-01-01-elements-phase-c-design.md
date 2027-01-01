@@ -225,7 +225,7 @@ Frontend:
 
 - Rail capped: an untransformed outer rail wrapper positions the nav
   (`absolute inset-y-[6rem] right-[var(--space-6)] ... pointer-events-none`),
-  and the nav scrolls with `max-h-[min(70vh,calc(100dvh-12rem))]`,
+  and the nav scrolls with `max-h-[min(50vh,calc(100dvh-16rem))]`,
   `overflow-y-auto overflow-x-hidden`, `pointer-events-auto` (no 300px hit
   padding) so the rail, wheel and scrollbar stay usable without blocking the
   transcript. Ticks and wrapper remain `pointer-events-auto`.

@@ -197,7 +197,7 @@ export function ConversationMap({
         aria-label="Conversation map"
         data-testid="conversation-map"
         className={
-          'pointer-events-auto flex max-h-[min(70vh,calc(100dvh-12rem))] flex-col items-end overflow-x-hidden overflow-y-auto ' +
+          'pointer-events-auto flex max-h-[min(50vh,calc(100dvh-16rem))] flex-col items-end overflow-x-hidden overflow-y-auto ' +
           (manyTurns ? 'gap-[2px]' : 'gap-[var(--space-1)]')
         }
       >

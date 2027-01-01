@@ -433,7 +433,7 @@ describe('ConversationMap', () => {
     )
 
     const nav = screen.getByTestId('conversation-map')
-    expect(nav.className).toContain('max-h-[min(70vh,calc(100dvh-12rem))]')
+    expect(nav.className).toContain('max-h-[min(50vh,calc(100dvh-16rem))]')
     expect(nav.className).toContain('overflow-y-auto')
     expect(nav.className).toContain('overflow-x-hidden')
     expect(nav.className).toContain('pointer-events-auto')
@@ -457,7 +457,7 @@ describe('ConversationMap', () => {
     )
 
     const manyNav = screen.getByTestId('conversation-map')
-    expect(manyNav.className).toContain('max-h-[min(70vh,calc(100dvh-12rem))]')
+    expect(manyNav.className).toContain('max-h-[min(50vh,calc(100dvh-16rem))]')
     expect(manyNav.className).toContain('overflow-y-auto')
     expect(manyNav.className).toContain('overflow-x-hidden')
     expect(manyNav.className).toContain('pointer-events-auto')
