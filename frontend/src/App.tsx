@@ -45,6 +45,7 @@ import {
   type ThemeId,
 } from './lib/themes'
 import { dropThreadBuffers, hasDirtyBuffers } from './lib/editBuffers'
+import { documentTitle } from './lib/documentTitle'
 import { readDrafts, setDraft, writeDrafts, type DraftMap } from './lib/drafts'
 import { appendInputHistory, readInputHistory } from './lib/inputHistory'
 import {
@@ -390,6 +391,11 @@ export default function App() {
   const activeProjectId = activeThread?.project_id ?? null
   const engine = activeThread?.engine ?? 'openrouter'
   const codeSession = view.kind === 'session' && engine === 'opencode'
+  // Name the tab after the open chat; Home and Help stay plain `Chat`.
+  const activeThreadTitle = activeThread?.title ?? null
+  useEffect(() => {
+    document.title = documentTitle(activeThreadTitle)
+  }, [activeThreadTitle])
   // Tool calls report absolute paths; the code pane wants them relative to
   // this thread's workspace, which only the OpenCode mapping knows.
   useEffect(() => {

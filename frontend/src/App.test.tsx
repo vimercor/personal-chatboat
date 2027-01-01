@@ -293,6 +293,29 @@ describe('App', () => {
     })
   })
 
+  it('names the browser tab after the open chat, and plain Chat on Home', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    const { listProjects } = await import('./api/projects')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(listProjects).mockResolvedValue([])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    // jsdom keeps `document.title` across tests in this file; start from blank.
+    document.title = ''
+    render(<App />)
+
+    expect(await screen.findByLabelText('Projects')).toBeTruthy()
+    expect(document.title).toBe('Chat')
+
+    await userEvent.click(await screen.findByText('First thread'))
+    await screen.findByText('Hello from the chat view')
+    await waitFor(() => {
+      expect(document.title).toBe('Chat - First thread')
+    })
+  })
+
   it('prefills and focuses the composer from an empty-thread starter without sending', async () => {
     const { listAgents } = await import('./api/agents')
     const { listThreads, getMessages } = await import('./api/threads')
