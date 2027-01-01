@@ -1,0 +1,137 @@
+/** Edit the model used for follow-up suggestions. */
+import { useEffect, useState } from 'react'
+import { getSuggestionsModel as fetchModel, updateSuggestionsModel as saveModel } from '../api/settings'
+import { listModels } from '../api/models'
+import type { ModelOption } from '../api/models'
+
+const inputClass =
+  'w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm'
+const fieldStyle = {
+  borderColor: 'var(--edge)',
+  backgroundColor: 'var(--bg)',
+  color: 'var(--ink)',
+} as const
+
+export function SuggestionsModelSettings() {
+  const [model, setModel] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [status, setStatus] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [models, setModels] = useState<ModelOption[] | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchModel()
+      .then((values) => {
+        if (cancelled) return
+        setModel(values.model)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Could not load settings')
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // Load the model catalog; null = unavailable, fall back to text input.
+  useEffect(() => {
+    let cancelled = false
+    listModels()
+      .then((options) => {
+        if (!cancelled) setModels(options.length > 0 ? options : null)
+      })
+      .catch(() => {
+        if (!cancelled) setModels(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault()
+    setSaving(true)
+    setError(null)
+    setStatus(null)
+    try {
+      const saved = await saveModel(model)
+      setModel(saved.model)
+      setStatus('Saved')
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not save settings')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <form className="flex flex-col gap-[var(--space-2)]" onSubmit={save}>
+      <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+        The suggestions model is used only for follow-up prompts. Auto uses the agent
+        model when usable, otherwise the compaction model. Only OpenRouter model IDs
+        are accepted.
+      </p>
+      <label className="flex flex-col gap-[var(--space-1)] text-xs" style={{ color: 'var(--ink-muted)' }}>
+        Suggestions model
+        {models ? (
+          <select
+            className={inputClass}
+            style={fieldStyle}
+            value={model}
+            onChange={(event) => {
+              setModel(event.target.value)
+              setStatus(null)
+              setError(null)
+            }}
+          >
+            <option value="">Auto (agent model, else compaction model)</option>
+            {!models.some((m) => m.id === model) && model && (
+              <option value={model}>{model}</option>
+            )}
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name} ({m.id})
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            className={inputClass}
+            style={fieldStyle}
+            value={model}
+            onChange={(event) => {
+              setModel(event.target.value)
+              setStatus(null)
+              setError(null)
+            }}
+            placeholder="provider/model (empty = auto)"
+          />
+        )}
+      </label>
+
+      <div className="flex items-center gap-[var(--space-2)]">
+        <button
+          type="submit"
+          disabled={saving}
+          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs disabled:opacity-50"
+          style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+        {status && (
+          <span role="status" className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+            {status}
+          </span>
+        )}
+        {error && (
+          <span role="alert" className="text-xs" style={{ color: 'var(--accent)' }}>
+            {error}
+          </span>
+        )}
+      </div>
+    </form>
+  )
+}

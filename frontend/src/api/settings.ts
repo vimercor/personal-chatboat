@@ -63,6 +63,14 @@ export function updateCompactionModel(model: string): Promise<{ model: string }>
   return putJSON<{ model: string }>('/api/settings/compaction/model', { model })
 }
 
+export function getSuggestionsModel(): Promise<{ model: string }> {
+  return getJSON<{ model: string }>('/api/settings/suggestions/model')
+}
+
+export function updateSuggestionsModel(model: string): Promise<{ model: string }> {
+  return putJSON<{ model: string }>('/api/settings/suggestions/model', { model })
+}
+
 export interface ProviderStatus {
   /** Provider base URL the backend will call. */
   base_url: string

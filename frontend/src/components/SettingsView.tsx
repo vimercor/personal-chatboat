@@ -8,6 +8,7 @@ import { CompactionModelSettings } from './CompactionModelSettings'
 import { EnhanceSettings } from './EnhanceSettings'
 import { OpenCodeAgentPanel } from './OpenCodeAgentPanel'
 import { ProviderSettings } from './ProviderSettings'
+import { SuggestionsModelSettings } from './SuggestionsModelSettings'
 import { WorkspaceRootsSettings } from './WorkspaceRootsSettings'
 import { Breadcrumb } from './Breadcrumb'
 import { PlusIcon } from './icons'
@@ -172,6 +173,10 @@ export function SettingsView({
 
         <Section title="Compaction">
           <CompactionModelSettings />
+        </Section>
+
+        <Section title="Follow-up suggestions">
+          <SuggestionsModelSettings />
         </Section>
       </div>
     </main>

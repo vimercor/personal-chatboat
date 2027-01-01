@@ -20,6 +20,10 @@ vi.mock('./ProviderSettings', () => ({
   ProviderSettings: () => <div data-testid="provider-settings" />,
 }))
 
+vi.mock('./SuggestionsModelSettings', () => ({
+  SuggestionsModelSettings: () => <div data-testid="suggestions-model-settings" />,
+}))
+
 const agent: Agent = {
   id: 1,
   name: 'Assistant',
@@ -61,6 +65,15 @@ describe('SettingsView', () => {
     expect(screen.getByText('/home/vito')).toBeTruthy()
     expect(screen.getByTestId('opencode-agent-panel')).toBeTruthy()
     expect(screen.getByTestId('provider-settings')).toBeTruthy()
+  })
+
+  it('renders the follow-up suggestions section', () => {
+    setup()
+
+    expect(screen.getByTestId('suggestions-model-settings')).toBeTruthy()
+    expect(
+      screen.getByRole('heading', { name: 'Follow-up suggestions' }),
+    ).toBeTruthy()
   })
 
   it('shows a Home / Settings breadcrumb that navigates back to Home', async () => {
