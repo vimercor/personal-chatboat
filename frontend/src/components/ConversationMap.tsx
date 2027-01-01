@@ -48,6 +48,7 @@ function TurnTick({ turn, active, onJump }: TurnTickProps) {
     right: number
   } | null>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
+  const popoverRef = useRef<HTMLDivElement>(null)
   const open = hovered || focused
 
   useLayoutEffect(() => {
@@ -56,11 +57,19 @@ function TurnTick({ turn, active, onJump }: TurnTickProps) {
       return
     }
     const button = buttonRef.current
-    if (!button) return
+    const popover = popoverRef.current
+    if (!button || !popover) return
     const update = () => {
       const rect = button.getBoundingClientRect()
+      const height = popover.getBoundingClientRect().height
+      const viewportHeight = window.innerHeight
+      const desiredTop = rect.top + rect.height / 2 - height / 2
+      const top = Math.max(
+        8,
+        Math.min(desiredTop, viewportHeight - height - 8),
+      )
       setPosition({
-        top: rect.top + rect.height / 2,
+        top,
         right: window.innerWidth - rect.left,
       })
     }
@@ -108,15 +117,20 @@ function TurnTick({ turn, active, onJump }: TurnTickProps) {
           }}
         />
       </button>
-      {open && position && (
+      {open && (
         <div
-          className="pointer-events-auto fixed z-20 -translate-y-1/2 pr-[var(--space-2)]"
-          style={{ top: position.top, right: position.right }}
+          className="pointer-events-auto fixed z-20 pr-[var(--space-2)]"
+          style={{
+            top: position?.top,
+            right: position?.right,
+            visibility: position ? 'visible' : 'hidden',
+          }}
         >
           <div
+            ref={popoverRef}
             data-testid={`turn-popover-${turn.index}`}
             tabIndex={0}
-            className="pointer-events-auto max-h-[280px] w-max max-w-[280px] overflow-y-auto rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-xs break-words whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            className="pointer-events-auto max-h-[min(280px,calc(100dvh-16px))] w-max max-w-[280px] overflow-y-auto rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-xs break-words whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
             style={{
               backgroundColor: 'var(--surface)',
               borderColor: 'var(--edge)',

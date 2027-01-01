@@ -26,6 +26,40 @@ function rect(top: number, height: number, left = 0, width = 10): DOMRect {
   } as DOMRect
 }
 
+function installPopoverLayout(state: {
+  button: DOMRect
+  popoverHeight: number
+  innerHeight: number
+}): () => void {
+  const originalRect = HTMLElement.prototype.getBoundingClientRect
+  const originalInnerHeight = Object.getOwnPropertyDescriptor(
+    window,
+    'innerHeight',
+  )
+  Object.defineProperty(window, 'innerHeight', {
+    configurable: true,
+    get: () => state.innerHeight,
+  })
+  HTMLElement.prototype.getBoundingClientRect = function (
+    this: HTMLElement,
+  ) {
+    const testId = this.getAttribute('data-testid')
+    if (testId?.startsWith('turn-popover-')) {
+      return rect(0, state.popoverHeight)
+    }
+    if (this.getAttribute('data-turn-message-id') === '11') return state.button
+    return rect(0, 0)
+  } as unknown as HTMLElement['getBoundingClientRect']
+  return () => {
+    HTMLElement.prototype.getBoundingClientRect = originalRect
+    if (originalInnerHeight) {
+      Object.defineProperty(window, 'innerHeight', originalInnerHeight)
+    } else {
+      delete (window as unknown as Record<string, unknown>).innerHeight
+    }
+  }
+}
+
 beforeEach(() => {
   cleanup()
 })
@@ -130,15 +164,15 @@ describe('ConversationMap', () => {
     expect(within(popover).getByText('Turn 1')).toBeTruthy()
     expect(within(popover).getByText(fullText)).toBeTruthy()
     expect(popover.className).toContain('max-w-[280px]')
-    expect(popover.className).toContain('max-h-[280px]')
+    expect(popover.className).toContain('max-h-[min(280px,calc(100dvh-16px))]')
     expect(popover.className).toContain('overflow-y-auto')
     expect(popover.className).toContain('whitespace-pre-wrap')
     const anchor = popover.parentElement as HTMLElement
     expect(anchor.className).toContain('fixed')
-    expect(anchor.className).toContain('-translate-y-1/2')
+    expect(anchor.className).not.toContain('-translate-y-1/2')
     expect(anchor.className).toContain('pr-[var(--space-2)]')
     expect(anchor.className).not.toContain('right-full')
-    expect(anchor.style.top).toBe('0px')
+    expect(anchor.style.top).toBe('8px')
     expect(anchor.style.right).toBe(`${window.innerWidth}px`)
     expect(popover.textContent).toContain(fullText)
     expect(screen.queryByTestId('turn-popover-2')).toBeNull()
@@ -166,7 +200,7 @@ describe('ConversationMap', () => {
       const popover = screen.getByTestId('turn-popover-1')
       const anchor = popover.parentElement as HTMLElement
       expect(anchor.className).toContain('fixed')
-      expect(anchor.className).toContain('-translate-y-1/2')
+      expect(anchor.className).not.toContain('-translate-y-1/2')
       expect(anchor.className).toContain('pr-[var(--space-2)]')
       expect(anchor.style.top).toBe('205px')
       expect(anchor.style.right).toBe(`${window.innerWidth - 900}px`)
@@ -188,6 +222,137 @@ describe('ConversationMap', () => {
       expect(screen.queryByTestId('turn-popover-1')).toBeNull()
     } finally {
       HTMLElement.prototype.getBoundingClientRect = originalRect
+    }
+  })
+
+  it('clamps the popover inside the viewport for ticks near the top', () => {
+    const state = {
+      button: rect(5, 10, 900),
+      popoverHeight: 200,
+      innerHeight: 800,
+    }
+    const restore = installPopoverLayout(state)
+    try {
+      render(
+        <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+      )
+      fireEvent.mouseEnter(
+        screen.getByRole('button', { name: 'Jump to turn 1: first question' }),
+      )
+      const popover = screen.getByTestId('turn-popover-1')
+      const anchor = popover.parentElement as HTMLElement
+      expect(anchor.style.top).toBe('8px')
+      expect(anchor.style.visibility).toBe('visible')
+      expect(anchor.style.right).toBe(`${window.innerWidth - 900}px`)
+    } finally {
+      restore()
+    }
+  })
+
+  it('clamps the popover inside the viewport for ticks near the bottom', () => {
+    const state = {
+      button: rect(780, 10, 900),
+      popoverHeight: 200,
+      innerHeight: 800,
+    }
+    const restore = installPopoverLayout(state)
+    try {
+      render(
+        <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+      )
+      fireEvent.mouseEnter(
+        screen.getByRole('button', { name: 'Jump to turn 1: first question' }),
+      )
+      const anchor = screen.getByTestId('turn-popover-1')
+        .parentElement as HTMLElement
+      expect(anchor.style.top).toBe('592px')
+    } finally {
+      restore()
+    }
+  })
+
+  it('centers the popover on the tick when there is room', () => {
+    const state = {
+      button: rect(300, 10, 900),
+      popoverHeight: 200,
+      innerHeight: 800,
+    }
+    const restore = installPopoverLayout(state)
+    try {
+      render(
+        <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+      )
+      fireEvent.mouseEnter(
+        screen.getByRole('button', { name: 'Jump to turn 1: first question' }),
+      )
+      const anchor = screen.getByTestId('turn-popover-1')
+        .parentElement as HTMLElement
+      expect(anchor.style.top).toBe('205px')
+    } finally {
+      restore()
+    }
+  })
+
+  it('clamps the top edge to 8px when the popover is taller than the viewport allows', () => {
+    const state = {
+      button: rect(60, 10, 900),
+      popoverHeight: 200,
+      innerHeight: 150,
+    }
+    const restore = installPopoverLayout(state)
+    try {
+      render(
+        <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+      )
+      fireEvent.mouseEnter(
+        screen.getByRole('button', { name: 'Jump to turn 1: first question' }),
+      )
+      const popover = screen.getByTestId('turn-popover-1')
+      const anchor = popover.parentElement as HTMLElement
+      expect(anchor.style.top).toBe('8px')
+      expect(popover.className).toContain(
+        'max-h-[min(280px,calc(100dvh-16px))]',
+      )
+      expect(popover.className).toContain('overflow-y-auto')
+    } finally {
+      restore()
+    }
+  })
+
+  it('recomputes the clamped position on rail scroll and window resize', () => {
+    const state = {
+      button: rect(300, 10, 900),
+      popoverHeight: 200,
+      innerHeight: 800,
+    }
+    const restore = installPopoverLayout(state)
+    try {
+      render(
+        <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+      )
+      const first = screen.getByRole('button', {
+        name: 'Jump to turn 1: first question',
+      })
+      fireEvent.mouseEnter(first)
+      const anchor = screen.getByTestId('turn-popover-1')
+        .parentElement as HTMLElement
+      expect(anchor.style.top).toBe('205px')
+
+      state.button = rect(5, 10, 800)
+      fireEvent.scroll(screen.getByTestId('conversation-map'))
+      expect(anchor.style.top).toBe('8px')
+      expect(anchor.style.right).toBe(`${window.innerWidth - 800}px`)
+
+      state.button = rect(780, 10, 950)
+      fireEvent(window, new Event('resize'))
+      expect(anchor.style.top).toBe('592px')
+      expect(anchor.style.right).toBe(`${window.innerWidth - 950}px`)
+
+      state.innerHeight = 150
+      fireEvent(window, new Event('resize'))
+      expect(anchor.style.top).toBe('8px')
+    } finally {
+      restore()
     }
   })
 
@@ -230,7 +395,7 @@ describe('ConversationMap', () => {
     expect(root.className).not.toMatch(/\bmr-/)
     expect(popover.className).not.toContain('mr-[var(--space-2)]')
     expect(popover.getAttribute('tabindex')).toBe('0')
-    expect(popover.className).toContain('max-h-[280px]')
+    expect(popover.className).toContain('max-h-[min(280px,calc(100dvh-16px))]')
     expect(popover.className).toContain('overflow-y-auto')
 
     fireEvent.mouseOut(first, { relatedTarget: popover })
