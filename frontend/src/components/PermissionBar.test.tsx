@@ -22,7 +22,7 @@ beforeEach(() => {
 })
 
 describe('PermissionBar', () => {
-  it('renders a pending request and reports each decision', async () => {
+  it('renders a pending request in the approval card and reports each decision', async () => {
     const user = userEvent.setup()
     const onReply = vi.fn()
     render(
@@ -38,10 +38,18 @@ describe('PermissionBar', () => {
       />,
     )
 
-    expect(screen.getByText('Permission needed')).toBeTruthy()
+    expect(screen.getByRole('alert').getAttribute('aria-live')).toBe(
+      'assertive',
+    )
+    expect(screen.getByText('Permission request')).toBeTruthy()
+    expect(
+      screen.getByText('The assistant is paused until you answer.'),
+    ).toBeTruthy()
+    expect(screen.getByText('Run a command')).toBeTruthy()
     expect(screen.getByText('bash')).toBeTruthy()
-    expect(screen.getByText(/npm test/)).toBeTruthy()
-    expect(screen.getByText(/\.\/scripts\/build\.sh/)).toBeTruthy()
+    expect(screen.getByText('This will allow')).toBeTruthy()
+    expect(screen.getByText('npm test')).toBeTruthy()
+    expect(screen.getByText('./scripts/build.sh')).toBeTruthy()
     expect(screen.getByText('Runs the test suite')).toBeTruthy()
     expect(screen.queryByText(/waiting/)).toBeNull()
 
@@ -55,6 +63,37 @@ describe('PermissionBar', () => {
     expect(onReply).toHaveBeenLastCalledWith('per_1', 'reject')
   })
 
+  it('humanizes known actions and falls back to the raw action', () => {
+    render(
+      <PermissionBar
+        permissions={[
+          pending('per_1', { action: 'edit', resources: ['a.ts'] }),
+          pending('per_2', { action: 'webfetch', resources: ['https://x.test'] }),
+          pending('per_3', { action: 'custom_action', resources: ['thing'] }),
+        ]}
+        onReply={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('Edit files')).toBeTruthy()
+    expect(screen.getByText('Fetch a URL')).toBeTruthy()
+    expect(screen.getAllByText('edit').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('webfetch').length).toBeGreaterThan(0)
+    // Fallback title and raw mono pill both show the raw action.
+    expect(screen.getAllByText('custom_action')).toHaveLength(2)
+  })
+
+  it('omits the allow section when a request has no resources', () => {
+    render(
+      <PermissionBar
+        permissions={[pending('per_1', { resources: [] })]}
+        onReply={vi.fn()}
+      />,
+    )
+
+    expect(screen.queryByText('This will allow')).toBeNull()
+  })
+
   it('shows how many requests are waiting when there are several', () => {
     render(
       <PermissionBar
@@ -64,6 +103,26 @@ describe('PermissionBar', () => {
     )
 
     expect(screen.getByText(/\(2 waiting\)/)).toBeTruthy()
+  })
+
+  it('shows only pending requests when some are resolved', () => {
+    render(
+      <PermissionBar
+        permissions={[
+          pending('per_1', { action: 'bash' }),
+          {
+            ...pending('per_2', { action: 'edit', resources: ['x.ts'] }),
+            status: 'resolved',
+            decision: 'once',
+          },
+        ]}
+        onReply={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('Run a command')).toBeTruthy()
+    expect(screen.queryByText('Edit files')).toBeNull()
+    expect(screen.queryByText(/waiting/)).toBeNull()
   })
 
   it('renders nothing when every request is resolved', () => {

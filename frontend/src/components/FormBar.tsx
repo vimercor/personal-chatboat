@@ -22,28 +22,40 @@ export function FormBar({
     <div
       role="alert"
       aria-live="assertive"
-      className="flex flex-col gap-[var(--space-2)] rounded-t-[var(--radius-md)] border border-b-0 px-[var(--space-3)] py-[var(--space-2)] text-sm"
+      className="flex flex-col gap-[var(--space-3)] rounded-t-[var(--radius-md)] border border-b-0 bg-[var(--surface)] px-[var(--space-4)] py-[var(--space-3)] text-sm"
       style={{
-        borderColor: 'var(--accent)',
-        backgroundColor: 'var(--accent-soft)',
+        borderColor: 'var(--edge)',
+        boxShadow: '0 -4px 16px var(--shadow)',
       }}
     >
-      <div>
-        <p className="font-semibold" style={{ color: 'var(--ink)' }}>
-          The assistant has a question
-          {pending.length > 1 && (
-            <span
-              className="ml-[var(--space-1)] font-normal"
-              style={{ color: 'var(--ink-muted)' }}
-            >
-              ({pending.length} waiting)
-            </span>
-          )}
-        </p>
-        <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-          The run is paused until you answer.
-        </p>
-      </div>
+      <header className="flex items-start gap-[var(--space-3)]">
+        <span
+          aria-hidden="true"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-base font-semibold"
+          style={{
+            backgroundColor: 'var(--accent-soft)',
+            color: 'var(--accent)',
+          }}
+        >
+          ?
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold" style={{ color: 'var(--ink)' }}>
+            The assistant has a question
+            {pending.length > 1 && (
+              <span
+                className="ml-[var(--space-1)] font-normal"
+                style={{ color: 'var(--ink-muted)' }}
+              >
+                ({pending.length} waiting)
+              </span>
+            )}
+          </p>
+          <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+            The assistant is paused until you answer.
+          </p>
+        </div>
+      </header>
       {pending.map((form) => (
         <FormCard
           key={form.id}
@@ -83,6 +95,32 @@ function isBlank(field: FormField, answer: FormAnswer): boolean {
   return value === undefined || value === ''
 }
 
+function FieldLabel({
+  label,
+  required,
+}: {
+  label: string
+  required?: boolean
+}) {
+  return (
+    <span className="flex items-baseline gap-[var(--space-1)] text-sm font-medium">
+      <span>{label}</span>
+      {required && (
+        <>
+          <span
+            aria-hidden="true"
+            className="text-xs font-semibold"
+            style={{ color: 'var(--danger)' }}
+          >
+            *
+          </span>
+          <span className="sr-only">Required</span>
+        </>
+      )}
+    </span>
+  )
+}
+
 function FormCard({
   form,
   onSubmit,
@@ -106,16 +144,13 @@ function FormCard({
   )
 
   return (
-    <div
-      className="flex flex-col gap-[var(--space-2)] rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-2)]"
-      style={{
-        borderColor: 'var(--accent)',
-        backgroundColor: 'var(--surface)',
-      }}
+    <article
+      className="flex flex-col gap-[var(--space-3)] rounded-[var(--radius-md)] border bg-[var(--bg)] px-[var(--space-3)] py-[var(--space-3)]"
+      style={{ borderColor: 'var(--edge)' }}
     >
-      <p className="font-medium" style={{ color: 'var(--ink)' }}>
+      <h3 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
         {form.title}
-      </p>
+      </h3>
       {shown.map((field) => (
         <FormFieldControl
           key={field.key}
@@ -125,10 +160,10 @@ function FormCard({
           setValue={setValue}
         />
       ))}
-      <div className="flex flex-wrap gap-[var(--space-2)]">
+      <div className="flex flex-wrap items-center gap-[var(--space-2)]">
         <button
           type="button"
-          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+          className="rounded-[var(--radius-sm)] border px-[var(--space-3)] py-[var(--space-1)] text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
           style={{
             borderColor: 'var(--accent)',
             backgroundColor: 'var(--accent)',
@@ -142,14 +177,14 @@ function FormCard({
         </button>
         <button
           type="button"
-          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
-          style={{ borderColor: 'var(--edge)', color: 'var(--ink-muted)' }}
+          className="rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+          style={{ color: 'var(--ink-muted)' }}
           onClick={() => onCancel(form.id)}
         >
           Skip
         </button>
       </div>
-    </div>
+    </article>
   )
 }
 
@@ -173,24 +208,41 @@ function FormFieldControl({
 
   if (field.type === 'external') {
     return (
-      <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-        <a href={field.url} target="_blank" rel="noreferrer">
-          {label}
-        </a>
-      </p>
+      <div className="flex flex-col gap-[var(--space-1)]">
+        <FieldLabel label={label} required={field.required} />
+        {description}
+        {field.url && (
+          <a
+            href={field.url}
+            target="_blank"
+            rel="noreferrer"
+            className="text-xs underline underline-offset-2 break-all"
+            style={{ color: 'var(--accent)' }}
+          >
+            {field.url}
+          </a>
+        )}
+      </div>
     )
   }
 
   if (field.type === 'boolean') {
     return (
-      <label className="flex items-center gap-[var(--space-1)]">
+      <label
+        className="flex cursor-pointer items-start gap-[var(--space-2)] rounded-[var(--radius-sm)] border bg-[var(--surface)] px-[var(--space-2)] py-[var(--space-2)]"
+        style={{ borderColor: 'var(--edge)' }}
+      >
         <input
           type="checkbox"
+          aria-label={label}
+          className="mt-[0.15rem]"
           checked={answer[field.key] === true}
           onChange={(event) => setValue(field.key, event.target.checked)}
         />
-        <span>{label}</span>
-        {description}
+        <span className="flex flex-col gap-[var(--space-1)]">
+          <FieldLabel label={label} required={field.required} />
+          {description}
+        </span>
       </label>
     )
   }
@@ -200,62 +252,113 @@ function FormFieldControl({
       ? (answer[field.key] as string[])
       : []
     return (
-      <fieldset className="flex flex-col gap-[var(--space-1)]">
-        <legend className="mb-[var(--space-1)]">{label}</legend>
+      <fieldset
+        className="flex flex-col gap-[var(--space-1)]"
+        aria-required={field.required || undefined}
+      >
+        <legend className="mb-[var(--space-1)]">
+          <FieldLabel label={label} required={field.required} />
+        </legend>
         {description}
-        {(field.options ?? []).map((option) => (
-          <label
-            key={option.value}
-            className="flex items-center gap-[var(--space-1)]"
-          >
-            <input
-              type="checkbox"
-              checked={selected.includes(option.value)}
-              onChange={(event) =>
-                setValue(
-                  field.key,
-                  event.target.checked
-                    ? [...selected, option.value]
-                    : selected.filter((value) => value !== option.value),
-                )
-              }
-            />
-            <span>{option.label}</span>
-          </label>
-        ))}
+        <div className="flex flex-col gap-[var(--space-1)]">
+          {(field.options ?? []).map((option) => {
+            const checked = selected.includes(option.value)
+            return (
+              <label
+                key={option.value}
+                className="flex cursor-pointer items-start gap-[var(--space-2)] rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-2)]"
+                style={{
+                  borderColor: checked ? 'var(--accent)' : 'var(--edge)',
+                  backgroundColor: checked
+                    ? 'var(--accent-soft)'
+                    : 'var(--surface)',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  aria-label={option.label}
+                  className="mt-[0.15rem]"
+                  checked={checked}
+                  onChange={(event) =>
+                    setValue(
+                      field.key,
+                      event.target.checked
+                        ? [...selected, option.value]
+                        : selected.filter((value) => value !== option.value),
+                    )
+                  }
+                />
+                <span className="flex flex-col gap-[var(--space-1)]">
+                  <span>{option.label}</span>
+                  {option.description && (
+                    <span
+                      className="text-xs"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      {option.description}
+                    </span>
+                  )}
+                </span>
+              </label>
+            )
+          })}
+        </div>
       </fieldset>
     )
   }
 
   if (field.type === 'string' && field.options && field.options.length > 0) {
     return (
-      <fieldset className="flex flex-col gap-[var(--space-1)]">
-        <legend className="mb-[var(--space-1)]">{label}</legend>
+      <fieldset
+        className="flex flex-col gap-[var(--space-1)]"
+        aria-required={field.required || undefined}
+      >
+        <legend className="mb-[var(--space-1)]">
+          <FieldLabel label={label} required={field.required} />
+        </legend>
         {description}
-        {field.options.map((option) => (
-          <label
-            key={option.value}
-            className="flex items-center gap-[var(--space-1)]"
-          >
-            <input
-              type="radio"
-              name={`${formId}-${field.key}`}
-              checked={answer[field.key] === option.value}
-              onChange={() => setValue(field.key, option.value)}
-            />
-            <span>{option.label}</span>
-            {option.description && (
-              <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-                {option.description}
-              </span>
-            )}
-          </label>
-        ))}
+        <div className="flex flex-col gap-[var(--space-1)]">
+          {field.options.map((option) => {
+            const checked = answer[field.key] === option.value
+            return (
+              <label
+                key={option.value}
+                className="flex cursor-pointer items-start gap-[var(--space-2)] rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-2)]"
+                style={{
+                  borderColor: checked ? 'var(--accent)' : 'var(--edge)',
+                  backgroundColor: checked
+                    ? 'var(--accent-soft)'
+                    : 'var(--surface)',
+                }}
+              >
+                <input
+                  type="radio"
+                  name={`${formId}-${field.key}`}
+                  aria-label={option.label}
+                  className="mt-[0.15rem]"
+                  checked={checked}
+                  onChange={() => setValue(field.key, option.value)}
+                />
+                <span className="flex flex-col gap-[var(--space-1)]">
+                  <span>{option.label}</span>
+                  {option.description && (
+                    <span
+                      className="text-xs"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      {option.description}
+                    </span>
+                  )}
+                </span>
+              </label>
+            )
+          })}
+        </div>
         {field.custom && (
           <input
             type="text"
             aria-label={`${label} (custom)`}
-            className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+            className="rounded-[var(--radius-sm)] border bg-[var(--surface)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
             style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
             placeholder="Type another answer"
             onChange={(event) => setValue(field.key, event.target.value)}
@@ -268,10 +371,11 @@ function FormFieldControl({
   if (field.type === 'number' || field.type === 'integer') {
     return (
       <label className="flex flex-col gap-[var(--space-1)]">
-        <span>{label}</span>
+        <FieldLabel label={label} required={field.required} />
         {description}
         <input
           type="number"
+          aria-label={label}
           step={field.type === 'integer' ? 1 : 'any'}
           min={field.minimum}
           max={field.maximum}
@@ -286,7 +390,7 @@ function FormFieldControl({
               event.target.value === '' ? '' : Number(event.target.value),
             )
           }
-          className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+          className="rounded-[var(--radius-sm)] border bg-[var(--surface)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
           style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
         />
       </label>
@@ -295,10 +399,11 @@ function FormFieldControl({
 
   return (
     <label className="flex flex-col gap-[var(--space-1)]">
-      <span>{label}</span>
+      <FieldLabel label={label} required={field.required} />
       {description}
       <input
         type="text"
+        aria-label={label}
         value={
           typeof answer[field.key] === 'string'
             ? (answer[field.key] as string)
@@ -308,7 +413,7 @@ function FormFieldControl({
         minLength={field.minLength}
         maxLength={field.maxLength}
         onChange={(event) => setValue(field.key, event.target.value)}
-        className="rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-xs"
+        className="rounded-[var(--radius-sm)] border bg-[var(--surface)] px-[var(--space-2)] py-[var(--space-1)] text-xs"
         style={{ borderColor: 'var(--edge)', color: 'var(--ink)' }}
       />
     </label>

@@ -120,7 +120,9 @@ describe('PermissionRenderer', () => {
         onReply={onReply}
       />,
     )
-    expect(screen.getByText('Run command')).toBeTruthy()
+    // Unknown actions use the raw action as the title and also show it in the
+    // raw action pill.
+    expect(screen.getAllByText('Run command')).toHaveLength(2)
     fireEvent.click(screen.getByRole('button', { name: 'Allow once' }))
     expect(onReply).toHaveBeenCalledWith('p1', 'once')
     fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
