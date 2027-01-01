@@ -58,20 +58,23 @@ export function useConversationSearch(
   useEffect(() => {
     if (activeMessageId === null) return
     const container = scrollRef.current
-    const target =
-      container?.querySelector<HTMLElement>(
-        `[data-message-id="${activeMessageId}"]`,
-      ) ??
+    const rowSelector = `[data-message-id="${activeMessageId}"]`
+    const find = (selector: string) =>
+      container?.querySelector<HTMLElement>(selector) ??
       (typeof document !== 'undefined'
-        ? document.querySelector<HTMLElement>(
-            `[data-message-id="${activeMessageId}"]`,
-          )
+        ? document.querySelector<HTMLElement>(selector)
         : null)
+    const markSelector =
+      activeOccurrence !== null
+        ? `${rowSelector} [data-search-active="true"]`
+        : null
+    const target =
+      (markSelector ? find(markSelector) : null) ?? find(rowSelector)
     target?.scrollIntoView?.({
       block: 'center',
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     })
-  }, [activeMessageId, scrollRef])
+  }, [activeMessageId, activeOccurrence, scrollRef])
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {

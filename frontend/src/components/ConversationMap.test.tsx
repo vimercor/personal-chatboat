@@ -110,7 +110,7 @@ describe('ConversationMap', () => {
     expect(popover.className).toContain('max-h-[280px]')
     expect(popover.className).toContain('overflow-y-auto')
     expect(popover.className).toContain('whitespace-pre-wrap')
-    expect(popover.className).toContain('right-full')
+    expect(popover.parentElement?.className).toContain('right-full')
     expect(popover.textContent).toContain(fullText)
     expect(screen.queryByTestId('turn-popover-2')).toBeNull()
 
@@ -135,6 +135,57 @@ describe('ConversationMap', () => {
 
     fireEvent.blur(second)
     expect(screen.queryByTestId('turn-popover-2')).toBeNull()
+  })
+
+  it('keeps the popover open while moving the pointer into it and closes on leaving the wrapper', () => {
+    render(
+      <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+    )
+
+    const first = screen.getByRole('button', {
+      name: 'Jump to turn 1: first question',
+    })
+    const wrapper = first.parentElement as HTMLElement
+    fireEvent.mouseEnter(wrapper)
+
+    const popover = screen.getByTestId('turn-popover-1')
+    const root = popover.parentElement as HTMLElement
+    // The gap between the rail and the popover is padding inside the hover region.
+    expect(root.className).toContain('right-full')
+    expect(root.className).toContain('pr-[var(--space-2)]')
+    expect(root.className).not.toMatch(/\bmr-/)
+    expect(popover.className).not.toContain('mr-[var(--space-2)]')
+    expect(popover.getAttribute('tabindex')).toBe('0')
+    expect(popover.className).toContain('max-h-[280px]')
+    expect(popover.className).toContain('overflow-y-auto')
+
+    fireEvent.mouseOut(first, { relatedTarget: popover })
+    fireEvent.mouseOver(popover)
+    expect(screen.queryByTestId('turn-popover-1')).not.toBeNull()
+
+    fireEvent.mouseLeave(wrapper)
+    expect(screen.queryByTestId('turn-popover-1')).toBeNull()
+  })
+
+  it('keeps the popover open when focus moves into it and closes when focus leaves the wrapper', () => {
+    render(
+      <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+    )
+
+    const second = screen.getByRole('button', {
+      name: 'Jump to turn 2: second question',
+    })
+    const wrapper = second.parentElement as HTMLElement
+    fireEvent.focus(second)
+    const popover = screen.getByTestId('turn-popover-2')
+
+    fireEvent.blur(second, { relatedTarget: popover })
+    fireEvent.focus(popover)
+    expect(screen.queryByTestId('turn-popover-2')).not.toBeNull()
+
+    fireEvent.blur(popover)
+    expect(screen.queryByTestId('turn-popover-2')).toBeNull()
+    expect(document.activeElement).not.toBe(wrapper)
   })
 
   it('calls onJump with the turn message id', () => {

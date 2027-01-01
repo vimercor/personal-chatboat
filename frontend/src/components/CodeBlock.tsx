@@ -69,6 +69,7 @@ function applyMarksToHtml(html: string, marks: SearchMarkRange[]): string {
     textNodes.push({ node: textNode, start: offset })
     offset += textNode.data.length
   }
+  const activatedMarks = new Set<SearchMarkRange>()
   for (const { node, start } of textNodes) {
     const end = start + node.data.length
     const overlapping = marks.filter((mark) => mark.end > start && mark.start < end)
@@ -81,12 +82,16 @@ function applyMarksToHtml(html: string, marks: SearchMarkRange[]): string {
       if (from > local) {
         fragment.appendChild(document.createTextNode(node.data.slice(local, from)))
       }
+      // An occurrence spanning token spans is split into fragments; only the
+      // first fragment is the active one.
+      const active = mark.active && !activatedMarks.has(mark)
+      if (active) activatedMarks.add(mark)
       const element = document.createElement('mark')
-      element.className = mark.active
+      element.className = active
         ? 'search-hit search-hit-active'
         : 'search-hit'
       element.setAttribute('data-search-hit', 'true')
-      if (mark.active) element.setAttribute('data-search-active', 'true')
+      if (active) element.setAttribute('data-search-active', 'true')
       element.textContent = node.data.slice(from, to)
       fragment.appendChild(element)
       local = to

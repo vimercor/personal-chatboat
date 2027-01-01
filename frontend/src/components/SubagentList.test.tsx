@@ -146,6 +146,36 @@ describe('SubagentList', () => {
     expect(screen.getByText(/running · 0:09/)).toBeTruthy()
   })
 
+  it('test_reduced_motion_shows_static_elapsed_without_ticking', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:10.000Z'))
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn(() => ({ matches: true })),
+    })
+    try {
+      render(
+        <SubagentList
+          subagents={[
+            {
+              ...running,
+              startedAt: Date.parse('2026-01-01T00:00:05.000Z'),
+            },
+          ]}
+        />,
+      )
+      expect(screen.getByText(/running · 0:05/)).toBeTruthy()
+
+      act(() => {
+        vi.advanceTimersByTime(5_000)
+      })
+      expect(screen.getByText(/running · 0:05/)).toBeTruthy()
+      expect(screen.queryByText(/running · 0:10/)).toBeNull()
+    } finally {
+      delete (window as { matchMedia?: unknown }).matchMedia
+    }
+  })
+
   it('test_missing_agent_and_title_fall_back_to_placeholder', () => {
     render(<SubagentList subagents={[{ ...running, agent: '', title: '' }]} />)
     expect(screen.getByText('subagent')).toBeTruthy()

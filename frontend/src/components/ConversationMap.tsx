@@ -24,7 +24,11 @@ function TurnTick({ turn, active, onJump }: TurnTickProps) {
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocused(false)
+        }
+      }}
     >
       <button
         type="button"
@@ -47,23 +51,26 @@ function TurnTick({ turn, active, onJump }: TurnTickProps) {
         />
       </button>
       {open && (
-        <div
-          data-testid={`turn-popover-${turn.index}`}
-          className="absolute top-1/2 right-full z-20 mr-[var(--space-2)] max-h-[280px] w-max max-w-[280px] -translate-y-1/2 overflow-y-auto rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-xs break-words whitespace-pre-wrap"
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: 'var(--edge)',
-            color: 'var(--ink)',
-            boxShadow: '0 4px 12px var(--shadow)',
-          }}
-        >
+        <div className="absolute top-1/2 right-full z-20 -translate-y-1/2 pr-[var(--space-2)]">
           <div
-            className="mb-[var(--space-1)] font-medium"
-            style={{ color: 'var(--ink-muted)' }}
+            data-testid={`turn-popover-${turn.index}`}
+            tabIndex={0}
+            className="max-h-[280px] w-max max-w-[280px] overflow-y-auto rounded-[var(--radius-md)] border px-[var(--space-3)] py-[var(--space-2)] text-xs break-words whitespace-pre-wrap focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            style={{
+              backgroundColor: 'var(--surface)',
+              borderColor: 'var(--edge)',
+              color: 'var(--ink)',
+              boxShadow: '0 4px 12px var(--shadow)',
+            }}
           >
-            Turn {turn.index}
+            <div
+              className="mb-[var(--space-1)] font-medium"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              Turn {turn.index}
+            </div>
+            <div>{turn.text}</div>
           </div>
-          <div>{turn.text}</div>
         </div>
       )}
     </div>

@@ -61,6 +61,39 @@ describe('findMatches', () => {
     const messages = [msg('user', 'nothing here'), msg('assistant', 'still nothing')]
     expect(findMatches(messages, 'needle')).toEqual([])
   })
+
+  it('counts assistant markdown rendered text, not link destinations or fence info', () => {
+    const link = msg('assistant', '[OpenCode](https://opencode.ai)')
+    expect(findMatches([link], 'opencode')).toEqual([
+      { messageId: link.id, occurrence: 0 },
+    ])
+
+    const linkTextOnly = msg('assistant', '[docs](https://opencode.ai)')
+    expect(findMatches([linkTextOnly], 'opencode')).toEqual([])
+
+    const fence = msg('assistant', '```python\npython\n```')
+    expect(findMatches([fence], 'python')).toEqual([
+      { messageId: fence.id, occurrence: 0 },
+    ])
+
+    const langOnly = msg('assistant', '```python\nprint("hi")\n```')
+    expect(findMatches([langOnly], 'python')).toEqual([])
+  })
+
+  it('counts escaped markdown rendered text and ignores emphasis markers', () => {
+    const escaped = msg('assistant', '\\*star\\*')
+    expect(findMatches([escaped], 'star')).toEqual([
+      { messageId: escaped.id, occurrence: 0 },
+    ])
+    expect(findMatches([escaped], '*')).toEqual([
+      { messageId: escaped.id, occurrence: 0 },
+      { messageId: escaped.id, occurrence: 1 },
+    ])
+
+    const emphasis = msg('assistant', '**bold** and _em_ and `code`')
+    expect(findMatches([emphasis], '*')).toEqual([])
+    expect(findMatches([emphasis], '_')).toEqual([])
+  })
 })
 
 describe('stepHit', () => {

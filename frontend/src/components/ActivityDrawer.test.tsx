@@ -202,13 +202,108 @@ describe('ActivityDrawer subagents', () => {
   })
 
   it('test_live_region_announces_each_subagent_start_once', () => {
-    const { rerender } = render(<ActivityDrawer calls={[]} subagents={[subagent]} />)
+    const { rerender } = render(<ActivityDrawer calls={[]} subagents={[]} />)
+    rerender(<ActivityDrawer calls={[]} subagents={[subagent]} />)
     const status = screen.getByRole('status')
     expect(status.textContent).toContain('Started general subagent: List valid model IDs')
 
     rerender(<ActivityDrawer calls={[]} subagents={[subagent]} />)
     expect(screen.getByRole('status').textContent).toBe(
       'Started general subagent: List valid model IDs',
+    )
+  })
+
+  it('test_hydrated_runs_are_not_announced_but_new_running_runs_are', () => {
+    const persisted: SubagentRun = {
+      ...subagent,
+      id: 'ses_p',
+      agent: 'librarian',
+      title: 'Persisted work',
+      status: 'success',
+      endedAt: subagent.startedAt + 5_000,
+    }
+    const hydratedRunning: SubagentRun = {
+      ...subagent,
+      id: 'ses_h',
+      title: 'Hydrated running',
+    }
+    const { rerender } = render(
+      <ActivityDrawer calls={[]} subagents={[persisted, hydratedRunning]} />,
+    )
+    expect(screen.getByRole('status').textContent).toBe('')
+
+    const fresh: SubagentRun = {
+      ...subagent,
+      id: 'ses_new',
+      agent: 'general',
+      title: 'Brand new',
+    }
+    const completedNew: SubagentRun = {
+      ...persisted,
+      id: 'ses_newer',
+      title: 'New completed',
+    }
+    rerender(
+      <ActivityDrawer calls={[]} subagents={[persisted, hydratedRunning, fresh]} />,
+    )
+    expect(screen.getByRole('status').textContent).toBe(
+      'Started general subagent: Brand new',
+    )
+
+    rerender(
+      <ActivityDrawer
+        calls={[]}
+        subagents={[persisted, hydratedRunning, fresh, completedNew]}
+      />,
+    )
+    expect(screen.getByRole('status').textContent).toBe(
+      'Started general subagent: Brand new',
+    )
+  })
+
+  it('test_switching_thread_resets_expanded_and_treats_runs_as_hydrated', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(
+      <ActivityDrawer threadId={1} calls={calls} subagents={[subagent]} />,
+    )
+    expect(screen.getByRole('status').textContent).toBe('')
+    await user.click(screen.getByRole('button', { name: /activity/i }))
+    expect(document.getElementById('activity-panel')).not.toBeNull()
+
+    const otherThreadRun: SubagentRun = {
+      ...subagent,
+      id: 'ses_other',
+      title: 'Other thread run',
+      status: 'success',
+      endedAt: Date.now(),
+    }
+    rerender(
+      <ActivityDrawer
+        threadId={2}
+        calls={calls}
+        subagents={[otherThreadRun]}
+      />,
+    )
+    expect(
+      screen.getByRole('button', { name: /activity/i }).getAttribute('aria-expanded'),
+    ).toBe('false')
+    expect(document.getElementById('activity-panel')).toBeNull()
+    expect(screen.getByRole('status').textContent).toBe('')
+
+    const freshOther: SubagentRun = {
+      ...subagent,
+      id: 'ses_other_new',
+      title: 'Other thread new',
+    }
+    rerender(
+      <ActivityDrawer
+        threadId={2}
+        calls={calls}
+        subagents={[otherThreadRun, freshOther]}
+      />,
+    )
+    expect(screen.getByRole('status').textContent).toBe(
+      'Started general subagent: Other thread new',
     )
   })
 })

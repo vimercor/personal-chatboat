@@ -1318,6 +1318,56 @@ describe('ChatView conversation search', () => {
     expect(document.querySelectorAll('mark.search-hit')).toHaveLength(0)
   })
 
+  it('aligns search counts with rendered markdown for links, fence info, and escapes', () => {
+    const question = u('markdown question')
+    const answer = a(
+      [
+        '[OpenCode](https://opencode.ai)',
+        '',
+        '```python',
+        'print("python")',
+        '```',
+        '',
+        '\\*star\\* and **bold**',
+      ].join('\n'),
+    )
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Search test"
+        chat={makeChat([question, answer])}
+      />,
+    )
+
+    openSearch()
+    const bar = screen.getByTestId('conversation-search')
+    const input = within(bar).getByRole('textbox', { name: 'Search conversation' })
+    const row = document.querySelector(`[data-message-id="${answer.id}"]`) as HTMLElement
+
+    fireEvent.change(input, { target: { value: 'opencode' } })
+    expect(within(bar).getByRole('status').textContent).toBe('1 of 1')
+    expect(row.querySelectorAll('mark.search-hit')).toHaveLength(1)
+    expect(row.querySelector('mark.search-hit')?.textContent).toBe('OpenCode')
+    expect(row.querySelector('a')?.getAttribute('href')).toBe('https://opencode.ai')
+
+    fireEvent.change(input, { target: { value: 'python' } })
+    expect(within(bar).getByRole('status').textContent).toBe('1 of 1')
+    const pyMarks = Array.from(row.querySelectorAll('mark.search-hit'))
+    expect(pyMarks).toHaveLength(1)
+    expect(pyMarks[0].textContent).toBe('python')
+    expect(pyMarks[0].closest('.codeblock pre')).toBeTruthy()
+
+    fireEvent.change(input, { target: { value: 'star' } })
+    expect(within(bar).getByRole('status').textContent).toBe('1 of 1')
+    expect(row.querySelectorAll('mark.search-hit')).toHaveLength(1)
+
+    fireEvent.change(input, { target: { value: '*' } })
+    expect(within(bar).getByRole('status').textContent).toBe('1 of 2')
+    const starMarks = Array.from(row.querySelectorAll('mark.search-hit'))
+    expect(starMarks).toHaveLength(2)
+    expect(starMarks.every((mark) => mark.textContent === '*')).toBe(true)
+  })
+
   it('shows No matches and disables stepping when nothing matches', () => {
     render(
       <ChatView

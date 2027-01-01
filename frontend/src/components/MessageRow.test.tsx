@@ -612,4 +612,36 @@ describe('MessageRow search highlighting', () => {
     expect(container.querySelectorAll('mark.search-hit')).toHaveLength(4)
     expect(container.querySelectorAll('[data-search-active="true"]')).toHaveLength(0)
   })
+
+  it('marks only the first fragment of a multi-token active occurrence in code', () => {
+    const content = [
+      '```python',
+      'def needle():',
+      '    return "needle"',
+      '```',
+    ].join('\n')
+    const { container } = render(
+      <MessageRow
+        message={msg({ content })}
+        canRedo={false}
+        searchQuery={'return "needle"'}
+        searchActiveOccurrence={0}
+      />,
+    )
+    const code = container.querySelector('.codeblock pre') as HTMLElement
+    const marks = Array.from(code.querySelectorAll('mark.search-hit'))
+    expect(marks.length).toBeGreaterThan(1)
+    expect(marks.map((mark) => mark.textContent).join('')).toBe('return "needle"')
+    expect(marks.every((mark) => mark.getAttribute('data-search-hit') === 'true')).toBe(true)
+    expect(code.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    const activeMarks = marks.filter((mark) =>
+      mark.classList.contains('search-hit-active'),
+    )
+    expect(activeMarks).toHaveLength(1)
+    expect(activeMarks[0]).toBe(marks[0])
+    expect(activeMarks[0].getAttribute('data-search-active')).toBe('true')
+    expect(
+      marks.slice(1).every((mark) => mark.getAttribute('data-search-active') === null),
+    ).toBe(true)
+  })
 })

@@ -35,6 +35,34 @@ function Harness({ rows = messages }: { rows?: Message[] }) {
   )
 }
 
+function MarkHarness() {
+  const ref = useRef<HTMLDivElement>(null)
+  api = useConversationSearch(
+    ref,
+    [msg(7, 'assistant', 'needle one needle two')],
+  )
+  return (
+    <div ref={ref} data-testid="scroller">
+      <div data-message-id={7}>
+        <mark
+          className="search-hit"
+          data-search-hit="true"
+          data-search-active={api.activeOccurrence === 0 ? 'true' : undefined}
+        >
+          needle
+        </mark>
+        <mark
+          className="search-hit"
+          data-search-hit="true"
+          data-search-active={api.activeOccurrence === 1 ? 'true' : undefined}
+        >
+          needle
+        </mark>
+      </div>
+    </div>
+  )
+}
+
 function pressFind(options: KeyboardEventInit = {}) {
   const event = new KeyboardEvent('keydown', {
     key: 'f',
@@ -175,6 +203,41 @@ describe('useConversationSearch', () => {
         behavior: 'smooth',
       })
       expect(seen.at(-1)).toBe(document.querySelector('[data-message-id="3"]'))
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original
+    }
+  })
+
+  it('scrolls the active mark into view when stepping occurrences within one message', () => {
+    const original = HTMLElement.prototype.scrollIntoView
+    const seen: HTMLElement[] = []
+    const scrollIntoView = vi.fn(function (this: HTMLElement) {
+      seen.push(this)
+    })
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement['scrollIntoView']
+    try {
+      render(<MarkHarness />)
+      act(() => api.openSearch())
+      act(() => api.setQuery('needle'))
+
+      const marks = Array.from(document.querySelectorAll('mark.search-hit')) as HTMLElement[]
+      expect(marks).toHaveLength(2)
+      expect(scrollIntoView).toHaveBeenLastCalledWith({
+        block: 'center',
+        behavior: 'smooth',
+      })
+      expect(seen.at(-1)).toBe(marks[0])
+
+      act(() => api.next())
+      expect(api.activeMessageId).toBe(7)
+      expect(api.activeOccurrence).toBe(1)
+      expect(scrollIntoView).toHaveBeenLastCalledWith({
+        block: 'center',
+        behavior: 'smooth',
+      })
+      expect(seen.at(-1)).toBe(marks[1])
+      expect(seen.at(-1)).not.toBe(marks[0])
     } finally {
       HTMLElement.prototype.scrollIntoView = original
     }

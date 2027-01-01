@@ -1,5 +1,9 @@
 /** Search-match highlighting for plain text and markdown HAST trees. */
 import type { ReactNode } from 'react'
+import { unified } from 'unified'
+import remarkParse from 'remark-parse'
+import remarkGfm from 'remark-gfm'
+import remarkRehype from 'remark-rehype'
 
 export interface SearchHighlightOptions {
   query: string
@@ -26,7 +30,10 @@ interface HastRoot {
 type HastNode = HastText | HastElement | HastRoot | { type: string; [key: string]: unknown }
 
 /** Non-overlapping case-insensitive matches of the trimmed query in `text`. */
-function matchRanges(text: string, query: string): Array<{ start: number; end: number }> {
+export function matchRanges(
+  text: string,
+  query: string,
+): Array<{ start: number; end: number }> {
   const needle = query.trim().toLowerCase()
   if (!needle) return []
   const haystack = text.toLowerCase()
@@ -109,20 +116,23 @@ function splitTextNode(
   return result
 }
 
+/**
+ * Walk HAST children in document order, letting `visitText` optionally replace
+ * each text node. Both highlighting and markdown occurrence counting use this
+ * same traversal so their occurrence indices cannot drift apart.
+ */
 function transformTree(
   node: HastNode,
-  query: string,
-  activeOccurrence: number | null,
-  counter: { value: number },
+  visitText: (node: HastText) => HastNode[] | undefined,
 ): void {
   const children = (node as { children?: HastNode[] }).children
   if (!Array.isArray(children)) return
   const nextChildren: HastNode[] = []
   for (const child of children) {
     if (child.type === 'text') {
-      nextChildren.push(
-        ...splitTextNode(child as HastText, query, counter, activeOccurrence),
-      )
+      const replacement = visitText(child as HastText)
+      if (replacement) nextChildren.push(...replacement)
+      else nextChildren.push(child)
       continue
     }
     if (child.type === 'element') {
@@ -132,13 +142,38 @@ function transformTree(
         nextChildren.push(element)
         continue
       }
-      transformTree(element, query, activeOccurrence, counter)
+      transformTree(element, visitText)
     } else if (Array.isArray((child as { children?: HastNode[] }).children)) {
-      transformTree(child, query, activeOccurrence, counter)
+      transformTree(child, visitText)
     }
     nextChildren.push(child)
   }
   ;(node as { children?: HastNode[] }).children = nextChildren
+}
+
+function parseMarkdownToHast(markdown: string): HastNode {
+  // Mirrors react-markdown's default pipeline (remark-gfm is passed by callers).
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkRehype, { allowDangerousHtml: true })
+  return processor.runSync(processor.parse(markdown)) as unknown as HastNode
+}
+
+/**
+ * Count occurrences in the same rendered markdown text nodes the highlight
+ * plugin visits, ignoring link destinations, fence info and markup markers.
+ */
+export function countMarkdownOccurrences(markdown: string, query: string): number {
+  const needle = query.trim()
+  if (!needle) return 0
+  const tree = parseMarkdownToHast(markdown)
+  let count = 0
+  transformTree(tree, (textNode) => {
+    count += matchRanges(textNode.value, needle).length
+    return undefined
+  })
+  return count
 }
 
 /**
@@ -152,7 +187,10 @@ export function rehypeSearchHighlight(options: SearchHighlightOptions) {
     options.activeOccurrence == null ? null : options.activeOccurrence
   const run = (tree: HastNode) => {
     if (!query) return
-    transformTree(tree, query, activeOccurrence, { value: 0 })
+    const counter = { value: 0 }
+    transformTree(tree, (textNode) =>
+      splitTextNode(textNode, query, counter, activeOccurrence),
+    )
   }
   return function searchHighlightPlugin(tree?: HastNode) {
     if (tree && typeof tree === 'object' && 'type' in tree) {

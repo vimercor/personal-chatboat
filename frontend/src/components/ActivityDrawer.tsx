@@ -46,37 +46,60 @@ function StatusIcon({ status }: { status: string }) {
 export function ActivityDrawer({
   calls,
   subagents = [],
+  threadId,
   onOpenFile,
   workspace,
 }: {
   calls: ToolCall[]
   /** Live child sessions of the current run, newest last. */
   subagents?: SubagentRun[]
+  /** Thread identity; changing it resets the drawer and re-hydrates runs. */
+  threadId?: number
   /** Opens a file in the code pane; omitted for local chats. */
   onOpenFile?: (path: string) => void
   /** Thread workspace used to relativize absolute tool paths. */
   workspace?: string
 }) {
   const [expanded, setExpanded] = useState(false)
-  // One announcement per child; a re-render must not repeat it.
-  const announced = useRef<Set<string>>(new Set())
+  // One announcement per child; runs already present at mount/thread switch
+  // are hydrated and treated as seen without announcing.
+  const announced = useRef<Set<string> | null>(null)
+  if (announced.current === null) {
+    announced.current = new Set(subagents.map((run) => run.id))
+  }
   const [announcement, setAnnouncement] = useState('')
+  const previousThreadId = useRef(threadId)
 
-  // The run is over (or the thread switched); the next run starts collapsed
-  // and may announce its children again.
+  // Switching threads collapses the drawer and treats the new thread's runs
+  // as already present rather than newly started.
+  useEffect(() => {
+    if (previousThreadId.current === threadId) return
+    previousThreadId.current = threadId
+    setExpanded(false)
+    setAnnouncement('')
+    announced.current = new Set(subagents.map((run) => run.id))
+  }, [threadId, subagents])
+
+  // The run is over; the next run starts collapsed and may announce again.
   useEffect(() => {
     if (calls.length === 0 && subagents.length === 0) {
       setExpanded(false)
-      announced.current.clear()
+      setAnnouncement('')
+      announced.current?.clear()
     }
   }, [calls.length, subagents.length])
 
   useEffect(() => {
-    const fresh = subagents.filter((run) => !announced.current.has(run.id))
+    const seen = announced.current ?? (announced.current = new Set())
+    const fresh = subagents.filter((run) => !seen.has(run.id))
     if (fresh.length === 0) return
-    for (const run of fresh) announced.current.add(run.id)
+    for (const run of fresh) seen.add(run.id)
+    const started = fresh.filter((run) => run.status === 'running')
+    if (started.length === 0) return
     setAnnouncement(
-      fresh.map((run) => `Started ${run.agent} subagent: ${run.title}`).join('. '),
+      started
+        .map((run) => `Started ${run.agent} subagent: ${run.title}`)
+        .join('. '),
     )
   }, [subagents])
 

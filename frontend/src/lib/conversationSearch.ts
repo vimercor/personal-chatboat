@@ -1,4 +1,5 @@
 /** Pure helpers for in-thread conversation search. */
+import { countMarkdownOccurrences, matchRanges } from './searchHighlight'
 import type { Message } from '../types'
 
 export interface SearchHit {
@@ -18,15 +19,12 @@ export function findMatches(messages: Message[], query: string): SearchHit[] {
   const hits: SearchHit[] = []
   for (const message of messages) {
     if (message.role !== 'user' && message.role !== 'assistant') continue
-    const haystack = message.content.toLowerCase()
-    let occurrence = 0
-    let from = 0
-    for (;;) {
-      const found = haystack.indexOf(needle, from)
-      if (found === -1) break
+    const count =
+      message.role === 'user'
+        ? matchRanges(message.content, needle).length
+        : countMarkdownOccurrences(message.content, needle)
+    for (let occurrence = 0; occurrence < count; occurrence += 1) {
       hits.push({ messageId: message.id, occurrence })
-      occurrence += 1
-      from = found + needle.length
     }
   }
   return hits

@@ -1141,6 +1141,7 @@ export default function App() {
           <ActivityDrawer
             calls={currentRunCalls(chat.toolCalls, chat.messages)}
             subagents={chat.subagents}
+            threadId={activeThreadId ?? undefined}
             onOpenFile={engine === 'opencode' ? openFile : undefined}
             workspace={
               codeWorkspace?.threadId === activeThreadId

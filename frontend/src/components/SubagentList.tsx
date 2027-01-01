@@ -1,5 +1,6 @@
 /** Persistent list of the current turn's subagent child sessions. */
 import { useEffect, useState } from 'react'
+import { prefersReducedMotion } from '../lib/reducedMotion'
 import { formatElapsed } from '../lib/subagentView'
 import type { SubagentRun, SubagentStatus, ToolCall } from '../types'
 import { ChevronRightIcon } from './icons'
@@ -57,8 +58,10 @@ function detail(value: unknown): string {
 }
 
 export function SubagentList({ subagents }: { subagents: SubagentRun[] }) {
+  const reducedMotion = prefersReducedMotion()
   const [now, setNow] = useState(Date.now)
-  const running = subagents.some((run) => run.status === 'running')
+  const running =
+    !reducedMotion && subagents.some((run) => run.status === 'running')
 
   useEffect(() => {
     if (!running) return
@@ -69,13 +72,16 @@ export function SubagentList({ subagents }: { subagents: SubagentRun[] }) {
 
   if (subagents.length === 0) return null
 
+  // Reduced motion shows a static elapsed value computed at render, not a tick.
+  const current = reducedMotion ? Date.now() : now
+
   return (
     <ul
       aria-label="Subagents"
       className="flex min-w-0 flex-col gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-2)] text-sm"
     >
       {subagents.map((run) => (
-        <SubagentCard key={run.id} run={run} now={now} />
+        <SubagentCard key={run.id} run={run} now={current} />
       ))}
     </ul>
   )
