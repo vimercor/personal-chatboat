@@ -337,6 +337,9 @@ async def stream_run(
     # Direct child sessions still running; the parent's terminal event must not
     # finalize the run while any of them is live.
     live_children: set[str] = set()
+    # Every child we have started (live or ended), so a duplicate start event
+    # cannot revive a terminal child or move its persisted clock.
+    seen_children: set[str] = set()
 
     def row_end(row_id: int) -> float | None:
         return ended_mono.get(row_id, last_text_mono.get(row_id))
@@ -473,12 +476,15 @@ async def stream_run(
                     # The bus forwards direct children only. A child's idle or
                     # execution end must never terminate the parent run.
                     child_id = str(event_session)
+                    if event_type == "session.created" and child_id in seen_children:
+                        continue
                     child_event = _subagent_event(
                         str(event_type), data, child_id, tool_names
                     )
                     if child_event is not None:
                         child_type = child_event["type"]
                         if child_type == "SUBAGENT_START":
+                            seen_children.add(child_id)
                             live_children.add(child_id)
                             opencode_state.upsert_subagent(
                                 conn,

@@ -330,9 +330,6 @@ def upsert_subagent(
             agent = excluded.agent,
             title = excluded.title,
             model = excluded.model,
-            status = 'running',
-            ended_at = NULL,
-            started_at = excluded.started_at,
             updated_at = excluded.updated_at
         """,
         (thread_id, child_id, agent, title, model, started_at or now, now),
