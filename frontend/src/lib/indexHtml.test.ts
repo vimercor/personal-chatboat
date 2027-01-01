@@ -20,3 +20,7 @@ it('applies a cached text size before the bundle loads', () => {
     html.indexOf('/src/main.tsx'),
   )
 })
+
+it('names the document Chat before the bundle runs', () => {
+  expect(html).toContain('<title>Chat</title>')
+})
