@@ -47,7 +47,18 @@ export function useConversationMap(
   scrollRef: RefObject<HTMLElement | null>,
   messages: Message[],
 ): UseConversationMapResult {
-  const turns = useMemo(() => buildTurns(messages), [messages])
+  // Turns only derive from user messages. Keying on their ids/content keeps
+  // assistant streaming deltas from rebuilding turns and changing identity.
+  const userSignature = useMemo(
+    () =>
+      JSON.stringify(
+        messages
+          .filter((message) => message.role === 'user')
+          .map((message) => [message.id, message.content]),
+      ),
+    [messages],
+  )
+  const turns = useMemo(() => buildTurns(messages), [userSignature])
   const [activeMessageId, setActiveMessageId] = useState<number | null>(
     () => turns[0]?.messageId ?? null,
   )
@@ -65,6 +76,9 @@ export function useConversationMap(
         )
         .join('|'),
     [messages],
+  )
+  const isStreaming = messages.some(
+    (message) => message.status === 'streaming',
   )
 
   const setActive = useCallback((id: number | null) => {
@@ -90,13 +104,63 @@ export function useConversationMap(
     setActive(picked ?? currentTurns[0].messageId)
   }, [scrollRef, setActive])
 
+  const computeActiveRef = useRef(computeActive)
+  computeActiveRef.current = computeActive
+
+  const frameRef = useRef<number | null>(null)
+  const scheduleMeasure = useCallback(() => {
+    if (
+      typeof window === 'undefined' ||
+      typeof window.requestAnimationFrame !== 'function'
+    ) {
+      computeActiveRef.current()
+      return
+    }
+    if (frameRef.current !== null) return
+    frameRef.current = window.requestAnimationFrame(() => {
+      frameRef.current = null
+      computeActiveRef.current()
+    })
+  }, [])
+
+  // Cancel any pending measurement frame when the hook unmounts.
+  useEffect(
+    () => () => {
+      if (frameRef.current === null) return
+      if (
+        typeof window !== 'undefined' &&
+        typeof window.cancelAnimationFrame === 'function'
+      ) {
+        window.cancelAnimationFrame(frameRef.current)
+      }
+      frameRef.current = null
+    },
+    [],
+  )
+
+  // Bind the scroll listener once per scroll ref; triggers are coalesced per
+  // animation frame through scheduleMeasure.
   useEffect(() => {
     const el = scrollRef.current
-    computeActive()
     if (!el) return
-    el.addEventListener('scroll', computeActive, { passive: true })
-    return () => el.removeEventListener('scroll', computeActive)
-  }, [scrollRef, computeActive, contentKey, turns])
+    scheduleMeasure()
+    const onScroll = () => scheduleMeasure()
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [scrollRef, scheduleMeasure])
+
+  // Initial measurement on mount and immediate (next-frame) remeasurement when
+  // the user turn set/content changes.
+  useEffect(() => {
+    scheduleMeasure()
+  }, [scheduleMeasure, turns])
+
+  // Content changes (edits, reloads, streaming end) remeasure only when no
+  // message is streaming; streaming deltas are deferred until the status flips.
+  useEffect(() => {
+    if (isStreaming) return
+    scheduleMeasure()
+  }, [scheduleMeasure, contentKey, isStreaming])
 
   const jumpToMessage = useCallback(
     (messageId: number) => {
