@@ -44,6 +44,24 @@ export async function deleteThread(threadId: number): Promise<void> {
   await del(`/api/threads/${threadId}`)
 }
 
-export function getMessages(threadId: number): Promise<Message[]> {
-  return getJSON<Message[]>(`/api/threads/${threadId}/messages`)
+export interface GetMessagesOptions {
+  /** Maximum number of newest rows to return (server clamps 1..1000). */
+  limit?: number
+  /** Return rows older than this message id. */
+  beforeId?: number
+}
+
+export function getMessages(
+  threadId: number,
+  options: GetMessagesOptions = {},
+): Promise<Message[]> {
+  const params = new URLSearchParams()
+  if (options.limit !== undefined) params.set('limit', String(options.limit))
+  if (options.beforeId !== undefined) {
+    params.set('before_id', String(options.beforeId))
+  }
+  const query = params.toString()
+  return getJSON<Message[]>(
+    `/api/threads/${threadId}/messages${query ? `?${query}` : ''}`,
+  )
 }

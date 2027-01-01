@@ -631,6 +631,17 @@ export function AuiChatView({
     top: number
     left: number
   } | null>(null)
+  const [loadingOlder, setLoadingOlder] = useState(false)
+
+  async function handleLoadOlder() {
+    if (loadingOlder || !chat?.loadOlder) return
+    setLoadingOlder(true)
+    try {
+      await chat.loadOlder()
+    } finally {
+      setLoadingOlder(false)
+    }
+  }
 
   function readQuoteSelection(): {
     text: string
@@ -840,6 +851,24 @@ export function AuiChatView({
                   agentName={agentName}
                   onPick={(prompt) => onStarter?.(prompt)}
                 />
+              )}
+              {chat.hasOlder && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    data-testid="load-older-messages"
+                    disabled={loadingOlder}
+                    className="rounded-[var(--radius-lg)] border px-[var(--space-3)] py-[var(--space-1)] text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                    style={{
+                      borderColor: 'var(--edge)',
+                      backgroundColor: 'var(--surface)',
+                      color: 'var(--ink-muted)',
+                    }}
+                    onClick={() => void handleLoadOlder()}
+                  >
+                    {loadingOlder ? 'Loading older…' : 'Load older messages'}
+                  </button>
+                </div>
               )}
               <ThreadPrimitive.Messages>
                 {({ message }) => {

@@ -1382,3 +1382,67 @@ describe('AuiChatView agent status pill', () => {
     expect(pill.getAttribute('data-tone')).toBe('muted')
   })
 })
+
+describe('AuiChatView load older', () => {
+  it('shows a load older button only when older messages exist', () => {
+    const loadOlder = vi.fn().mockResolvedValue(undefined)
+    const { rerender } = render(
+      <AuiChatView
+        threadId={1}
+        chat={mockChat({
+          messages: [
+            { id: 1, thread_id: 1, role: 'user', content: 'hello', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+          ],
+        })}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: /load older/i })).toBeNull()
+
+    rerender(
+      <AuiChatView
+        threadId={1}
+        chat={mockChat({
+          messages: [
+            { id: 1, thread_id: 1, role: 'user', content: 'hello', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+          ],
+          hasOlder: true,
+          loadOlder,
+        })}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }))
+    expect(loadOlder).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables the load older button while loading', async () => {
+    let resolve!: () => void
+    const loadOlder = vi.fn(
+      () =>
+        new Promise<void>((done) => {
+          resolve = done
+        }),
+    )
+    render(
+      <AuiChatView
+        threadId={1}
+        chat={mockChat({
+          messages: [
+            { id: 1, thread_id: 1, role: 'user', content: 'hello', status: 'complete', created_at: '2026-01-01T00:00:00Z' },
+          ],
+          hasOlder: true,
+          loadOlder,
+        })}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }))
+    const loading = screen.getByRole('button', { name: /loading older/i }) as HTMLButtonElement
+    expect(loading.disabled).toBe(true)
+    resolve()
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Load older messages' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    )
+  })
+})

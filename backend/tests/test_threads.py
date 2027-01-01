@@ -226,6 +226,96 @@ _TIMING = {
 }
 
 
+def test_get_messages_tail_limit_and_before_cursor(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    agent_id = _seed_agent(conn)
+    thread = create_thread(conn, agent_id)
+    ids = [_add_message(conn, thread.id, "user", f"m{i}") for i in range(1, 6)]
+
+    # Default call remains the full ascending history.
+    full = client.get(f"/api/threads/{thread.id}/messages")
+    assert [m["content"] for m in full.json()] == ["m1", "m2", "m3", "m4", "m5"]
+
+    # Tail limit returns the newest rows, still ascending.
+    tail = client.get(f"/api/threads/{thread.id}/messages", params={"limit": 2})
+    assert tail.status_code == 200, tail.text
+    assert [m["id"] for m in tail.json()] == ids[3:]
+
+    # before_id pages older rows up to the cursor.
+    older = client.get(
+        f"/api/threads/{thread.id}/messages",
+        params={"limit": 2, "before_id": ids[3]},
+    )
+    assert older.status_code == 200, older.text
+    assert [m["id"] for m in older.json()] == ids[1:3]
+
+    # before_id without a limit returns every earlier row ascending.
+    earlier = client.get(
+        f"/api/threads/{thread.id}/messages", params={"before_id": ids[2]}
+    )
+    assert [m["id"] for m in earlier.json()] == ids[:2]
+
+    # Service mirrors the route.
+    assert [m.id for m in get_messages(conn, thread.id, limit=3)] == ids[2:]
+    assert [
+        m.id for m in get_messages(conn, thread.id, limit=2, before_id=ids[3])
+    ] == ids[1:3]
+    assert [m.id for m in get_messages(conn, thread.id, before_id=ids[2])] == ids[:2]
+
+
+def test_get_messages_limit_validation(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    thread = create_thread(conn, _seed_agent(conn))
+    _add_message(conn, thread.id, "user", "only")
+
+    for limit in (0, -1, 1001):
+        response = client.get(
+            f"/api/threads/{thread.id}/messages", params={"limit": limit}
+        )
+        assert response.status_code == 422, response.text
+
+    with pytest.raises(ValueError):
+        get_messages(conn, thread.id, limit=0)
+    with pytest.raises(ValueError):
+        get_messages(conn, thread.id, limit=1001)
+
+
+def test_list_threads_limit_and_before_cursor(
+    client: TestClient, conn: sqlite3.Connection
+) -> None:
+    agent_id = _seed_agent(conn)
+    ids = [create_thread(conn, agent_id).id for _ in range(5)]
+
+    # Default stays the full newest-first list.
+    full = client.get("/api/threads")
+    assert [t["id"] for t in full.json()] == list(reversed(ids))
+
+    newest = client.get("/api/threads", params={"limit": 2})
+    assert newest.status_code == 200, newest.text
+    assert [t["id"] for t in newest.json()] == list(reversed(ids))[:2]
+
+    older = client.get("/api/threads", params={"limit": 2, "before_id": ids[2]})
+    assert older.status_code == 200, older.text
+    assert [t["id"] for t in older.json()] == [ids[1], ids[0]]
+
+    earlier = client.get("/api/threads", params={"before_id": ids[2]})
+    assert [t["id"] for t in earlier.json()] == [ids[1], ids[0]]
+
+    assert [t.id for t in list_threads(conn, limit=2)] == list(reversed(ids))[:2]
+    assert [
+        t.id for t in list_threads(conn, limit=2, before_id=ids[2])
+    ] == [ids[1], ids[0]]
+    assert [t.id for t in list_threads(conn, before_id=ids[2])] == [ids[1], ids[0]]
+
+    for limit in (0, -1, 1001):
+        response = client.get("/api/threads", params={"limit": limit})
+        assert response.status_code == 422, response.text
+    with pytest.raises(ValueError):
+        list_threads(conn, limit=0)
+
+
 def test_get_messages_round_trips_timing(
     client: TestClient, conn: sqlite3.Connection
 ) -> None:

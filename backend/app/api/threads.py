@@ -5,7 +5,7 @@ import sqlite3
 from typing import Annotated, Any
 
 import pydantic
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.db import get_db
 from app.models import Message, Thread, ThreadCreate, ThreadFolderUpdate
@@ -80,8 +80,18 @@ class ThreadFork(pydantic.BaseModel):
 
 
 @router.get("", response_model=list[Thread])
-def list_threads(conn: Conn, source: str | None = None) -> list[Thread]:
-    """List threads, optionally limited to one source."""
+def list_threads(
+    conn: Conn,
+    source: str | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
+    before_id: int | None = None,
+) -> list[Thread]:
+    """List threads newest first, optionally filtered and paginated.
+
+    Without ``limit``/``before_id`` the full list is returned (backward
+    compatible). ``limit`` caps the page size and ``before_id`` returns rows
+    older than that thread id.
+    """
     # `?source=` arrives as the empty string; treat it as no filter rather than
     # an unknown source.
     if source and source not in SOURCES:
@@ -90,7 +100,9 @@ def list_threads(conn: Conn, source: str | None = None) -> list[Thread]:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unknown source {source!r}; expected one of: {allowed}.",
         )
-    return threads_service.list_threads(conn, source or None)
+    return threads_service.list_threads(
+        conn, source or None, limit=limit, before_id=before_id
+    )
 
 
 @router.post("", response_model=Thread, status_code=status.HTTP_201_CREATED)
@@ -102,8 +114,21 @@ def create_thread(body: ThreadCreate, conn: Conn) -> Thread:
 
 
 @router.get("/{thread_id}/messages", response_model=list[Message])
-def get_messages(thread_id: int, conn: Conn) -> list[Message]:
-    return threads_service.get_messages(conn, thread_id)
+def get_messages(
+    thread_id: int,
+    conn: Conn,
+    limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
+    before_id: int | None = None,
+) -> list[Message]:
+    """Return messages ascending; optionally the newest page before a cursor.
+
+    With no query params this is the full history (backward compatible). With
+    ``limit`` it returns the newest ``limit`` rows still in ascending order;
+    ``before_id`` pages older rows (``id < before_id``).
+    """
+    return threads_service.get_messages(
+        conn, thread_id, limit=limit, before_id=before_id
+    )
 
 
 @router.get("/{thread_id}/opencode")

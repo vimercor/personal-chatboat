@@ -289,7 +289,7 @@ describe('App', () => {
     expect(screen.getByPlaceholderText('Ask anything…')).toBeTruthy()
     expect(screen.getByRole('button', { name: /send/i })).toBeTruthy()
     await waitFor(() => {
-      expect(vi.mocked(getMessages)).toHaveBeenCalledWith(10)
+      expect(vi.mocked(getMessages)).toHaveBeenCalledWith(10, { limit: 100 })
     })
   })
 
@@ -652,7 +652,7 @@ describe('App', () => {
       screen.queryByRole('button', { name: 'Stop generating' }),
     ).toBeNull()
     // Refetched persisted rows replaced the optimistic ones.
-    expect(vi.mocked(getMessages)).toHaveBeenCalledWith(10)
+    expect(vi.mocked(getMessages)).toHaveBeenCalledWith(10, { limit: 100 })
   })
 
   it('does not reformat settled subagent payloads on streaming text tokens', async () => {
@@ -1926,7 +1926,7 @@ describe('App', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull(),
     )
-    await waitFor(() => expect(vi.mocked(getMessages)).toHaveBeenCalledWith(11))
+    await waitFor(() => expect(vi.mocked(getMessages)).toHaveBeenCalledWith(11, { limit: 100 }))
   })
 
   it('runs New chat from the palette', async () => {
@@ -3079,10 +3079,10 @@ describe('App background run inbox', () => {
     render(<App />)
 
     const inbox = await screen.findByTestId('run-inbox')
-    expect(getMessages).not.toHaveBeenCalledWith(11)
+    expect(getMessages).not.toHaveBeenCalledWith(11, { limit: 100 })
     await userEvent.click(within(inbox).getByRole('button', { name: 'Open Second thread' }))
 
-    await waitFor(() => expect(getMessages).toHaveBeenCalledWith(11))
+    await waitFor(() => expect(getMessages).toHaveBeenCalledWith(11, { limit: 100 }))
     expect(
       within(screen.getByTestId('run-inbox'))
         .getByRole('button', { name: 'Open Second thread' })

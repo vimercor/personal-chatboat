@@ -49,6 +49,9 @@ import type {
   Usage,
 } from '../types'
 
+/** Messages fetched per page; the initial load gets the newest tail. */
+export const MESSAGE_PAGE_SIZE = 100
+
 export interface UseChatResult {
   messages: Message[]
   toolCalls: ToolCall[]
@@ -78,6 +81,10 @@ export interface UseChatResult {
   runConnection: 'idle' | 'connected' | 'reconnecting'
   error: string | null
   load: () => Promise<void>
+  /** Whether the server may hold messages older than the loaded tail. */
+  hasOlder?: boolean
+  /** Fetch and prepend the next older page, if any. */
+  loadOlder?: () => void | Promise<void>
   retry: () => Promise<void>
   clearError: () => void
 }
@@ -98,6 +105,7 @@ export function useChat(
   engine: 'openrouter' | 'opencode' = 'openrouter',
 ): UseChatResult {
   const [messages, setMessages] = useState<Message[]>([])
+  const [hasOlder, setHasOlder] = useState(false)
   const [toolCalls, setToolCalls] = useState<ToolCall[]>([])
   const [subagents, setSubagents] = useState<SubagentRun[]>([])
   const [reasoning, setReasoning] = useState('')
@@ -137,6 +145,11 @@ export function useChat(
   // The reply at the tail before a new turn: not that turn's to redo.
   const priorReplyRef = useRef<number | null>(null)
   const messagesRef = useRef<Message[]>(messages)
+  // Mirrors `hasOlder` for async callbacks and guards one older-page request.
+  const hasOlderRef = useRef(false)
+  const loadingOlderRef = useRef<object | null>(null)
+  // True once loadOlder has prepended at least one older page for this thread.
+  const hasLoadedOlderRef = useRef(false)
   // Latest redo/load, so a stored retry never runs a stale closure.
   const redoRef = useRef<((messageId: number) => Promise<void>) | null>(null)
   const loadRef = useRef<(() => Promise<void>) | null>(null)
@@ -144,6 +157,11 @@ export function useChat(
   useEffect(() => {
     messagesRef.current = messages
   }, [messages])
+
+  const updateHasOlder = useCallback((value: boolean) => {
+    hasOlderRef.current = value
+    setHasOlder(value)
+  }, [])
 
   const tailReply = useCallback(() => {
     const last = messagesRef.current.filter((message) => message.role !== 'context').at(-1)
@@ -191,6 +209,10 @@ export function useChat(
     setError(null)
     lastFailedRef.current = null
     priorReplyRef.current = null
+    hasOlderRef.current = false
+    loadingOlderRef.current = null
+    hasLoadedOlderRef.current = false
+    setHasOlder(false)
     setToolCalls([])
     setSubagents([])
     setReasoning('')
@@ -521,8 +543,8 @@ export function useChat(
       // Read the run only after a pending Stop, or it still looks running.
       if (pendingAbortRef.current) await pendingAbortRef.current
       try {
-        const [rows, state, run] = await Promise.all([
-          getMessages(threadId),
+        const [tail, state, run] = await Promise.all([
+          getMessages(threadId, { limit: MESSAGE_PAGE_SIZE }),
           engine === 'opencode' ? getOpenCodeState(threadId) : Promise.resolve(null),
           getThreadRun(threadId).catch(() => null),
         ])
@@ -539,21 +561,39 @@ export function useChat(
             active.runId !== settledRunRef.current
               ? active
               : null
-          setMessages(
-            rows.map((row) => {
-              if (row.role !== 'assistant' || row.status !== 'streaming') return row
-              // The replay rebuilds the content from the first delta.
-              if (rejoin) return { ...row, content: '' }
-              // No run is writing this row any more: a stale remnant.
-              if (
-                detached &&
-                (!active || active.runId === stoppedRunRef.current || failureSettled)
-              ) {
-                return { ...row, status: 'interrupted' }
-              }
-              return row
-            }),
-          )
+          const processedTail: Message[] = tail.map((row) => {
+            if (row.role !== 'assistant' || row.status !== 'streaming') return row
+            // The replay rebuilds the content from the first delta.
+            if (rejoin) return { ...row, content: '' }
+            // No run is writing this row any more: a stale remnant.
+            if (
+              detached &&
+              (!active || active.runId === stoppedRunRef.current || failureSettled)
+            ) {
+              return { ...row, status: 'interrupted' }
+            }
+            return row
+          })
+          // A reload (run finalize, rejoin, retry) refreshes only the tail
+          // window; keep already-loaded older pages from this thread. A short
+          // tail is the whole thread, so it authoritatively replaces rows.
+          const tailFirstId = tail[0]?.id
+          const preserveOlder =
+            tail.length >= MESSAGE_PAGE_SIZE || hasLoadedOlderRef.current
+          const older =
+            !preserveOlder || tailFirstId === undefined
+              ? []
+              : messagesRef.current.filter(
+                  (row) => row.thread_id === threadId && row.id < tailFirstId,
+                )
+          const rows = [...older, ...processedTail]
+          messagesRef.current = rows
+          setMessages(rows)
+          if (tail.length < MESSAGE_PAGE_SIZE) {
+            updateHasOlder(false)
+          } else if (older.length === 0) {
+            updateHasOlder(true)
+          }
           if (state) {
             setToolCalls(state.tool_calls)
             setPermissions(state.permissions)
@@ -579,8 +619,43 @@ export function useChat(
         }
       }
     },
-    [attachRun, engine, threadId],
+    [attachRun, engine, threadId, updateHasOlder],
   )
+
+  const loadOlder = useCallback(async (): Promise<void> => {
+    if (!hasOlderRef.current || loadingOlderRef.current) return
+    const oldest = messagesRef.current.find(
+      (row) => row.thread_id === threadId,
+    )?.id
+    if (oldest === undefined) {
+      updateHasOlder(false)
+      return
+    }
+    const seq = loadSeqRef.current
+    const token = {}
+    loadingOlderRef.current = token
+    try {
+      const page = await getMessages(threadId, {
+        limit: MESSAGE_PAGE_SIZE,
+        beforeId: oldest,
+      })
+      if (threadIdRef.current !== threadId || loadSeqRef.current !== seq) return
+      const existing = messagesRef.current
+      const seen = new Set(existing.map((row) => row.id))
+      const fresh = page.filter((row) => !seen.has(row.id))
+      if (fresh.length > 0) {
+        const next = [...fresh, ...existing].sort((a, b) => a.id - b.id)
+        messagesRef.current = next
+        hasLoadedOlderRef.current = true
+        setMessages(next)
+      }
+      updateHasOlder(page.length >= MESSAGE_PAGE_SIZE && fresh.length > 0)
+    } catch {
+      // Keep the current rows and cursor; the button stays available to retry.
+    } finally {
+      if (loadingOlderRef.current === token) loadingOlderRef.current = null
+    }
+  }, [threadId, updateHasOlder])
 
   useEffect(() => {
     void load()
@@ -952,6 +1027,8 @@ export function useChat(
     runConnection,
     error,
     load,
+    hasOlder,
+    loadOlder,
     retry,
     clearError,
   }

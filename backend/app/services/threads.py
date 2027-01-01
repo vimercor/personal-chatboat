@@ -75,17 +75,39 @@ def create_thread(conn: sqlite3.Connection, agent_id: int) -> Thread:
     return _to_thread(row)
 
 
+def _validate_limit(limit: int | None) -> None:
+    if limit is not None and not 1 <= limit <= 1000:
+        raise ValueError("limit must be between 1 and 1000.")
+
+
 def list_threads(
-    conn: sqlite3.Connection, source: str | None = None
+    conn: sqlite3.Connection,
+    source: str | None = None,
+    limit: int | None = None,
+    before_id: int | None = None,
 ) -> list[Thread]:
-    """Return threads newest first, optionally limited to one source."""
+    """Return threads newest first, optionally filtered and paginated.
+
+    ``limit`` caps the page size and ``before_id`` returns rows older than that
+    thread id. With neither option the full newest-first list is returned.
+    """
+    _validate_limit(limit)
     query = _THREAD_SELECT
-    params: tuple[str, ...] = ()
+    clauses: list[str] = []
+    params: list[str | int] = []
     if source is not None:
-        query += " WHERE t.source = ?"
-        params = (source,)
+        clauses.append("t.source = ?")
+        params.append(source)
+    if before_id is not None:
+        clauses.append("t.id < ?")
+        params.append(before_id)
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
     query += " ORDER BY t.created_at DESC, t.id DESC"
-    rows = conn.execute(query, params).fetchall()
+    if limit is not None:
+        query += " LIMIT ?"
+        params.append(limit)
+    rows = conn.execute(query, tuple(params)).fetchall()
     return [_to_thread(row) for row in rows]
 
 
@@ -137,12 +159,38 @@ def maybe_autotitle(conn: sqlite3.Connection, thread_id: int, first_user_text: s
         conn.commit()
 
 
-def get_messages(conn: sqlite3.Connection, thread_id: int) -> list[Message]:
-    """Return a thread's messages in chronological (ascending id) order."""
-    rows = conn.execute(
-        f"SELECT {_MESSAGE_COLUMNS} FROM messages WHERE thread_id = ? ORDER BY id",
-        (thread_id,),
-    ).fetchall()
+def get_messages(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    limit: int | None = None,
+    before_id: int | None = None,
+) -> list[Message]:
+    """Return a thread's messages in chronological (ascending id) order.
+
+    With no options this is the full history. ``limit`` selects the newest
+    ``limit`` rows (still returned ascending), and ``before_id`` restricts to
+    rows older than that message id; both together page backward through the
+    thread.
+    """
+    _validate_limit(limit)
+    clauses = ["thread_id = ?"]
+    params: list[int] = [thread_id]
+    if before_id is not None:
+        clauses.append("id < ?")
+        params.append(before_id)
+    where = " AND ".join(clauses)
+    if limit is None:
+        rows = conn.execute(
+            f"SELECT {_MESSAGE_COLUMNS} FROM messages WHERE {where} ORDER BY id",
+            tuple(params),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            f"SELECT {_MESSAGE_COLUMNS} FROM messages WHERE {where}"
+            " ORDER BY id DESC LIMIT ?",
+            (*params, limit),
+        ).fetchall()
+        rows.reverse()
     return [_to_message(row) for row in rows]
 
 

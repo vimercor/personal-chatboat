@@ -1662,4 +1662,52 @@ describe('ChatView memoized rows', () => {
     expect(newFork).toHaveBeenCalledWith(messages[0].id)
     expect(oldFork).not.toHaveBeenCalled()
   })
+
+  it('shows a load older button only when older messages exist', async () => {
+    const user = userEvent.setup()
+    const loadOlder = vi.fn().mockResolvedValue(undefined)
+    const { rerender } = render(
+      <ChatView threadId={9} chat={makeChat([u('q1'), a('r1')])} />,
+    )
+    expect(screen.queryByRole('button', { name: /load older/i })).toBeNull()
+
+    rerender(
+      <ChatView
+        threadId={9}
+        chat={makeChat([u('q1'), a('r1')], { hasOlder: true, loadOlder })}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: 'Load older messages' }))
+    expect(loadOlder).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables the load older button while older messages are loading', async () => {
+    const user = userEvent.setup()
+    let resolve!: () => void
+    const loadOlder = vi.fn(
+      () =>
+        new Promise<void>((done) => {
+          resolve = done
+        }),
+    )
+    render(
+      <ChatView
+        threadId={9}
+        chat={makeChat([u('q1'), a('r1')], { hasOlder: true, loadOlder })}
+      />,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Load older messages' }))
+    const loading = screen.getByRole('button', { name: /loading older/i }) as HTMLButtonElement
+    expect(loading.disabled).toBe(true)
+    expect(loadOlder).toHaveBeenCalledTimes(1)
+
+    resolve()
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: 'Load older messages' }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    )
+  })
 })

@@ -241,7 +241,20 @@ export function ChatView({
     permissions,
     forms,
     runConnection,
+    hasOlder,
+    loadOlder,
   } = chat ?? owned
+  const [loadingOlder, setLoadingOlder] = useState(false)
+
+  async function handleLoadOlder() {
+    if (loadingOlder || !loadOlder) return
+    setLoadingOlder(true)
+    try {
+      await loadOlder()
+    } finally {
+      setLoadingOlder(false)
+    }
+  }
   // OpenCode sessions are managed server-side; message edits/reverts go through
   // the OpenCode revert API rather than local row manipulation.
   const isOpenCode = engine === 'opencode'
@@ -399,6 +412,24 @@ export function ChatView({
             agentName={agentName}
             onPick={(prompt) => onStarter?.(prompt)}
           />
+        )}
+        {!showEmptyThread && hasOlder && (
+          <div className="flex justify-center">
+            <button
+              type="button"
+              data-testid="load-older-messages"
+              disabled={loadingOlder}
+              className="rounded-[var(--radius-lg)] border px-[var(--space-3)] py-[var(--space-1)] text-xs disabled:cursor-not-allowed disabled:opacity-50"
+              style={{
+                borderColor: 'var(--edge)',
+                backgroundColor: 'var(--surface)',
+                color: 'var(--ink-muted)',
+              }}
+              onClick={() => void handleLoadOlder()}
+            >
+              {loadingOlder ? 'Loading older…' : 'Load older messages'}
+            </button>
+          </div>
         )}
         {(showEmptyThread ? [] : messages).map((message, index) => {
           // A briefing is a context artifact, not a turn: it renders muted and

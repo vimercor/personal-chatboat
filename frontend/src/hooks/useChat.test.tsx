@@ -207,7 +207,7 @@ describe('useChat', () => {
     expect(result.current.error).toBeNull()
     expect(streamChat).toHaveBeenCalledWith(1, 'hi there', expect.anything())
     // Refetch after the stream finishes gives real persisted rows
-    expect(getMessages).toHaveBeenCalledWith(1)
+    expect(getMessages).toHaveBeenCalledWith(1, { limit: 100 })
     expect(messages[messages.length - 1].id).toBe(12)
   })
 
@@ -253,7 +253,7 @@ describe('useChat', () => {
     expect(assistant.status).toBe('interrupted')
     expect(assistant.content).toBe('Partial reply')
     expect(result.current.isStreaming).toBe(false)
-    expect(getMessages).toHaveBeenCalledWith(1)
+    expect(getMessages).toHaveBeenCalledWith(1, { limit: 100 })
     expect(controller.signal.aborted).toBe(true)
     expect(abortRun).not.toHaveBeenCalled()
   })
@@ -307,7 +307,7 @@ describe('useChat', () => {
 
     expect(redo).toHaveBeenCalledWith(12, 1, expect.anything())
     // Binding ruling: replayed user message gets a NEW row id → refetch after redo
-    expect(getMessages).toHaveBeenCalledWith(1)
+    expect(getMessages).toHaveBeenCalledWith(1, { limit: 100 })
     expect(result.current.messages.map((m) => m.id)).toEqual([11, 99])
   })
 
@@ -2090,5 +2090,161 @@ describe('useChat message timing', () => {
     })
     manual.finish()
     await act(() => pending)
+  })
+})
+
+describe('useChat message pagination', () => {
+  function page(start: number, count: number, threadId = 1): Message[] {
+    return Array.from({ length: count }, (_, index) => {
+      const id = start + index
+      return msg({
+        id,
+        thread_id: threadId,
+        role: id % 2 === 0 ? 'assistant' : 'user',
+        content: `m${id}`,
+      })
+    })
+  }
+
+  it('loads the tail page on mount and reports older pages', async () => {
+    const tail = page(101, 100)
+    vi.mocked(getMessages).mockResolvedValue(tail)
+
+    const { result } = renderHook(() => useChat(1))
+
+    await waitFor(() => expect(result.current.messages).toHaveLength(100))
+    expect(getMessages).toHaveBeenCalledWith(1, { limit: 100 })
+    expect(result.current.messages[0].id).toBe(101)
+    expect(result.current.messages[99].id).toBe(200)
+    expect(result.current.hasOlder).toBe(true)
+  })
+
+  it('reports no older pages when the tail is short', async () => {
+    vi.mocked(getMessages).mockResolvedValue(FINAL_MESSAGES)
+
+    const { result } = renderHook(() => useChat(1))
+
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    expect(result.current.hasOlder).toBe(false)
+  })
+
+  it('loadOlder prepends older rows once and disables when exhausted', async () => {
+    const tail = page(101, 100)
+    const older = page(51, 50)
+    vi.mocked(getMessages).mockImplementation(async (_tid, opts) =>
+      opts?.beforeId !== undefined ? older : tail,
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(100))
+    expect(result.current.hasOlder).toBe(true)
+
+    await act(async () => {
+      await result.current.loadOlder?.()
+    })
+
+    expect(getMessages).toHaveBeenLastCalledWith(1, { limit: 100, beforeId: 101 })
+    expect(result.current.messages.map((m) => m.id)).toEqual(
+      Array.from({ length: 150 }, (_, index) => index + 51),
+    )
+    expect(result.current.hasOlder).toBe(false)
+
+    const calls = vi.mocked(getMessages).mock.calls.length
+    await act(async () => {
+      await result.current.loadOlder?.()
+    })
+    expect(getMessages).toHaveBeenCalledTimes(calls)
+  })
+
+  it('loadOlder dedups overlapping rows', async () => {
+    const tail = page(101, 100)
+    const overlapping = [...page(99, 2), tail[0]]
+    vi.mocked(getMessages).mockImplementation(async (_tid, opts) =>
+      opts?.beforeId !== undefined ? overlapping : tail,
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(100))
+    await act(async () => {
+      await result.current.loadOlder?.()
+    })
+
+    const ids = result.current.messages.map((m) => m.id)
+    expect(ids).toEqual(Array.from({ length: 102 }, (_, index) => index + 99))
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(result.current.hasOlder).toBe(false)
+  })
+
+  it('reload after a run preserves already-loaded older pages', async () => {
+    const tail = page(101, 100)
+    const older = page(51, 50)
+    const reloadTail = page(191, 100).map((row) =>
+      row.id === 195 ? { ...row, content: 'updated' } : row,
+    )
+    vi.mocked(getMessages)
+      .mockResolvedValueOnce(tail)
+      .mockResolvedValueOnce(older)
+      .mockResolvedValue(reloadTail)
+    vi.mocked(streamChat).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        { type: 'TEXT_MESSAGE_START', messageId: 999 },
+        { type: 'TEXT_MESSAGE_CONTENT', messageId: 999, delta: 'Hello' },
+        { type: 'TEXT_MESSAGE_END', messageId: 999 },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(100))
+    await act(async () => {
+      await result.current.loadOlder?.()
+    })
+    expect(result.current.messages).toHaveLength(150)
+    expect(result.current.hasOlder).toBe(false)
+
+    await act(async () => {
+      await result.current.send('hi there')
+    })
+
+    const ids = result.current.messages.map((m) => m.id)
+    expect(ids).toEqual(Array.from({ length: 240 }, (_, index) => index + 51))
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(result.current.messages.find((m) => m.id === 195)?.content).toBe('updated')
+    expect(result.current.hasOlder).toBe(false)
+  })
+
+  it('thread switch resets loaded pages and hasOlder', async () => {
+    const tail = page(101, 100)
+    const older = page(51, 50)
+    const threadTwo = [
+      msg({ id: 301, thread_id: 2, role: 'user', content: 'thread two' }),
+    ]
+    vi.mocked(getMessages).mockImplementation(async (tid, opts) => {
+      if (tid === 2) return threadTwo
+      return opts?.beforeId !== undefined ? older : tail
+    })
+
+    const { result, rerender } = renderHook(({ tid }) => useChat(tid), {
+      initialProps: { tid: 1 },
+    })
+    await waitFor(() => expect(result.current.messages).toHaveLength(100))
+    await act(async () => {
+      await result.current.loadOlder?.()
+    })
+    expect(result.current.messages).toHaveLength(150)
+    expect(result.current.hasOlder).toBe(false)
+
+    rerender({ tid: 2 })
+    await waitFor(() =>
+      expect(result.current.messages.map((m) => m.id)).toEqual([301]),
+    )
+    expect(result.current.hasOlder).toBe(false)
+
+    const calls = vi.mocked(getMessages).mock.calls.length
+    await act(async () => {
+      await result.current.loadOlder?.()
+    })
+    expect(getMessages).toHaveBeenCalledTimes(calls)
   })
 })
