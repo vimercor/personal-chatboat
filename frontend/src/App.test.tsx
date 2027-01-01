@@ -4,7 +4,12 @@ import { render, screen, waitFor, fireEvent, act, cleanup, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach } from 'vitest'
 import { StrictMode } from 'react'
-import App, { applyQuoteDraft, composerStopProps, USE_AUI_CHAT } from './App'
+import App, {
+  applyQuoteDraft,
+  CodePaneLoading,
+  composerStopProps,
+  USE_AUI_CHAT,
+} from './App'
 import { Composer } from './components/Composer'
 import { ApiError } from './api/client'
 import { fetchFollowUps } from './api/suggestions'
@@ -2330,6 +2335,23 @@ describe('App', () => {
     fireEvent.pointerMove(dividers[1], { clientX: 1500, pointerId: 1 })
     fireEvent.pointerUp(dividers[1], { pointerId: 1 })
     expect(paneWidth()).toBe('880px')
+  })
+
+  it('renders a working close control in the narrow code pane loading fallback', () => {
+    const onClose = vi.fn()
+    const { rerender } = render(
+      <CodePaneLoading isNarrow onClose={onClose} />,
+    )
+    const loading = screen.getByTestId('code-pane-loading')
+    expect(loading.textContent).toContain('Loading editor…')
+    fireEvent.click(screen.getByRole('button', { name: 'Close code pane' }))
+    expect(onClose).toHaveBeenCalledOnce()
+
+    rerender(<CodePaneLoading isNarrow={false} onClose={onClose} />)
+    expect(screen.queryByRole('button', { name: 'Close code pane' })).toBeNull()
+    expect(
+      screen.getByTestId('code-pane-loading').textContent,
+    ).toContain('Loading editor…')
   })
 
   it('switches the code pane to an overlay on narrow screens', async () => {

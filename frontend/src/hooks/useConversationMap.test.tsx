@@ -430,6 +430,90 @@ describe('useConversationMap', () => {
     }
   })
 
+  it('binds once the scroll ref is populated and rebinds a replacement element', () => {
+    const addSpy = vi.spyOn(HTMLElement.prototype, 'addEventListener')
+    const removeSpy = vi.spyOn(HTMLElement.prototype, 'removeEventListener')
+    const ref: { current: HTMLElement | null } = { current: null }
+    const makeScroller = () => {
+      const scroller = document.createElement('div')
+      scroller.dataset.testid = 'scroller'
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        writable: true,
+        value: 0,
+      })
+      for (const [id, top] of [
+        [1, '0'],
+        [3, '300'],
+      ] as const) {
+        const row = document.createElement('div')
+        row.dataset.messageId = String(id)
+        row.dataset.top = top
+        scroller.appendChild(row)
+      }
+      return scroller
+    }
+    function RefHarness({ rows }: { rows: Message[] }) {
+      api = useConversationMap(ref, rows)
+      return null
+    }
+    const scrollAdds = (el: HTMLElement) =>
+      addSpy.mock.calls.filter(
+        ([type], index) =>
+          type === 'scroll' && addSpy.mock.contexts[index] === el,
+      )
+    const scrollRemoves = (el: HTMLElement) =>
+      removeSpy.mock.calls.filter(
+        ([type], index) =>
+          type === 'scroll' && removeSpy.mock.contexts[index] === el,
+      )
+    const initial = [msg(1, 'user', 'first'), msg(3, 'user', 'second')]
+    const { rerender, unmount } = render(<RefHarness rows={initial} />)
+
+    // Mounted while the ref was still null: the element appears only later.
+    const first = makeScroller()
+    ref.current = first
+    rerender(<RefHarness rows={[...initial, msg(4, 'assistant', 'reply')]} />)
+    expect(scrollAdds(first)).toHaveLength(1)
+
+    flushAnimationFrame()
+    first.scrollTop = 320
+    act(() => {
+      fireEvent.scroll(first)
+    })
+    flushAnimationFrame()
+    expect(api.activeMessageId).toBe(3)
+
+    // Repeated message updates keep the single listener on the same element.
+    for (let length = 1; length <= 3; length++) {
+      rerender(
+        <RefHarness
+          rows={[...initial, msg(4, 'assistant', 'reply'.repeat(length))]}
+        />,
+      )
+    }
+    flushAnimationFrame()
+    expect(scrollAdds(first)).toHaveLength(1)
+    expect(scrollRemoves(first)).toHaveLength(0)
+
+    // Replacing the element unbinds the old one and binds the new one.
+    const second = makeScroller()
+    ref.current = second
+    rerender(<RefHarness rows={[...initial, msg(5, 'assistant', 'other')]} />)
+    expect(scrollRemoves(first)).toHaveLength(1)
+    expect(scrollAdds(second)).toHaveLength(1)
+    flushAnimationFrame()
+    second.scrollTop = 0
+    act(() => {
+      fireEvent.scroll(second)
+    })
+    flushAnimationFrame()
+    expect(api.activeMessageId).toBe(1)
+
+    unmount()
+    expect(scrollRemoves(second)).toHaveLength(1)
+  })
+
   it('does not throw when the scroll ref or target element is missing', () => {
     const nullRef = { current: null }
     function NullHarness() {

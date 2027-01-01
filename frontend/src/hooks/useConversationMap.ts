@@ -138,29 +138,57 @@ export function useConversationMap(
     [],
   )
 
-  // Bind the scroll listener once per scroll ref; triggers are coalesced per
-  // animation frame through scheduleMeasure.
-  useEffect(() => {
+  // Track the element the scroll listener is bound to, so a ref populated
+  // after mount (or a replaced element) still gets a single listener.
+  const boundRef = useRef<{
+    el: HTMLElement
+    onScroll: () => void
+  } | null>(null)
+
+  const unbindScroll = useCallback(() => {
+    const bound = boundRef.current
+    if (!bound) return
+    bound.el.removeEventListener('scroll', bound.onScroll)
+    boundRef.current = null
+  }, [])
+
+  const syncScrollBinding = useCallback(() => {
     const el = scrollRef.current
-    if (!el) return
-    scheduleMeasure()
+    if (boundRef.current?.el === el) return false
+    unbindScroll()
+    if (!el) return false
     const onScroll = () => scheduleMeasure()
     el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
-  }, [scrollRef, scheduleMeasure])
+    boundRef.current = { el, onScroll }
+    return true
+  }, [scrollRef, scheduleMeasure, unbindScroll])
+
+  // Bind the scroll listener once per element; triggers are coalesced per
+  // animation frame through scheduleMeasure. Unbind on unmount/ref change.
+  useEffect(() => {
+    syncScrollBinding()
+    scheduleMeasure()
+    return unbindScroll
+  }, [syncScrollBinding, scheduleMeasure, unbindScroll])
 
   // Initial measurement on mount and immediate (next-frame) remeasurement when
   // the user turn set/content changes.
   useEffect(() => {
+    syncScrollBinding()
     scheduleMeasure()
-  }, [scheduleMeasure, turns])
+  }, [scheduleMeasure, syncScrollBinding, turns])
 
   // Content changes (edits, reloads, streaming end) remeasure only when no
   // message is streaming; streaming deltas are deferred until the status flips.
+  // Still retry binding if the scroll element appeared since the last render.
   useEffect(() => {
-    if (isStreaming) return
+    const newlyBound = syncScrollBinding()
+    if (isStreaming) {
+      if (newlyBound) scheduleMeasure()
+      return
+    }
     scheduleMeasure()
-  }, [scheduleMeasure, contentKey, isStreaming])
+  }, [contentKey, isStreaming, scheduleMeasure, syncScrollBinding])
 
   const jumpToMessage = useCallback(
     (messageId: number) => {

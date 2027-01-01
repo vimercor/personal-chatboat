@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -140,14 +141,17 @@ function ChatMessageRow({
     onForkThread,
     onReply,
   })
-  latest.current = {
-    redoMessage,
-    continueMessage,
-    editMessage,
-    deleteMessage,
-    onForkThread,
-    onReply,
-  }
+  // Commit the latest callbacks after render, before any user event can run.
+  useLayoutEffect(() => {
+    latest.current = {
+      redoMessage,
+      continueMessage,
+      editMessage,
+      deleteMessage,
+      onForkThread,
+      onReply,
+    }
+  })
   const id = message.id
   const handleRedo = useCallback(() => {
     void latest.current.redoMessage(id)

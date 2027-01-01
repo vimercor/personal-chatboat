@@ -48,7 +48,8 @@ export function useConversationSearch(
   const active = open && query.trim() !== ''
   const [hits, setHits] = useState<SearchHit[]>([])
   const hitsRef = useRef<SearchHit[]>([])
-  const previousRef = useRef({ active, query })
+  const threadKey = messages[0]?.thread_id ?? null
+  const previousRef = useRef({ active, query, threadKey })
 
   const commitHits = useCallback((next: SearchHit[]) => {
     if (sameHits(hitsRef.current, next)) return
@@ -56,15 +57,18 @@ export function useConversationSearch(
     setHits(next)
   }, [])
 
-  // Query/open changes and settled threads compute immediately. While a reply
-  // streams, token-driven message changes are trailing-debounced and the final
-  // state is flushed as soon as streaming ends (or the search closes).
+  // Query/open/thread changes and settled threads compute immediately. While a
+  // reply streams, same-thread token updates are trailing-debounced and the
+  // final state is flushed as soon as streaming ends (or the search closes).
   useLayoutEffect(() => {
     const streaming = messages.some((message) => message.status === 'streaming')
     const previous = previousRef.current
     const immediate =
-      !streaming || previous.active !== active || previous.query !== query
-    previousRef.current = { active, query }
+      !streaming ||
+      previous.threadKey !== threadKey ||
+      previous.active !== active ||
+      previous.query !== query
+    previousRef.current = { active, query, threadKey }
     if (!active) {
       commitHits([])
       return
@@ -77,7 +81,7 @@ export function useConversationSearch(
       commitHits(findMatches(messages, query))
     }, SEARCH_STREAM_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [active, commitHits, messages, query])
+  }, [active, commitHits, messages, query, threadKey])
 
   const hitKey = useMemo(
     () => hits.map((hit) => `${hit.messageId}:${hit.occurrence}`).join(','),
@@ -86,7 +90,7 @@ export function useConversationSearch(
 
   useEffect(() => {
     setCurrentIndex(hitKey === '' ? null : 0)
-  }, [hitKey, query])
+  }, [threadKey, hitKey, query])
 
   const activeHit = currentIndex !== null ? (hits[currentIndex] ?? null) : null
   const activeMessageId = activeHit?.messageId ?? null

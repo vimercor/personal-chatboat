@@ -18,10 +18,15 @@ vi.mock('../lib/conversationSearch', async (importOriginal) => {
 
 const STREAM_DEBOUNCE_MS = 150
 
-function msg(id: number, role: Message['role'], content: string): Message {
+function msg(
+  id: number,
+  role: Message['role'],
+  content: string,
+  threadId = 1,
+): Message {
   return {
     id,
-    thread_id: 1,
+    thread_id: threadId,
     role,
     content,
     status: 'complete',
@@ -29,12 +34,15 @@ function msg(id: number, role: Message['role'], content: string): Message {
   }
 }
 
-function streamingMsg(id: number, content: string): Message {
-  return { ...msg(id, 'assistant', content), status: 'streaming' }
+function streamingMsg(id: number, content: string, threadId = 1): Message {
+  return {
+    ...msg(id, 'assistant', content, threadId),
+    status: 'streaming',
+  }
 }
 
-function assistantMsg(id: number, content: string): Message {
-  return msg(id, 'assistant', content)
+function assistantMsg(id: number, content: string, threadId = 1): Message {
+  return msg(id, 'assistant', content, threadId)
 }
 
 const messages: Message[] = [
@@ -520,5 +528,102 @@ describe('useConversationSearch recompute', () => {
     expect(findMatchesMock).toHaveBeenCalledTimes(2)
     expect(api.currentIndex).toBe(0)
     expect(api.activeMessageId).toBe(1)
+  })
+
+  it('recomputes immediately across a thread switch even when the new thread is streaming', () => {
+    vi.useFakeTimers()
+    try {
+      const { rerender } = render(
+        <Harness
+          rows={[
+            msg(1, 'user', 'needle on thread A'),
+            msg(2, 'assistant', 'another needle on A'),
+          ]}
+        />,
+      )
+      act(() => api.openSearch())
+      act(() => api.setQuery('needle'))
+      expect(api.hits).toEqual([
+        { messageId: 1, occurrence: 0 },
+        { messageId: 2, occurrence: 0 },
+      ])
+      act(() => api.next())
+      expect(api.currentIndex).toBe(1)
+      expect(api.activeMessageId).toBe(2)
+
+      findMatchesMock.mockClear()
+      rerender(
+        <Harness
+          rows={[
+            msg(10, 'user', 'needle on thread B', 2),
+            streamingMsg(11, 'streamed needle', 2),
+          ]}
+        />,
+      )
+      // The thread change computes immediately; no debounce timer advance needed.
+      expect(findMatchesMock).toHaveBeenCalledTimes(1)
+      expect(api.hits).toEqual([
+        { messageId: 10, occurrence: 0 },
+        { messageId: 11, occurrence: 0 },
+      ])
+      expect(api.currentIndex).toBe(0)
+      expect(api.activeMessageId).toBe(10)
+      expect(api.activeOccurrence).toBe(0)
+
+      // No delayed recompute from the new thread's stream is left pending.
+      act(() => {
+        vi.advanceTimersByTime(STREAM_DEBOUNCE_MS * 4)
+      })
+      expect(findMatchesMock).toHaveBeenCalledTimes(1)
+      expect(api.hits).toEqual([
+        { messageId: 10, occurrence: 0 },
+        { messageId: 11, occurrence: 0 },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels a pending streaming debounce when switching threads', () => {
+    vi.useFakeTimers()
+    try {
+      const user = msg(1, 'user', 'needle question')
+      const { rerender } = render(
+        <Harness rows={[user, streamingMsg(2, 'needle')]} />,
+      )
+      act(() => api.openSearch())
+      act(() => api.setQuery('needle'))
+      findMatchesMock.mockClear()
+
+      rerender(<Harness rows={[user, streamingMsg(2, 'needle plus needle')]} />)
+      expect(findMatchesMock).not.toHaveBeenCalled()
+
+      rerender(
+        <Harness
+          rows={[
+            msg(30, 'user', 'needle elsewhere', 3),
+            streamingMsg(31, 'needle streaming elsewhere', 3),
+          ]}
+        />,
+      )
+      expect(findMatchesMock).toHaveBeenCalledTimes(1)
+      expect(api.hits).toEqual([
+        { messageId: 30, occurrence: 0 },
+        { messageId: 31, occurrence: 0 },
+      ])
+      expect(api.currentIndex).toBe(0)
+      expect(api.activeMessageId).toBe(30)
+
+      act(() => {
+        vi.advanceTimersByTime(STREAM_DEBOUNCE_MS * 4)
+      })
+      expect(findMatchesMock).toHaveBeenCalledTimes(1)
+      expect(api.hits).toEqual([
+        { messageId: 30, occurrence: 0 },
+        { messageId: 31, occurrence: 0 },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

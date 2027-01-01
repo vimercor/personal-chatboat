@@ -108,6 +108,60 @@ const CodePane = lazy(() =>
   })),
 )
 
+/** Close control for the narrow overlay code pane. */
+function OverlayCloseButton({ onClose }: { onClose: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label="Close code pane"
+      title="Close editor"
+      className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-sm leading-none"
+      style={{ color: 'var(--ink-muted)' }}
+      onClick={onClose}
+    >
+      <span aria-hidden="true">✕</span>
+    </button>
+  )
+}
+
+/**
+ * Lightweight Suspense fallback for the lazy code pane. In narrow overlay mode
+ * it keeps a close control available while the editor chunk loads.
+ */
+export function CodePaneLoading({
+  isNarrow,
+  onClose,
+}: {
+  isNarrow: boolean
+  onClose: () => void
+}) {
+  return (
+    <div
+      data-testid="code-pane-loading"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
+      style={{ backgroundColor: 'var(--bg)', color: 'var(--ink-faint)' }}
+    >
+      {isNarrow && (
+        <header
+          className="flex min-h-14 flex-none items-center gap-[var(--space-2)] border-b px-[var(--space-3)] py-[var(--space-2)]"
+          style={{ borderColor: 'var(--edge)' }}
+        >
+          <span className="flex-none text-sm font-medium">Editor</span>
+          <div className="ml-auto flex flex-none items-center gap-[var(--space-1)]">
+            <OverlayCloseButton onClose={onClose} />
+          </div>
+        </header>
+      )}
+      <div
+        role="status"
+        className="flex min-h-0 min-w-0 flex-1 items-center justify-center text-xs"
+      >
+        Loading editor…
+      </div>
+    </div>
+  )
+}
+
 /** Open agent modal: `agent` is the agent to edit, or null to create one. */
 interface ModalState {
   agent: Agent | null
@@ -1030,29 +1084,11 @@ export default function App() {
   )
   // Overlay mode has no reorder menu; the close button replaces it. The tree
   // toggle stays on CodePane's own Files button.
-  const overlayCloseButton = (
-    <button
-      type="button"
-      aria-label="Close code pane"
-      title="Close editor"
-      className="rounded-[var(--radius-sm)] px-[var(--space-1)] py-[1px] text-sm leading-none"
-      style={{ color: 'var(--ink-muted)' }}
-      onClick={toggleEditor}
-    >
-      <span aria-hidden="true">✕</span>
-    </button>
-  )
+  const overlayCloseButton = <OverlayCloseButton onClose={toggleEditor} />
   const codePaneElement = (
     <Suspense
       fallback={
-        <div
-          data-testid="code-pane-loading"
-          role="status"
-          className="flex h-full min-h-0 min-w-0 flex-1 items-center justify-center text-xs"
-          style={{ backgroundColor: 'var(--bg)', color: 'var(--ink-faint)' }}
-        >
-          Loading editor…
-        </div>
+        <CodePaneLoading isNarrow={isNarrow} onClose={toggleEditor} />
       }
     >
       <CodePane

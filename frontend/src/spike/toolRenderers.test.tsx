@@ -13,6 +13,22 @@ import {
   ReasoningRenderer,
   ToolCallRenderer,
 } from './toolRenderers'
+import { highlightText, rehypeSearchHighlight } from '../lib/searchHighlight'
+
+vi.mock('../lib/searchHighlight', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../lib/searchHighlight')>()
+  return {
+    ...actual,
+    highlightText: vi.fn((...args: Parameters<typeof actual.highlightText>) =>
+      actual.highlightText(...args),
+    ),
+    rehypeSearchHighlight: vi.fn(
+      (...args: Parameters<typeof actual.rehypeSearchHighlight>) =>
+        actual.rehypeSearchHighlight(...args),
+    ),
+  }
+})
 
 function toolProps(
   overrides: Partial<ToolCallMessagePartProps> = {},
@@ -209,6 +225,155 @@ describe('Text renderers', () => {
     render(<ReasoningRenderer {...props} />)
     expect(screen.getByTestId('thinking-block')).toBeTruthy()
     expect(screen.getByText('hmm')).toBeTruthy()
+  })
+})
+
+describe('Text renderer memoization', () => {
+  const highlightMock = vi.mocked(highlightText)
+  const rehypeMock = vi.mocked(rehypeSearchHighlight)
+
+  it('PlainTextRenderer skips work when text, status type and search props are unchanged', () => {
+    const { container, rerender } = render(
+      <PlainTextRenderer
+        {...textProps('find the needle', 'running')}
+        searchQuery="needle"
+      />,
+    )
+    const baseline = highlightMock.mock.calls.length
+    expect(baseline).toBeGreaterThan(0)
+    expect(container.querySelectorAll('mark.search-hit')).toHaveLength(1)
+
+    // New sibling props with the same text, status type and search props.
+    rerender(
+      <PlainTextRenderer
+        {...textProps('find the needle', 'running')}
+        searchQuery="needle"
+        searchActiveOccurrence={null}
+      />,
+    )
+    expect(highlightMock.mock.calls.length).toBe(baseline)
+
+    // A status type flip still rerenders.
+    rerender(
+      <PlainTextRenderer
+        {...textProps('find the needle', 'complete')}
+        searchQuery="needle"
+      />,
+    )
+    expect(highlightMock.mock.calls.length).toBeGreaterThan(baseline)
+  })
+
+  it('PlainTextRenderer rerenders when search query or active occurrence changes', () => {
+    const { container, rerender } = render(
+      <PlainTextRenderer
+        {...textProps('needle and needle')}
+        searchQuery="needle"
+        searchActiveOccurrence={0}
+      />,
+    )
+    const baseline = highlightMock.mock.calls.length
+    expect(container.querySelector('[data-search-active="true"]')?.textContent).toBe(
+      'needle',
+    )
+
+    rerender(
+      <PlainTextRenderer
+        {...textProps('needle and needle')}
+        searchQuery="needle"
+        searchActiveOccurrence={1}
+      />,
+    )
+    expect(highlightMock.mock.calls.length).toBeGreaterThan(baseline)
+    expect(container.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    expect(
+      container.querySelectorAll('mark.search-hit')[1].getAttribute(
+        'data-search-active',
+      ),
+    ).toBe('true')
+
+    const afterActive = highlightMock.mock.calls.length
+    rerender(
+      <PlainTextRenderer
+        {...textProps('needle and needle')}
+        searchQuery="and"
+        searchActiveOccurrence={0}
+      />,
+    )
+    expect(highlightMock.mock.calls.length).toBeGreaterThan(afterActive)
+    expect(container.querySelectorAll('mark.search-hit')).toHaveLength(1)
+    expect(container.querySelector('mark.search-hit')?.textContent).toBe('and')
+  })
+
+  it('MarkdownTextRenderer skips markdown work when text, status type and search props are unchanged', () => {
+    const { container, rerender } = render(
+      <MarkdownTextRenderer
+        {...textProps('find **needle**', 'running')}
+        searchQuery="needle"
+      />,
+    )
+    const baseline = rehypeMock.mock.calls.length
+    expect(baseline).toBeGreaterThan(0)
+    expect(container.querySelectorAll('mark.search-hit')).toHaveLength(1)
+
+    // New sibling props with the same text, status type and search props.
+    rerender(
+      <MarkdownTextRenderer
+        {...textProps('find **needle**', 'running')}
+        searchQuery="needle"
+        searchActiveOccurrence={null}
+      />,
+    )
+    expect(rehypeMock.mock.calls.length).toBe(baseline)
+
+    // A status type flip still rerenders.
+    rerender(
+      <MarkdownTextRenderer
+        {...textProps('find **needle**', 'complete')}
+        searchQuery="needle"
+      />,
+    )
+    expect(rehypeMock.mock.calls.length).toBeGreaterThan(baseline)
+  })
+
+  it('MarkdownTextRenderer rerenders when search query or active occurrence changes', () => {
+    const { container, rerender } = render(
+      <MarkdownTextRenderer
+        {...textProps('needle and needle')}
+        searchQuery="needle"
+        searchActiveOccurrence={0}
+      />,
+    )
+    const baseline = rehypeMock.mock.calls.length
+    expect(container.querySelector('[data-search-active="true"]')?.textContent).toBe(
+      'needle',
+    )
+
+    rerender(
+      <MarkdownTextRenderer
+        {...textProps('needle and needle')}
+        searchQuery="needle"
+        searchActiveOccurrence={1}
+      />,
+    )
+    expect(rehypeMock.mock.calls.length).toBeGreaterThan(baseline)
+    expect(container.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    expect(
+      container.querySelectorAll('mark.search-hit')[1].getAttribute(
+        'data-search-active',
+      ),
+    ).toBe('true')
+
+    const afterActive = rehypeMock.mock.calls.length
+    rerender(
+      <MarkdownTextRenderer
+        {...textProps('needle and needle')}
+        searchQuery="and"
+        searchActiveOccurrence={0}
+      />,
+    )
+    expect(rehypeMock.mock.calls.length).toBeGreaterThan(afterActive)
+    expect(container.querySelectorAll('mark.search-hit')).toHaveLength(1)
+    expect(container.querySelector('mark.search-hit')?.textContent).toBe('and')
   })
 })
 
