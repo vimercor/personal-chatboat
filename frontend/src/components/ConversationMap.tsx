@@ -1,5 +1,5 @@
 /** Fixed turn rail beside the transcript; jumps to a user turn. */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { TurnEntry } from '../lib/conversationMap'
 import { prefersReducedMotion } from '../lib/reducedMotion'
 
@@ -43,7 +43,37 @@ interface TurnTickProps {
 function TurnTick({ turn, active, onJump }: TurnTickProps) {
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
+  const [position, setPosition] = useState<{
+    top: number
+    right: number
+  } | null>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
   const open = hovered || focused
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPosition(null)
+      return
+    }
+    const button = buttonRef.current
+    if (!button) return
+    const update = () => {
+      const rect = button.getBoundingClientRect()
+      setPosition({
+        top: rect.top + rect.height / 2,
+        right: window.innerWidth - rect.left,
+      })
+    }
+    update()
+    const nav = button.closest<HTMLElement>('[data-testid="conversation-map"]')
+    window.addEventListener('resize', update)
+    nav?.addEventListener('scroll', update, { passive: true })
+    return () => {
+      window.removeEventListener('resize', update)
+      nav?.removeEventListener('scroll', update)
+    }
+  }, [open])
+
   return (
     <div
       className="pointer-events-auto relative flex items-center justify-end"
@@ -57,6 +87,7 @@ function TurnTick({ turn, active, onJump }: TurnTickProps) {
       }}
     >
       <button
+        ref={buttonRef}
         type="button"
         aria-label={`Jump to turn ${turn.index}: ${turn.preview}`}
         aria-current={active ? 'true' : undefined}
@@ -77,8 +108,11 @@ function TurnTick({ turn, active, onJump }: TurnTickProps) {
           }}
         />
       </button>
-      {open && (
-        <div className="pointer-events-auto absolute top-1/2 right-full z-20 -translate-y-1/2 pr-[var(--space-2)]">
+      {open && position && (
+        <div
+          className="pointer-events-auto fixed z-20 -translate-y-1/2 pr-[var(--space-2)]"
+          style={{ top: position.top, right: position.right }}
+        >
           <div
             data-testid={`turn-popover-${turn.index}`}
             tabIndex={0}
@@ -112,17 +146,20 @@ export function ConversationMap({
   const navRef = useRef<HTMLElement>(null)
   const previousRef = useRef<{
     activeMessageId: number | null
-    turns: TurnEntry[]
+    signature: string
   } | null>(null)
   const manyTurns = turns.length > 24
+  const turnsSignature = turns
+    .map((turn) => `${turn.messageId}:${turn.index}`)
+    .join(',')
 
   useEffect(() => {
     const previous = previousRef.current
-    previousRef.current = { activeMessageId, turns }
+    previousRef.current = { activeMessageId, signature: turnsSignature }
     if (!previous) return
     if (
       previous.activeMessageId === activeMessageId &&
-      previous.turns === turns
+      previous.signature === turnsSignature
     ) {
       return
     }
@@ -136,27 +173,29 @@ export function ConversationMap({
       block: 'nearest',
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     })
-  }, [activeMessageId, turns])
+  }, [activeMessageId, turnsSignature])
 
   if (turns.length < 2) return null
   return (
-    <nav
-      ref={navRef}
-      aria-label="Conversation map"
-      data-testid="conversation-map"
-      className={
-        'pointer-events-none absolute top-1/2 right-[var(--space-6)] z-10 hidden max-h-[min(70vh,calc(100dvh-12rem))] -translate-y-1/2 flex-col items-end overflow-x-hidden overflow-y-auto pl-[300px] md:flex ' +
-        (manyTurns ? 'gap-[2px]' : 'gap-[var(--space-1)]')
-      }
-    >
-      {turns.map((turn) => (
-        <TurnTick
-          key={turn.messageId}
-          turn={turn}
-          active={turn.messageId === activeMessageId}
-          onJump={onJump}
-        />
-      ))}
-    </nav>
+    <div className="pointer-events-none absolute inset-y-[6rem] right-[var(--space-6)] z-10 hidden items-center md:flex">
+      <nav
+        ref={navRef}
+        aria-label="Conversation map"
+        data-testid="conversation-map"
+        className={
+          'pointer-events-auto flex max-h-[min(70vh,calc(100dvh-12rem))] flex-col items-end overflow-x-hidden overflow-y-auto ' +
+          (manyTurns ? 'gap-[2px]' : 'gap-[var(--space-1)]')
+        }
+      >
+        {turns.map((turn) => (
+          <TurnTick
+            key={turn.messageId}
+            turn={turn}
+            active={turn.messageId === activeMessageId}
+            onJump={onJump}
+          />
+        ))}
+      </nav>
+    </div>
   )
 }

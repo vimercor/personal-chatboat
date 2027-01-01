@@ -70,8 +70,9 @@ In scope (Phase C items from the spec plus extras):
 - **Terminal block:** (chosen) restyle settled shell tool output in both
   renderers. Alternative: add streaming tool-output events (deferred).
 - **Conversation map:** (chosen) capped scrollable rail + auto-scroll active
-  tick, popover kept inside the rail's padded hit area. Alternatives: compress
-  ticks only (still overflows), hide map past N turns (loses navigation).
+  tick, with the popover fixed-positioned beside the tick so rail overflow
+  cannot clip it. Alternatives: compress ticks only (still overflows), hide
+  map past N turns (loses navigation).
 - **ChangesList churn:** (chosen) extend `GET /api/opencode/threads/{id}/git/status`
   with optional `additions`/`deletions`; frontend derives the tree. Alternative:
   per-file diff fetch on the frontend (N requests, slow).
@@ -222,20 +223,28 @@ Frontend:
 
 ### C10 Conversation map overflow
 
-- Rail capped: nav `max-h-[min(70vh,calc(100dvh-12rem))]`,
-  `overflow-y-auto overflow-x-hidden`, wide invisible left hit area
-  (`pl-[300px]`, `pointer-events-none` on nav, `pointer-events-auto` on ticks
-  and popover) so the 280px popover stays inside the scroll box and is not
-  clipped.
-- Auto-scroll the active tick into view when `activeMessageId`/turns change
-  with `block: 'nearest'` (only scrolls when the tick is outside the visible
-  rail; does not fight a user's manual rail scroll). Scroll behavior is
-  `smooth` normally and `auto` (instant jump) under `prefersReducedMotion()`,
-  matching the in-thread search scroll. (Builder-call settled: "into view" not
-  centering; reduced motion still scrolls, instantly.)
+- Rail capped: an untransformed outer rail wrapper positions the nav
+  (`absolute inset-y-[6rem] right-[var(--space-6)] ... pointer-events-none`),
+  and the nav scrolls with `max-h-[min(70vh,calc(100dvh-12rem))]`,
+  `overflow-y-auto overflow-x-hidden`, `pointer-events-auto` (no 300px hit
+  padding) so the rail, wheel and scrollbar stay usable without blocking the
+  transcript. Ticks and wrapper remain `pointer-events-auto`.
+- Popover is `fixed` (DOM child of the tick wrapper, so hover/focus containment
+  and the `pr-[var(--space-2)]` mouse bridge still work) with inline `top` /
+  `right` from the tick button's `getBoundingClientRect()`; position refreshes
+  on rail scroll and window resize while open. No transformed ancestor, so
+  overflow does not clip the 280px popover.
+- Auto-scroll the active tick into view when `activeMessageId` or a stable
+  turns signature (`messageId:index` list) changes, with `block: 'nearest'`
+  (only scrolls when the tick is outside the visible rail; streaming rebuilds
+  with the same turns do not re-scroll). Scroll behavior is `smooth` normally
+  and `auto` (instant jump) under `prefersReducedMotion()`, matching the
+  in-thread search scroll. (Builder-call settled: "into view" not centering;
+  reduced motion still scrolls, instantly.)
 - Tighter tick gap when there are many turns (e.g. gap 2px above 24 turns).
 - Preserve the review-fixed hover/focus popover behavior and tests; add tests
-  for capped/scroll classes, auto-scroll of active tick, many-turns gap.
+  for capped/scroll classes, fixed popover placement, stable-signature
+  auto-scroll, many-turns gap.
 
 ### C11 Settings modal + grouped tabs + inline agent editor
 

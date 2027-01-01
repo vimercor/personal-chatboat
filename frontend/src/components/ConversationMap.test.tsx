@@ -12,15 +12,15 @@ const turns: TurnEntry[] = [
   { index: 3, messageId: 33, preview: 'third question', text: 'third question' },
 ]
 
-function rect(top: number, height: number): DOMRect {
+function rect(top: number, height: number, left = 0, width = 10): DOMRect {
   return {
     top,
     bottom: top + height,
-    left: 0,
-    right: 10,
-    width: 10,
+    left,
+    right: left + width,
+    width,
     height,
-    x: 0,
+    x: left,
     y: top,
     toJSON: () => ({}),
   } as DOMRect
@@ -55,11 +55,20 @@ describe('ConversationMap', () => {
 
     const nav = screen.getByRole('navigation', { name: 'Conversation map' })
     expect(nav.getAttribute('data-testid')).toBe('conversation-map')
-    expect(nav.className).toContain('absolute')
-    expect(nav.className).toContain('hidden')
-    expect(nav.className).toContain('md:flex')
-    expect(nav.className).toContain('right-[var(--space-6)]')
-    expect(nav.className).not.toContain('right-[var(--space-2)]')
+    const rail = nav.parentElement as HTMLElement
+    expect(rail.className).toContain('absolute')
+    expect(rail.className).toContain('inset-y-[6rem]')
+    expect(rail.className).toContain('right-[var(--space-6)]')
+    expect(rail.className).not.toContain('right-[var(--space-2)]')
+    expect(rail.className).toContain('hidden')
+    expect(rail.className).toContain('md:flex')
+    expect(rail.className).toContain('items-center')
+    expect(rail.className).toContain('pointer-events-none')
+    expect(rail.className).not.toMatch(/\btranslate/)
+    expect(rail.className).not.toMatch(/\btransform\b/)
+    expect(nav.className).not.toContain('absolute')
+    expect(nav.className).not.toMatch(/\btranslate/)
+    expect(nav.className).not.toContain('transform')
 
     const buttons = screen.getAllByRole('button')
     expect(buttons).toHaveLength(3)
@@ -124,12 +133,62 @@ describe('ConversationMap', () => {
     expect(popover.className).toContain('max-h-[280px]')
     expect(popover.className).toContain('overflow-y-auto')
     expect(popover.className).toContain('whitespace-pre-wrap')
-    expect(popover.parentElement?.className).toContain('right-full')
+    const anchor = popover.parentElement as HTMLElement
+    expect(anchor.className).toContain('fixed')
+    expect(anchor.className).toContain('-translate-y-1/2')
+    expect(anchor.className).toContain('pr-[var(--space-2)]')
+    expect(anchor.className).not.toContain('right-full')
+    expect(anchor.style.top).toBe('0px')
+    expect(anchor.style.right).toBe(`${window.innerWidth}px`)
     expect(popover.textContent).toContain(fullText)
     expect(screen.queryByTestId('turn-popover-2')).toBeNull()
 
     fireEvent.mouseLeave(first)
     expect(screen.queryByTestId('turn-popover-1')).toBeNull()
+  })
+
+  it('anchors the popover fixed beside the tick and refreshes it on rail scroll and window resize', () => {
+    const originalRect = HTMLElement.prototype.getBoundingClientRect
+    let buttonRect = rect(200, 10, 900)
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.getAttribute('data-turn-message-id') === '11') return buttonRect
+      return rect(0, 0)
+    } as unknown as HTMLElement['getBoundingClientRect']
+    try {
+      render(
+        <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+      )
+      const first = screen.getByRole('button', {
+        name: 'Jump to turn 1: first question',
+      })
+      fireEvent.mouseEnter(first)
+
+      const popover = screen.getByTestId('turn-popover-1')
+      const anchor = popover.parentElement as HTMLElement
+      expect(anchor.className).toContain('fixed')
+      expect(anchor.className).toContain('-translate-y-1/2')
+      expect(anchor.className).toContain('pr-[var(--space-2)]')
+      expect(anchor.style.top).toBe('205px')
+      expect(anchor.style.right).toBe(`${window.innerWidth - 900}px`)
+
+      buttonRect = rect(300, 20, 800)
+      fireEvent.scroll(screen.getByTestId('conversation-map'))
+      expect(anchor.style.top).toBe('310px')
+      expect(anchor.style.right).toBe(`${window.innerWidth - 800}px`)
+
+      buttonRect = rect(100, 10, 950)
+      fireEvent(window, new Event('resize'))
+      expect(anchor.style.top).toBe('105px')
+      expect(anchor.style.right).toBe(`${window.innerWidth - 950}px`)
+
+      fireEvent.mouseLeave(first)
+      expect(screen.queryByTestId('turn-popover-1')).toBeNull()
+      buttonRect = rect(50, 10, 500)
+      fireEvent(window, new Event('resize'))
+      expect(screen.queryByTestId('turn-popover-1')).toBeNull()
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalRect
+    }
   })
 
   it('shows the popover on keyboard focus and preserves whitespace', () => {
@@ -165,7 +224,8 @@ describe('ConversationMap', () => {
     const popover = screen.getByTestId('turn-popover-1')
     const root = popover.parentElement as HTMLElement
     // The gap between the rail and the popover is padding inside the hover region.
-    expect(root.className).toContain('right-full')
+    expect(root.className).toContain('fixed')
+    expect(root.className).not.toContain('right-full')
     expect(root.className).toContain('pr-[var(--space-2)]')
     expect(root.className).not.toMatch(/\bmr-/)
     expect(popover.className).not.toContain('mr-[var(--space-2)]')
@@ -202,7 +262,7 @@ describe('ConversationMap', () => {
     expect(document.activeElement).not.toBe(wrapper)
   })
 
-  it('caps and scrolls the rail with a wide hit area and tightens the gap for many turns', () => {
+  it('caps and scrolls the rail with pointer-events-auto and tightens the gap for many turns', () => {
     const { rerender } = render(
       <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
     )
@@ -211,10 +271,12 @@ describe('ConversationMap', () => {
     expect(nav.className).toContain('max-h-[min(70vh,calc(100dvh-12rem))]')
     expect(nav.className).toContain('overflow-y-auto')
     expect(nav.className).toContain('overflow-x-hidden')
-    expect(nav.className).toContain('pl-[300px]')
-    expect(nav.className).toContain('pointer-events-none')
+    expect(nav.className).toContain('pointer-events-auto')
+    expect(nav.className).not.toContain('pointer-events-none')
+    expect(nav.className).not.toContain('pl-[300px]')
     expect(nav.className).toContain('gap-[var(--space-1)]')
     expect(nav.className).not.toContain('gap-[2px]')
+    expect(nav.parentElement?.className).toContain('pointer-events-none')
     expect(screen.getAllByRole('button')[0].className).toContain(
       'pointer-events-auto',
     )
@@ -233,7 +295,9 @@ describe('ConversationMap', () => {
     expect(manyNav.className).toContain('max-h-[min(70vh,calc(100dvh-12rem))]')
     expect(manyNav.className).toContain('overflow-y-auto')
     expect(manyNav.className).toContain('overflow-x-hidden')
-    expect(manyNav.className).toContain('pl-[300px]')
+    expect(manyNav.className).toContain('pointer-events-auto')
+    expect(manyNav.className).not.toContain('pointer-events-none')
+    expect(manyNav.className).not.toContain('pl-[300px]')
     expect(manyNav.className).toContain('gap-[2px]')
     expect(manyNav.className).not.toContain('gap-[var(--space-1)]')
   })
@@ -280,6 +344,74 @@ describe('ConversationMap', () => {
         behavior: 'smooth',
       })
       expect(seen.at(-1)).toBe(third)
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original
+      HTMLElement.prototype.getBoundingClientRect = originalRect
+    }
+  })
+
+  it('does not re-scroll when turns is rebuilt with the same signature', () => {
+    const scrollIntoView = vi.fn()
+    const original = HTMLElement.prototype.scrollIntoView
+    const originalRect = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement['scrollIntoView']
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.getAttribute('data-testid') === 'conversation-map') {
+        return rect(0, 100)
+      }
+      if (this.getAttribute('data-turn-message-id') === '22') return rect(120, 10)
+      if (this.getAttribute('data-turn-message-id') === '33') return rect(150, 10)
+      if (this.getAttribute('data-turn-message-id') === '44') return rect(180, 10)
+      return rect(0, 0)
+    } as unknown as HTMLElement['getBoundingClientRect']
+    try {
+      const { rerender } = render(
+        <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+      )
+      expect(scrollIntoView).not.toHaveBeenCalled()
+
+      rerender(
+        <ConversationMap turns={turns} activeMessageId={33} onJump={vi.fn()} />,
+      )
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+      const rebuilt = turns.map((turn) => ({ ...turn }))
+      rerender(
+        <ConversationMap turns={rebuilt} activeMessageId={33} onJump={vi.fn()} />,
+      )
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+      const retitled = turns.map((turn) => ({
+        ...turn,
+        preview: `${turn.preview} (rebuilt)`,
+      }))
+      rerender(
+        <ConversationMap turns={retitled} activeMessageId={33} onJump={vi.fn()} />,
+      )
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+      rerender(
+        <ConversationMap turns={turns} activeMessageId={22} onJump={vi.fn()} />,
+      )
+      expect(scrollIntoView).toHaveBeenCalledTimes(2)
+
+      rerender(
+        <ConversationMap
+          turns={[
+            ...turns,
+            {
+              index: 4,
+              messageId: 44,
+              preview: 'fourth question',
+              text: 'fourth question',
+            },
+          ]}
+          activeMessageId={22}
+          onJump={vi.fn()}
+        />,
+      )
+      expect(scrollIntoView).toHaveBeenCalledTimes(3)
     } finally {
       HTMLElement.prototype.scrollIntoView = original
       HTMLElement.prototype.getBoundingClientRect = originalRect
