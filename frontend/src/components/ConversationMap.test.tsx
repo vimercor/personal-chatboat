@@ -12,6 +12,20 @@ const turns: TurnEntry[] = [
   { index: 3, messageId: 33, preview: 'third question', text: 'third question' },
 ]
 
+function rect(top: number, height: number): DOMRect {
+  return {
+    top,
+    bottom: top + height,
+    left: 0,
+    right: 10,
+    width: 10,
+    height,
+    x: 0,
+    y: top,
+    toJSON: () => ({}),
+  } as DOMRect
+}
+
 beforeEach(() => {
   cleanup()
 })
@@ -186,6 +200,127 @@ describe('ConversationMap', () => {
     fireEvent.blur(popover)
     expect(screen.queryByTestId('turn-popover-2')).toBeNull()
     expect(document.activeElement).not.toBe(wrapper)
+  })
+
+  it('caps and scrolls the rail with a wide hit area and tightens the gap for many turns', () => {
+    const { rerender } = render(
+      <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+    )
+
+    const nav = screen.getByTestId('conversation-map')
+    expect(nav.className).toContain('max-h-[min(70vh,calc(100dvh-12rem))]')
+    expect(nav.className).toContain('overflow-y-auto')
+    expect(nav.className).toContain('overflow-x-hidden')
+    expect(nav.className).toContain('pl-[300px]')
+    expect(nav.className).toContain('pointer-events-none')
+    expect(nav.className).toContain('gap-[var(--space-1)]')
+    expect(nav.className).not.toContain('gap-[2px]')
+    expect(screen.getAllByRole('button')[0].className).toContain(
+      'pointer-events-auto',
+    )
+
+    const manyTurns: TurnEntry[] = Array.from({ length: 25 }, (_, i) => ({
+      index: i + 1,
+      messageId: 100 + i,
+      preview: `turn ${i + 1}`,
+      text: `turn ${i + 1} body`,
+    }))
+    rerender(
+      <ConversationMap turns={manyTurns} activeMessageId={100} onJump={vi.fn()} />,
+    )
+
+    const manyNav = screen.getByTestId('conversation-map')
+    expect(manyNav.className).toContain('max-h-[min(70vh,calc(100dvh-12rem))]')
+    expect(manyNav.className).toContain('overflow-y-auto')
+    expect(manyNav.className).toContain('overflow-x-hidden')
+    expect(manyNav.className).toContain('pl-[300px]')
+    expect(manyNav.className).toContain('gap-[2px]')
+    expect(manyNav.className).not.toContain('gap-[var(--space-1)]')
+  })
+
+  it('scrolls an offscreen active tick button into view with nearest alignment', () => {
+    const seen: HTMLElement[] = []
+    const scrollIntoView = vi.fn(function (this: HTMLElement) {
+      seen.push(this)
+    })
+    const original = HTMLElement.prototype.scrollIntoView
+    const originalRect = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement['scrollIntoView']
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.getAttribute('data-testid') === 'conversation-map') {
+        return rect(0, 100)
+      }
+      if (this.getAttribute('data-turn-message-id') === '22') return rect(10, 10)
+      if (this.getAttribute('data-turn-message-id') === '33') return rect(120, 10)
+      return rect(0, 0)
+    } as unknown as HTMLElement['getBoundingClientRect']
+    try {
+      const { rerender } = render(
+        <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+      )
+      // Initial render leaves the leading turn alone; only changes scroll.
+      expect(scrollIntoView).not.toHaveBeenCalled()
+
+      rerender(
+        <ConversationMap turns={turns} activeMessageId={22} onJump={vi.fn()} />,
+      )
+      // The visible tick is not scrolled; manual rail scrolling is left alone.
+      expect(scrollIntoView).not.toHaveBeenCalled()
+
+      rerender(
+        <ConversationMap turns={turns} activeMessageId={33} onJump={vi.fn()} />,
+      )
+
+      const third = screen.getByRole('button', {
+        name: 'Jump to turn 3: third question',
+      })
+      expect(scrollIntoView).toHaveBeenLastCalledWith({
+        block: 'nearest',
+        behavior: 'smooth',
+      })
+      expect(seen.at(-1)).toBe(third)
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original
+      HTMLElement.prototype.getBoundingClientRect = originalRect
+    }
+  })
+
+  it('uses instant scrolling when reduced motion is requested', () => {
+    const scrollIntoView = vi.fn()
+    const original = HTMLElement.prototype.scrollIntoView
+    const originalRect = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.scrollIntoView =
+      scrollIntoView as unknown as HTMLElement['scrollIntoView']
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.getAttribute('data-testid') === 'conversation-map') {
+        return rect(0, 100)
+      }
+      if (this.getAttribute('data-turn-message-id') === '22') return rect(120, 10)
+      return rect(0, 0)
+    } as unknown as HTMLElement['getBoundingClientRect']
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }) as unknown as typeof window.matchMedia
+    try {
+      const { rerender } = render(
+        <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+      )
+      rerender(
+        <ConversationMap turns={turns} activeMessageId={22} onJump={vi.fn()} />,
+      )
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        block: 'nearest',
+        behavior: 'auto',
+      })
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original
+      HTMLElement.prototype.getBoundingClientRect = originalRect
+      window.matchMedia = originalMatchMedia
+    }
   })
 
   it('calls onJump with the turn message id', () => {
