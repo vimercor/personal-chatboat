@@ -77,6 +77,8 @@ export interface ToolCall {
   status: ToolCallStatus
   output?: unknown
   error?: unknown
+  /** True when the backend capped a long string payload in state responses. */
+  truncated?: boolean
   /** ISO timestamp; absent on older payloads and live streaming events. */
   created_at?: string
 }

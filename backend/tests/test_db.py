@@ -1,5 +1,6 @@
 """Tests for database schema creation, seeding, and the FastAPI dependency."""
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -323,5 +324,92 @@ def test_migrate_adds_columns_and_backfills_legacy_db(tmp_path: Path) -> None:
             conn.execute("SELECT memory_key FROM projects").fetchone()[0]
             == "home-vito-code-42"
         )
+    finally:
+        conn.close()
+
+
+def test_init_migrates_legacy_subagent_calls_json_idempotently(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    init_db(db)
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    try:
+        now = "2027-01-01T00:00:00+00:00"
+        conn.execute(
+            "INSERT INTO agents (name, system_prompt, model, temperature,"
+            " memory_key, created_at, updated_at)"
+            " VALUES ('A', 'x', 'm', 0.7, 'a', ?, ?)",
+            (now, now),
+        )
+        conn.execute(
+            "INSERT INTO threads (agent_id, title, created_at)"
+            " VALUES (last_insert_rowid(), 'T', ?)",
+            (now,),
+        )
+        thread_id = conn.execute("SELECT id FROM threads").fetchone()["id"]
+        legacy_calls = [
+            {
+                "id": "c1",
+                "name": "read",
+                "status": "success",
+                "input": {"path": "a.ts"},
+                "output": "first",
+                "error": None,
+            },
+            {
+                "id": "c2",
+                "name": "grep",
+                "status": "failed",
+                "input": "needle",
+                "output": None,
+                "error": "boom",
+            },
+        ]
+        conn.execute(
+            "INSERT INTO opencode_subagents"
+            " (thread_id, child_session_id, agent, title, model, status, calls,"
+            "  started_at, ended_at, updated_at)"
+            " VALUES (?, 'ses_child', 'general', 'T', '', 'success', ?, ?, ?, ?)",
+            (thread_id, json.dumps(legacy_calls), now, now, now),
+        )
+        conn.execute(
+            "INSERT INTO opencode_subagents"
+            " (thread_id, child_session_id, agent, title, model, status, calls,"
+            "  started_at, ended_at, updated_at)"
+            " VALUES (?, 'ses_bad', 'general', 'T', '', 'success', '{bad', ?, ?, ?)",
+            (thread_id, now, now, now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    init_db(db)
+    init_db(db)
+
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT child_session_id, tool_call_id, name, status, input, output,"
+            " error, created_at FROM opencode_subagent_tool_calls"
+            " WHERE thread_id = ? ORDER BY id",
+            (thread_id,),
+        ).fetchall()
+        assert [row["tool_call_id"] for row in rows] == ["c1", "c2"]
+        assert rows[0]["child_session_id"] == "ses_child"
+        assert rows[0]["name"] == "read"
+        assert rows[0]["status"] == "success"
+        assert json.loads(rows[0]["input"]) == {"path": "a.ts"}
+        assert json.loads(rows[0]["output"]) == "first"
+        assert rows[0]["error"] is None
+        assert rows[0]["created_at"] == now
+        assert json.loads(rows[1]["input"]) == "needle"
+        assert json.loads(rows[1]["error"]) == "boom"
+        # Legacy column is preserved, not cleared.
+        legacy = conn.execute(
+            "SELECT calls FROM opencode_subagents"
+            " WHERE child_session_id = 'ses_child'"
+        ).fetchone()["calls"]
+        assert json.loads(legacy) == legacy_calls
     finally:
         conn.close()

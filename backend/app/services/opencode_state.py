@@ -340,52 +340,54 @@ def upsert_subagent(
 def upsert_subagent_tool(
     conn: sqlite3.Connection, thread_id: int, child_id: str, call: dict[str, Any]
 ) -> None:
-    """Merge one child tool call by id into the subagent's calls JSON list."""
-    row = conn.execute(
-        """
-        SELECT calls FROM opencode_subagents
-        WHERE thread_id = ? AND child_session_id = ?
-        """,
-        (thread_id, child_id),
-    ).fetchone()
-    if row is None:
-        return
-    calls = _loads(row["calls"])
-    if not isinstance(calls, list):
-        calls = []
+    """Insert or merge one child tool call in O(1) without rewriting a list.
+
+    The ``WHERE EXISTS`` guard keeps the old no-op behavior for an unknown
+    child session. Name/status only overwrite when supplied, and input/output/
+    error only overwrite when non-null, matching the previous merge semantics.
+    """
     call_id = call.get("id")
-    existing = next(
-        (
-            item
-            for item in calls
-            if isinstance(item, dict) and item.get("id") == call_id
-        ),
-        None,
-    )
-    if existing is None:
-        calls.append(
-            {
-                "id": call_id,
-                "name": call.get("name", "tool"),
-                "status": call.get("status", "running"),
-                "input": call.get("input"),
-                "output": call.get("output"),
-                "error": call.get("error"),
-            }
-        )
-    else:
-        existing["name"] = call.get("name", existing.get("name", "tool"))
-        existing["status"] = call.get("status", existing.get("status", "running"))
-        for key in ("input", "output", "error"):
-            if call.get(key) is not None:
-                existing[key] = call[key]
+    if call_id is None:
+        return
+    raw_name = call.get("name")
+    raw_status = call.get("status")
+    now = _utc_now()
     conn.execute(
         """
-        UPDATE opencode_subagents
-        SET calls = ?, updated_at = ?
-        WHERE thread_id = ? AND child_session_id = ?
+        INSERT INTO opencode_subagent_tool_calls
+            (thread_id, child_session_id, tool_call_id, name, status,
+             input, output, error, created_at, updated_at)
+        SELECT ?, ?, ?, COALESCE(?, 'tool'), COALESCE(?, 'running'), ?, ?, ?, ?, ?
+        WHERE EXISTS (
+            SELECT 1 FROM opencode_subagents
+            WHERE thread_id = ? AND child_session_id = ?
+        )
+        ON CONFLICT(thread_id, child_session_id, tool_call_id) DO UPDATE SET
+            name = CASE WHEN ? THEN excluded.name
+                        ELSE opencode_subagent_tool_calls.name END,
+            status = CASE WHEN ? THEN excluded.status
+                          ELSE opencode_subagent_tool_calls.status END,
+            input = COALESCE(excluded.input, opencode_subagent_tool_calls.input),
+            output = COALESCE(excluded.output, opencode_subagent_tool_calls.output),
+            error = COALESCE(excluded.error, opencode_subagent_tool_calls.error),
+            updated_at = excluded.updated_at
         """,
-        (json.dumps(calls), _utc_now(), thread_id, child_id),
+        (
+            thread_id,
+            child_id,
+            str(call_id),
+            raw_name,
+            raw_status,
+            _dumps(call.get("input")),
+            _dumps(call.get("output")),
+            _dumps(call.get("error")),
+            now,
+            now,
+            thread_id,
+            child_id,
+            raw_name is not None,
+            raw_status is not None,
+        ),
     )
     conn.commit()
 
@@ -413,15 +415,103 @@ def finish_subagent(
     conn.commit()
 
 
+def _legacy_calls(raw: Any) -> list[dict[str, Any]]:
+    """Parse the legacy ``opencode_subagents.calls`` JSON list defensively."""
+    calls = _loads(raw)
+    if not isinstance(calls, list):
+        return []
+    return [
+        item
+        for item in calls
+        if isinstance(item, dict) and item.get("id") is not None
+    ]
+
+
+def _insert_legacy_calls(
+    conn: sqlite3.Connection,
+    thread_id: int,
+    child_id: str,
+    calls: list[dict[str, Any]],
+    created_fallback: str,
+    updated_fallback: str,
+) -> None:
+    """Copy legacy JSON calls into normalized rows, preserving list order."""
+    for item in calls:
+        conn.execute(
+            """
+            INSERT INTO opencode_subagent_tool_calls
+                (thread_id, child_session_id, tool_call_id, name, status,
+                 input, output, error, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(thread_id, child_session_id, tool_call_id) DO NOTHING
+            """,
+            (
+                thread_id,
+                child_id,
+                str(item["id"]),
+                str(item.get("name") or "tool"),
+                str(item.get("status") or "running"),
+                _dumps(item.get("input")),
+                _dumps(item.get("output")),
+                _dumps(item.get("error")),
+                str(item.get("created_at") or created_fallback),
+                str(item.get("updated_at") or updated_fallback),
+            ),
+        )
+
+
+def _calls_by_child(
+    conn: sqlite3.Connection, thread_id: int
+) -> dict[str, list[dict[str, Any]]]:
+    rows = conn.execute(
+        """
+        SELECT child_session_id, tool_call_id, name, status, input, output, error
+        FROM opencode_subagent_tool_calls
+        WHERE thread_id = ?
+        ORDER BY created_at, id
+        """,
+        (thread_id,),
+    ).fetchall()
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(row["child_session_id"], []).append(
+            {
+                "id": row["tool_call_id"],
+                "name": row["name"],
+                "status": row["status"],
+                "input": _loads(row["input"]),
+                "output": _loads(row["output"]),
+                "error": _loads(row["error"]),
+            }
+        )
+    return grouped
+
+
 def list_subagents(conn: sqlite3.Connection, thread_id: int) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
         SELECT child_session_id, agent, title, model, status, calls,
-               started_at, ended_at
+               started_at, ended_at, updated_at
         FROM opencode_subagents WHERE thread_id = ? ORDER BY id
         """,
         (thread_id,),
     ).fetchall()
+    grouped = _calls_by_child(conn, thread_id)
+    backfilled = False
+    for row in rows:
+        child_id = row["child_session_id"]
+        if grouped.get(child_id):
+            continue
+        legacy = _legacy_calls(row["calls"])
+        if not legacy:
+            continue
+        fallback = str(row["started_at"] or row["updated_at"] or _utc_now())
+        updated = str(row["updated_at"] or fallback)
+        _insert_legacy_calls(conn, thread_id, child_id, legacy, fallback, updated)
+        backfilled = True
+    if backfilled:
+        conn.commit()
+        grouped = _calls_by_child(conn, thread_id)
     return [
         {
             "id": row["child_session_id"],
@@ -431,10 +521,85 @@ def list_subagents(conn: sqlite3.Connection, thread_id: int) -> list[dict[str, A
             "status": row["status"],
             "started_at": row["started_at"],
             "ended_at": row["ended_at"],
-            "calls": _loads(row["calls"]) or [],
+            "calls": grouped.get(row["child_session_id"], []),
         }
         for row in rows
     ]
+
+
+def _call_payload(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["tool_call_id"],
+        "name": row["name"],
+        "status": row["status"],
+        "input": _loads(row["input"]),
+        "output": _loads(row["output"]),
+        "error": _loads(row["error"]),
+    }
+
+
+def get_tool_call(
+    conn: sqlite3.Connection, thread_id: int, call_id: str
+) -> dict[str, Any] | None:
+    """Return one parent tool call with its full (untruncated) payload."""
+    row = conn.execute(
+        """
+        SELECT tool_call_id, name, status, input, output, error
+        FROM opencode_tool_calls
+        WHERE thread_id = ? AND tool_call_id = ?
+        """,
+        (thread_id, call_id),
+    ).fetchone()
+    return None if row is None else _call_payload(row)
+
+
+def get_subagent_tool_call(
+    conn: sqlite3.Connection, thread_id: int, child_id: str, call_id: str
+) -> dict[str, Any] | None:
+    """Return one child tool call with its full payload, or ``None``.
+
+    Falls back to the legacy JSON column only when the child has no
+    normalized rows (e.g. a fixture that inserted legacy data after init).
+    """
+    row = conn.execute(
+        """
+        SELECT tool_call_id, name, status, input, output, error
+        FROM opencode_subagent_tool_calls
+        WHERE thread_id = ? AND child_session_id = ? AND tool_call_id = ?
+        """,
+        (thread_id, child_id, call_id),
+    ).fetchone()
+    if row is not None:
+        return _call_payload(row)
+    normalized = conn.execute(
+        """
+        SELECT COUNT(*) FROM opencode_subagent_tool_calls
+        WHERE thread_id = ? AND child_session_id = ?
+        """,
+        (thread_id, child_id),
+    ).fetchone()[0]
+    if normalized:
+        return None
+    legacy = conn.execute(
+        """
+        SELECT calls FROM opencode_subagents
+        WHERE thread_id = ? AND child_session_id = ?
+        """,
+        (thread_id, child_id),
+    ).fetchone()
+    if legacy is None:
+        return None
+    for item in _legacy_calls(legacy["calls"]):
+        if str(item["id"]) == str(call_id):
+            return {
+                "id": str(item["id"]),
+                "name": str(item.get("name") or "tool"),
+                "status": str(item.get("status") or "running"),
+                "input": item.get("input"),
+                "output": item.get("output"),
+                "error": item.get("error"),
+            }
+    return None
 
 
 def mark_stale_subagents_interrupted(conn: sqlite3.Connection) -> None:

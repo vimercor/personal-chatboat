@@ -1,5 +1,6 @@
 """SQLite access: schema creation, default-agent seed, and the FastAPI dependency."""
 
+import json
 import re
 import sqlite3
 import threading
@@ -121,6 +122,24 @@ CREATE TABLE IF NOT EXISTS opencode_subagents (
     UNIQUE (thread_id, child_session_id)
 );
 
+-- Normalized child tool calls. Legacy rows kept their calls in
+-- opencode_subagents.calls JSON; that column stays for compatibility and is
+-- migrated into this table on init (and lazily when a fixture writes it).
+CREATE TABLE IF NOT EXISTS opencode_subagent_tool_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    child_session_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    status TEXT NOT NULL,
+    input TEXT,
+    output TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (thread_id, child_session_id, tool_call_id)
+);
+
 CREATE TABLE IF NOT EXISTS opencode_permissions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -176,6 +195,8 @@ CREATE INDEX IF NOT EXISTS idx_threads_agent ON threads(agent_id);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id);
 CREATE INDEX IF NOT EXISTS idx_tool_calls_thread ON opencode_tool_calls(thread_id);
 CREATE INDEX IF NOT EXISTS idx_subagents_thread ON opencode_subagents(thread_id);
+CREATE INDEX IF NOT EXISTS idx_subagent_tool_calls_thread
+    ON opencode_subagent_tool_calls(thread_id, child_session_id);
 CREATE INDEX IF NOT EXISTS idx_permissions_thread ON opencode_permissions(thread_id);
 CREATE INDEX IF NOT EXISTS idx_forms_thread ON opencode_forms(thread_id);
 CREATE INDEX IF NOT EXISTS idx_opencode_messages_thread ON opencode_messages(thread_id);
@@ -370,7 +391,78 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_threads_folder ON threads(folder_id)")
     _backfill_projects(conn)
     backfill_memory_keys(conn)
+    _backfill_subagent_tool_calls(conn)
     _rebuild_messages_fts_if_empty(conn)
+
+
+def _backfill_subagent_tool_calls(conn: sqlite3.Connection) -> None:
+    """Copy legacy ``opencode_subagents.calls`` JSON lists into normalized rows.
+
+    Idempotent: ``ON CONFLICT DO NOTHING`` preserves rows that already exist,
+    and children that already have normalized rows are skipped so the
+    normalized table stays authoritative. Malformed JSON is ignored rather
+    than failing startup; the legacy column is left untouched.
+    """
+    tables = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        )
+    }
+    if not {"opencode_subagents", "opencode_subagent_tool_calls"} <= tables:
+        return
+    rows = conn.execute(
+        """
+        SELECT s.thread_id, s.child_session_id, s.calls, s.started_at, s.updated_at
+        FROM opencode_subagents s
+        WHERE s.calls IS NOT NULL AND s.calls NOT IN ('', '[]')
+          AND NOT EXISTS (
+              SELECT 1 FROM opencode_subagent_tool_calls c
+              WHERE c.thread_id = s.thread_id
+                AND c.child_session_id = s.child_session_id
+          )
+        """
+    ).fetchall()
+    for row in rows:
+        try:
+            calls = json.loads(row["calls"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(calls, list):
+            continue
+        created_fallback = str(row["started_at"] or "")
+        updated_fallback = str(row["updated_at"] or created_fallback)
+        for item in calls:
+            if not isinstance(item, dict) or item.get("id") is None:
+                continue
+            created_at = item.get("created_at") or created_fallback
+            updated_at = item.get("updated_at") or updated_fallback
+            conn.execute(
+                """
+                INSERT INTO opencode_subagent_tool_calls
+                    (thread_id, child_session_id, tool_call_id, name, status,
+                     input, output, error, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(thread_id, child_session_id, tool_call_id)
+                DO NOTHING
+                """,
+                (
+                    row["thread_id"],
+                    row["child_session_id"],
+                    str(item["id"]),
+                    str(item.get("name") or "tool"),
+                    str(item.get("status") or "running"),
+                    _json_dumps_optional(item.get("input")),
+                    _json_dumps_optional(item.get("output")),
+                    _json_dumps_optional(item.get("error")),
+                    str(created_at),
+                    str(updated_at),
+                ),
+            )
+
+
+def _json_dumps_optional(value: object) -> str | None:
+    return None if value is None else json.dumps(value)
 
 
 def _backfill_projects(conn: sqlite3.Connection) -> None:

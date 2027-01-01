@@ -2,7 +2,7 @@
 
 import asyncio
 import sqlite3
-from typing import Annotated
+from typing import Annotated, Any
 
 import pydantic
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -28,6 +28,43 @@ Conn = Annotated[sqlite3.Connection, Depends(get_db)]
 # Remote metadata is a nice-to-have on thread load; a slow/hanging OpenCode
 # server must not hold the composer hostage to the long run timeout.
 _STATE_REMOTE_TIMEOUT_SECONDS = 5.0
+
+# Default state responses cap long string payloads so a thread with many large
+# tool outputs stays small. `?full=1` opts out; the per-call endpoint below
+# returns one untruncated payload on demand. Non-string payloads (dict/list
+# inputs, structured errors) are left unchanged.
+_STATE_PAYLOAD_CHARS = 2048
+_TRUNCATED_SUFFIX = "…"
+
+
+def _truncate_payload(value: Any) -> tuple[Any, bool]:
+    if not isinstance(value, str) or len(value) <= _STATE_PAYLOAD_CHARS:
+        return value, False
+    return value[: _STATE_PAYLOAD_CHARS - 1] + _TRUNCATED_SUFFIX, True
+
+
+def _bound_call(call: dict[str, Any]) -> dict[str, Any]:
+    bounded = dict(call)
+    truncated = False
+    for key in ("input", "output", "error"):
+        if key not in bounded:
+            continue
+        value, cut = _truncate_payload(bounded[key])
+        if cut:
+            bounded[key] = value
+            truncated = True
+    if truncated:
+        bounded["truncated"] = True
+    return bounded
+
+
+def _bound_subagents(subagents: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    bounded: list[dict[str, Any]] = []
+    for subagent in subagents:
+        item = dict(subagent)
+        item["calls"] = [_bound_call(call) for call in subagent.get("calls") or []]
+        bounded.append(item)
+    return bounded
 
 
 class ThreadRename(pydantic.BaseModel):
@@ -70,8 +107,15 @@ def get_messages(thread_id: int, conn: Conn) -> list[Message]:
 
 
 @router.get("/{thread_id}/opencode")
-async def get_opencode_state(thread_id: int, conn: Conn) -> dict:
-    """Persisted state plus the latest remote compaction for an OpenCode thread."""
+async def get_opencode_state(
+    thread_id: int, conn: Conn, full: bool = False
+) -> dict:
+    """Persisted state plus the latest remote compaction for an OpenCode thread.
+
+    String payloads in tool calls and subagent calls are truncated to
+    ``_STATE_PAYLOAD_CHARS`` (with ``truncated: true`` on affected calls) by
+    default; pass ``?full=1`` for untruncated payloads.
+    """
     mapping = opencode_threads_service.get_opencode_thread(conn, thread_id)
     if mapping is None:
         raise HTTPException(
@@ -114,9 +158,14 @@ async def get_opencode_state(thread_id: int, conn: Conn) -> dict:
         else None
     )
     context_compacted = bool(usage.get("compacted"))
+    tool_calls = opencode_state.list_tool_calls(conn, thread_id)
+    subagents = opencode_state.list_subagents(conn, thread_id)
+    if not full:
+        tool_calls = [_bound_call(call) for call in tool_calls]
+        subagents = _bound_subagents(subagents)
     return {
-        "tool_calls": opencode_state.list_tool_calls(conn, thread_id),
-        "subagents": opencode_state.list_subagents(conn, thread_id),
+        "tool_calls": tool_calls,
+        "subagents": subagents,
         "permissions": opencode_state.list_permissions(conn, thread_id),
         "forms": opencode_state.list_forms(conn, thread_id),
         "usage": opencode_state.get_usage(conn, thread_id),
@@ -124,6 +173,32 @@ async def get_opencode_state(thread_id: int, conn: Conn) -> dict:
         "contextTokens": context_tokens,
         "contextCompacted": context_compacted,
     }
+
+
+@router.get("/{thread_id}/opencode/call")
+def get_opencode_call_payload(
+    thread_id: int,
+    conn: Conn,
+    call_id: str,
+    child_session_id: str | None = None,
+) -> dict:
+    """Return one untruncated tool call payload for the state UI/tooling.
+
+    Omit ``child_session_id`` for a parent tool call; pass it for a subagent
+    child call. Returns 404 when the call does not exist.
+    """
+    if child_session_id:
+        call = opencode_state.get_subagent_tool_call(
+            conn, thread_id, child_session_id, call_id
+        )
+    else:
+        call = opencode_state.get_tool_call(conn, thread_id, call_id)
+    if call is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tool call not found.",
+        )
+    return call
 
 
 @router.delete("/{thread_id}", status_code=status.HTTP_204_NO_CONTENT)

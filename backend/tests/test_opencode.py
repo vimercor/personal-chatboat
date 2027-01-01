@@ -5080,3 +5080,451 @@ def test_tool_call_events_coalesce_redundant_writes(
         ("call_1", "success", {"command": "echo hi"}, "hi", None),
         ("call_2", "failed", {"path": "a"}, None, "boom"),
     ]
+
+
+def test_upsert_subagent_tool_uses_normalized_rows_not_calls_json(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    opencode_state.upsert_subagent(
+        conn, thread["id"], "ses_a", agent="general", title="A", model=""
+    )
+    opencode_state.upsert_subagent(
+        conn, thread["id"], "ses_b", agent="general", title="B", model=""
+    )
+    # A legacy sentinel that must never be rewritten by normalized upserts.
+    sentinel = json.dumps([{"id": "stale", "name": "old", "status": "running"}])
+    conn.execute(
+        "UPDATE opencode_subagents SET calls = ?"
+        " WHERE thread_id = ? AND child_session_id = 'ses_a'",
+        (sentinel, thread["id"]),
+    )
+    conn.commit()
+
+    for index in range(50):
+        opencode_state.upsert_subagent_tool(
+            conn,
+            thread["id"],
+            "ses_a",
+            {
+                "id": f"c{index}",
+                "name": "read",
+                "status": "success",
+                "input": {"path": f"{index}.ts"},
+                "output": f"out-{index}",
+            },
+        )
+    opencode_state.upsert_subagent_tool(
+        conn, thread["id"], "ses_b", {"id": "b1", "name": "grep", "status": "running"}
+    )
+    b_before = conn.execute(
+        "SELECT id, name, status, updated_at FROM opencode_subagent_tool_calls"
+        " WHERE thread_id = ? AND child_session_id = 'ses_b'",
+        (thread["id"],),
+    ).fetchone()
+
+    opencode_state.upsert_subagent_tool(
+        conn, thread["id"], "ses_a", {"id": "c0", "name": "read", "status": "failed"}
+    )
+
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM opencode_subagent_tool_calls WHERE thread_id = ?",
+            (thread["id"],),
+        ).fetchone()[0]
+        == 51
+    )
+    # The legacy JSON column was not rewritten per event.
+    stored = conn.execute(
+        "SELECT calls FROM opencode_subagents"
+        " WHERE thread_id = ? AND child_session_id = 'ses_a'",
+        (thread["id"],),
+    ).fetchone()["calls"]
+    assert stored == sentinel
+    # Another child's rows are untouched.
+    b_after = conn.execute(
+        "SELECT id, name, status, updated_at FROM opencode_subagent_tool_calls"
+        " WHERE thread_id = ? AND child_session_id = 'ses_b'",
+        (thread["id"],),
+    ).fetchone()
+    assert tuple(b_after) == tuple(b_before)
+
+    subagents = {
+        item["id"]: item for item in opencode_state.list_subagents(conn, thread["id"])
+    }
+    # Normalized rows are authoritative even though legacy calls is non-empty.
+    assert [call["id"] for call in subagents["ses_a"]["calls"]] == [
+        f"c{index}" for index in range(50)
+    ]
+    assert subagents["ses_a"]["calls"][0] == {
+        "id": "c0",
+        "name": "read",
+        "status": "failed",
+        "input": {"path": "0.ts"},
+        "output": "out-0",
+        "error": None,
+    }
+    assert subagents["ses_b"]["calls"] == [
+        {
+            "id": "b1",
+            "name": "grep",
+            "status": "running",
+            "input": None,
+            "output": None,
+            "error": None,
+        }
+    ]
+
+
+def test_upsert_subagent_tool_merges_fields_and_keeps_created_at(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    opencode_state.upsert_subagent(
+        conn, thread["id"], "ses_child", agent="general", title="T", model=""
+    )
+    opencode_state.upsert_subagent_tool(
+        conn,
+        thread["id"],
+        "ses_child",
+        {"id": "c1", "name": "read", "status": "running", "input": {"path": "a"}},
+    )
+    created = conn.execute(
+        "SELECT created_at FROM opencode_subagent_tool_calls"
+        " WHERE thread_id = ? AND tool_call_id = 'c1'",
+        (thread["id"],),
+    ).fetchone()["created_at"]
+
+    # Omitted name/status and null fields keep their prior values.
+    opencode_state.upsert_subagent_tool(
+        conn,
+        thread["id"],
+        "ses_child",
+        {"id": "c1", "status": "success", "output": "ok"},
+    )
+    opencode_state.upsert_subagent_tool(
+        conn,
+        thread["id"],
+        "ses_child",
+        {"id": "c1", "input": {"path": "b"}, "error": "warn"},
+    )
+    [subagent] = opencode_state.list_subagents(conn, thread["id"])
+    assert subagent["calls"] == [
+        {
+            "id": "c1",
+            "name": "read",
+            "status": "success",
+            "input": {"path": "b"},
+            "output": "ok",
+            "error": "warn",
+        }
+    ]
+    after_created = conn.execute(
+        "SELECT created_at FROM opencode_subagent_tool_calls"
+        " WHERE thread_id = ? AND tool_call_id = 'c1'",
+        (thread["id"],),
+    ).fetchone()["created_at"]
+    assert after_created == created
+
+
+def test_upsert_subagent_tool_ignores_unknown_child(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    opencode_state.upsert_subagent_tool(
+        conn, thread["id"], "ses_missing", {"id": "c1", "name": "read", "status": "running"}
+    )
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM opencode_subagent_tool_calls WHERE thread_id = ?",
+            (thread["id"],),
+        ).fetchone()[0]
+        == 0
+    )
+
+
+def test_list_subagents_lazily_backfills_legacy_calls_json(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    opencode_state.upsert_subagent(
+        conn, thread["id"], "ses_child", agent="general", title="T", model=""
+    )
+    legacy = [
+        {
+            "id": "c1",
+            "name": "read",
+            "status": "success",
+            "input": {"path": "a.ts"},
+            "output": "first",
+            "error": None,
+        },
+        {
+            "id": "c2",
+            "name": "grep",
+            "status": "failed",
+            "input": {"pattern": "x"},
+            "output": None,
+            "error": "boom",
+        },
+    ]
+    conn.execute(
+        "UPDATE opencode_subagents SET calls = ? WHERE thread_id = ?",
+        (json.dumps(legacy), thread["id"]),
+    )
+    conn.commit()
+
+    [subagent] = opencode_state.list_subagents(conn, thread["id"])
+    assert subagent["calls"] == legacy
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM opencode_subagent_tool_calls WHERE thread_id = ?",
+            (thread["id"],),
+        ).fetchone()[0]
+        == 2
+    )
+    # Second read is stable and does not duplicate rows.
+    assert opencode_state.list_subagents(conn, thread["id"])[0]["calls"] == legacy
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM opencode_subagent_tool_calls WHERE thread_id = ?",
+            (thread["id"],),
+        ).fetchone()[0]
+        == 2
+    )
+
+
+def test_list_subagents_prefers_normalized_rows_when_both_exist(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    opencode_state.upsert_subagent(
+        conn, thread["id"], "ses_child", agent="general", title="T", model=""
+    )
+    conn.execute(
+        "UPDATE opencode_subagents SET calls = ? WHERE thread_id = ?",
+        (json.dumps([{"id": "legacy", "name": "old", "status": "running"}]), thread["id"]),
+    )
+    conn.commit()
+    opencode_state.upsert_subagent_tool(
+        conn, thread["id"], "ses_child", {"id": "new", "name": "read", "status": "success"}
+    )
+    [subagent] = opencode_state.list_subagents(conn, thread["id"])
+    assert [call["id"] for call in subagent["calls"]] == ["new"]
+
+
+def test_subagent_tool_calls_survive_finish_and_cascade_on_thread_delete(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    opencode_state.upsert_subagent(
+        conn, thread["id"], "ses_child", agent="general", title="T", model=""
+    )
+    opencode_state.upsert_subagent_tool(
+        conn, thread["id"], "ses_child", {"id": "c1", "name": "read", "status": "success"}
+    )
+    opencode_state.finish_subagent(conn, thread["id"], "ses_child", "success")
+    [subagent] = opencode_state.list_subagents(conn, thread["id"])
+    assert subagent["status"] == "success"
+    assert [call["id"] for call in subagent["calls"]] == ["c1"]
+
+    response = client.delete(f"/api/threads/{thread['id']}")
+    assert response.status_code == 204
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM opencode_subagent_tool_calls WHERE thread_id = ?",
+            (thread["id"],),
+        ).fetchone()[0]
+        == 0
+    )
+
+
+def test_state_bounds_long_payloads_with_full_opt_out_and_call_endpoint(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    long_text = "x" * 5000
+    opencode_state.upsert_tool_call(
+        conn,
+        thread["id"],
+        "parent1",
+        "shell",
+        "success",
+        input={"command": "echo hi"},
+        output=long_text,
+    )
+    opencode_state.upsert_tool_call(
+        conn,
+        thread["id"],
+        "parent2",
+        "read",
+        "success",
+        input={"path": "a.ts"},
+        output="short",
+    )
+    opencode_state.upsert_tool_call(
+        conn,
+        thread["id"],
+        "parent3",
+        "shell",
+        "failed",
+        error="e" * 4000,
+    )
+    opencode_state.upsert_subagent(
+        conn, thread["id"], "ses_child", agent="general", title="T", model=""
+    )
+    opencode_state.upsert_subagent_tool(
+        conn,
+        thread["id"],
+        "ses_child",
+        {
+            "id": "c1",
+            "name": "read",
+            "status": "success",
+            "input": "i" * 3000,
+            "output": long_text,
+        },
+    )
+    opencode_state.upsert_subagent_tool(
+        conn,
+        thread["id"],
+        "ses_child",
+        {
+            "id": "c2",
+            "name": "grep",
+            "status": "success",
+            "input": {"pattern": "x"},
+            "output": "short",
+        },
+    )
+
+    state = client.get(f"/api/threads/{thread['id']}/opencode").json()
+    parent = {call["id"]: call for call in state["tool_calls"]}
+    assert parent["parent1"]["truncated"] is True
+    assert len(parent["parent1"]["output"]) == 2048
+    assert parent["parent1"]["output"].endswith("…")
+    assert parent["parent1"]["input"] == {"command": "echo hi"}
+    assert "truncated" not in parent["parent2"]
+    assert parent["parent2"]["output"] == "short"
+    assert parent["parent3"]["truncated"] is True
+    assert parent["parent3"]["error"].endswith("…")
+
+    [subagent] = state["subagents"]
+    child = {call["id"]: call for call in subagent["calls"]}
+    assert child["c1"]["truncated"] is True
+    assert len(child["c1"]["input"]) == 2048
+    assert len(child["c1"]["output"]) == 2048
+    assert "truncated" not in child["c2"]
+    assert child["c2"]["input"] == {"pattern": "x"}
+
+    full = client.get(f"/api/threads/{thread['id']}/opencode?full=1").json()
+    full_parent = {call["id"]: call for call in full["tool_calls"]}
+    assert full_parent["parent1"]["output"] == long_text
+    assert "truncated" not in full_parent["parent1"]
+    full_child = {call["id"]: call for call in full["subagents"][0]["calls"]}
+    assert full_child["c1"]["output"] == long_text
+    assert full_child["c1"]["input"] == "i" * 3000
+
+    parent_payload = client.get(
+        f"/api/threads/{thread['id']}/opencode/call",
+        params={"call_id": "parent1"},
+    ).json()
+    assert parent_payload == {
+        "id": "parent1",
+        "name": "shell",
+        "status": "success",
+        "input": {"command": "echo hi"},
+        "output": long_text,
+        "error": None,
+    }
+    child_payload = client.get(
+        f"/api/threads/{thread['id']}/opencode/call",
+        params={"call_id": "c1", "child_session_id": "ses_child"},
+    ).json()
+    assert child_payload["output"] == long_text
+    assert child_payload["input"] == "i" * 3000
+    assert child_payload["id"] == "c1"
+
+    missing = client.get(
+        f"/api/threads/{thread['id']}/opencode/call",
+        params={"call_id": "nope"},
+    )
+    assert missing.status_code == 404
+    missing_child = client.get(
+        f"/api/threads/{thread['id']}/opencode/call",
+        params={"call_id": "c1", "child_session_id": "ses_other"},
+    )
+    assert missing_child.status_code == 404
+
+
+def test_call_payload_endpoint_falls_back_to_legacy_child_calls(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    opencode_state.upsert_subagent(
+        conn, thread["id"], "ses_child", agent="general", title="T", model=""
+    )
+    conn.execute(
+        "UPDATE opencode_subagents SET calls = ? WHERE thread_id = ?",
+        (
+            json.dumps(
+                [{"id": "legacy", "name": "read", "status": "success", "output": "full"}]
+            ),
+            thread["id"],
+        ),
+    )
+    conn.commit()
+    payload = client.get(
+        f"/api/threads/{thread['id']}/opencode/call",
+        params={"call_id": "legacy", "child_session_id": "ses_child"},
+    ).json()
+    assert payload["output"] == "full"
+    assert payload["name"] == "read"
+
+
+def test_state_response_is_bounded_for_many_large_calls(
+    client: TestClient, conn: sqlite3.Connection, calls: dict
+) -> None:
+    thread = _create_thread(client)
+    payload = "z" * 10_000
+    for index in range(100):
+        opencode_state.upsert_tool_call(
+            conn,
+            thread["id"],
+            f"p{index}",
+            "shell",
+            "success",
+            input={"command": f"echo {index}"},
+            output=payload,
+        )
+    opencode_state.upsert_subagent(
+        conn, thread["id"], "ses_child", agent="general", title="T", model=""
+    )
+    for index in range(100):
+        opencode_state.upsert_subagent_tool(
+            conn,
+            thread["id"],
+            "ses_child",
+            {
+                "id": f"c{index}",
+                "name": "read",
+                "status": "success",
+                "output": payload,
+            },
+        )
+
+    default_response = client.get(f"/api/threads/{thread['id']}/opencode")
+    full_response = client.get(f"/api/threads/{thread['id']}/opencode?full=1")
+    default_bytes = len(default_response.content)
+    full_bytes = len(full_response.content)
+    assert full_bytes > 2_000_000
+    assert default_bytes < 600_000
+    assert default_bytes < full_bytes // 3
+    assert all(
+        len(call["output"]) <= 2048
+        for call in default_response.json()["tool_calls"]
+    )
+    assert all(
+        len(call["output"]) <= 2048
+        for call in default_response.json()["subagents"][0]["calls"]
+    )
