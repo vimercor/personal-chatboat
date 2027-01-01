@@ -27,7 +27,14 @@ import {
 import { getMessages } from '../api/threads'
 import { abortRun, followRunEvents, getThreadRun } from '../api/runs'
 import { mergeCompaction } from '../lib/compaction'
-import { closeRunning, endRun, startRun, upsertTool } from '../lib/subagentView'
+import {
+  closeRunning,
+  currentRunSubagents,
+  endRun,
+  hydrateSubagents,
+  startRun,
+  upsertTool,
+} from '../lib/subagentView'
 import type {
   ChatEvent,
   Compaction,
@@ -551,6 +558,9 @@ export function useChat(
             setToolCalls(state.tool_calls)
             setPermissions(state.permissions)
             setForms(state.forms ?? [])
+            setSubagents(
+              currentRunSubagents(hydrateSubagents(state.subagents ?? []), rows),
+            )
             setUsage(state.usage ?? null)
             setContextTokens(state.contextTokens ?? null)
             setContextCompacted(state.contextCompacted ?? false)

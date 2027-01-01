@@ -1,4 +1,4 @@
-import type { ChatEvent, SubagentRun, ToolCall } from '../types'
+import type { ChatEvent, Message, PersistedSubagent, SubagentRun, ToolCall } from '../types'
 
 /** The three live subagent events, narrowed to one member each. */
 export type StartEvent = Extract<ChatEvent, { type: 'SUBAGENT_START' }>
@@ -24,17 +24,60 @@ function callAgent(input: Record<string, unknown>): string {
 export function startRun(runs: SubagentRun[], event: StartEvent, now: number): SubagentRun[] {
   if (runs.some((run) => run.id === event.subagentId)) return runs
 
+  const parsed = event.startedAt ? Date.parse(event.startedAt) : Number.NaN
+  const startedAt = Number.isFinite(parsed) ? parsed : now
+
   return [
     ...runs,
     {
       id: event.subagentId,
       agent: event.agent || 'subagent',
       title: event.title,
+      ...(event.model ? { model: event.model } : {}),
       status: 'running',
-      startedAt: now,
+      startedAt,
       calls: [],
     },
   ]
+}
+
+/** Convert persisted subagent rows into the live view shape. */
+export function hydrateSubagents(persisted: PersistedSubagent[]): SubagentRun[] {
+  return persisted.map((item) => {
+    const started = Date.parse(item.started_at)
+    const ended = item.ended_at === null ? undefined : Date.parse(item.ended_at)
+    return {
+      id: item.id,
+      agent: item.agent || 'subagent',
+      title: item.title,
+      model: item.model,
+      status: item.status,
+      startedAt: Number.isFinite(started) ? started : Date.now(),
+      endedAt: ended === undefined || Number.isFinite(ended) ? ended : undefined,
+      calls: item.calls ?? [],
+    }
+  })
+}
+
+/**
+ * Keep only the latest turn's subagents: runs started after the last user
+ * message. Rows without a usable timestamp cannot be placed in an older turn,
+ * so they stay visible rather than disappearing.
+ */
+export function currentRunSubagents(
+  subagents: SubagentRun[],
+  messages: Message[],
+): SubagentRun[] {
+  let lastUser: Message | undefined
+  for (const message of messages) {
+    if (message.role === 'user') lastUser = message
+  }
+  if (!lastUser) return []
+  const cutoff = Date.parse(lastUser.created_at)
+  if (Number.isNaN(cutoff)) return subagents
+  return subagents.filter(
+    (run) => !Number.isFinite(run.startedAt) || run.startedAt > cutoff,
+  )
 }
 
 /**

@@ -86,10 +86,24 @@ export interface SubagentRun {
   id: string
   agent: string
   title: string
+  /** Model the child session runs on, when the runtime reports one. */
+  model?: string
   status: SubagentStatus
   /** Epoch milliseconds, for the elapsed counter. */
   startedAt: number
   endedAt?: number
+  calls: ToolCall[]
+}
+
+/** A subagent row as persisted by the backend and returned in thread state. */
+export interface PersistedSubagent {
+  id: string
+  agent: string
+  title: string
+  model: string
+  status: SubagentStatus
+  started_at: string
+  ended_at: string | null
   calls: ToolCall[]
 }
 
@@ -203,7 +217,14 @@ type ChatEventPayload =
       output?: unknown
       error?: unknown
     }
-  | { type: 'SUBAGENT_START'; subagentId: string; agent: string; title: string }
+  | {
+      type: 'SUBAGENT_START'
+      subagentId: string
+      agent: string
+      title: string
+      model?: string
+      startedAt?: string
+    }
   | {
       type: 'SUBAGENT_TOOL'
       subagentId: string

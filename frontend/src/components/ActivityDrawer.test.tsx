@@ -115,45 +115,47 @@ const subagent: SubagentRun = {
   id: 'ses_c',
   agent: 'general',
   title: 'List valid model IDs',
+  model: 'opencode/deepseek',
   status: 'running',
   startedAt: Date.now() - 42_000,
   calls: [{ id: 'c1', name: 'grep', status: 'success' }],
 }
 
 describe('ActivityDrawer subagents', () => {
-  it('test_drawer_renders_for_subagents_without_any_tool_calls', () => {
-    render(<ActivityDrawer calls={[]} subagents={[subagent]} />)
-    expect(screen.getByRole('button', { name: /activity/i })).toBeTruthy()
+  it('test_subagents_render_outside_the_collapsed_tool_drawer', () => {
+    render(<ActivityDrawer calls={calls} subagents={[subagent]} />)
+
+    // The subagent list is visible without expanding the tool drawer.
+    expect(screen.getByText('general · List valid model IDs')).toBeTruthy()
+    expect(screen.getByText('opencode/deepseek')).toBeTruthy()
+    expect(screen.getByText(/running · 0:4[0-9]/)).toBeTruthy()
+
+    const button = screen.getByRole('button', { name: /activity/i })
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    expect(document.getElementById('activity-panel')).toBeNull()
+    // The summary bar no longer counts subagents.
+    expect(button.textContent).toContain('2 tool calls')
+    expect(button.textContent).not.toMatch(/subagent/i)
   })
 
-  it('test_summary_counts_subagents', async () => {
+  it('test_expanding_drawer_lists_only_non_subagent_calls', async () => {
     const user = userEvent.setup()
     render(<ActivityDrawer calls={calls} subagents={[subagent]} />)
-    const button = screen.getByRole('button', { name: /activity/i })
-    expect(button.textContent).toContain('1 subagent')
-    expect(button.textContent).toContain('2 tool calls')
 
-    await user.click(button)
-    expect(screen.getByText(/general · List valid model IDs · running · 0:4/)).toBeTruthy()
-    expect(screen.getByText('grep · success')).toBeTruthy()
-  })
-
-  it('test_card_falls_back_to_placeholder_when_session_metadata_is_missing', async () => {
-    const user = userEvent.setup()
-    render(
-      <ActivityDrawer
-        calls={[]}
-        subagents={[{ ...subagent, agent: 'subagent', title: '' }]}
-      />,
-    )
     await user.click(screen.getByRole('button', { name: /activity/i }))
-    // Scoped to the panel: the summary bar also says "1 subagent · running".
     const panel = document.getElementById('activity-panel') as HTMLElement
-    expect(within(panel).getByText(/subagent · running/)).toBeTruthy()
-    expect(screen.queryByText(/undefined/)).toBeNull()
+    expect(within(panel).getByText('read · success')).toBeTruthy()
+    expect(within(panel).queryByText('general · List valid model IDs')).toBeNull()
+    expect(within(panel).queryByText('grep · success')).toBeNull()
   })
 
-  it('test_matched_task_call_is_hidden_behind_its_card', async () => {
+  it('test_subagents_without_calls_render_without_an_activity_button', () => {
+    render(<ActivityDrawer calls={[]} subagents={[subagent]} />)
+    expect(screen.getByText('general · List valid model IDs')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /activity/i })).toBeNull()
+  })
+
+  it('test_matched_task_call_is_hidden_and_not_counted', async () => {
     const user = userEvent.setup()
     render(
       <ActivityDrawer
@@ -164,13 +166,20 @@ describe('ActivityDrawer subagents', () => {
             status: 'running',
             input: { subagent_type: 'general', description: 'List valid model IDs' },
           },
+          { id: 't2', name: 'read', status: 'success' },
         ]}
         subagents={[subagent]}
       />,
     )
-    await user.click(screen.getByRole('button', { name: /activity/i }))
-    expect(screen.queryByText(/task · running/)).toBeNull()
-    expect(screen.getByText(/general · List valid model IDs/)).toBeTruthy()
+    const button = screen.getByRole('button', { name: /activity/i })
+    expect(button.textContent).toContain('1 tool call')
+    expect(button.textContent).not.toContain('2 tool calls')
+
+    await user.click(button)
+    const panel = document.getElementById('activity-panel') as HTMLElement
+    expect(within(panel).queryByText(/task · running/)).toBeNull()
+    expect(within(panel).getByText(/read · success/)).toBeTruthy()
+    expect(screen.getByText('general · List valid model IDs')).toBeTruthy()
   })
 
   it('test_unmatched_task_call_renders_a_label_not_raw_json', async () => {
@@ -201,27 +210,5 @@ describe('ActivityDrawer subagents', () => {
     expect(screen.getByRole('status').textContent).toBe(
       'Started general subagent: List valid model IDs',
     )
-  })
-
-  it('test_reduced_motion_shows_a_static_start_time_not_a_frozen_zero', async () => {
-    Object.defineProperty(window, 'matchMedia', {
-      configurable: true,
-      value: vi.fn(() => ({ matches: true })),
-    })
-    try {
-      const user = userEvent.setup()
-      render(<ActivityDrawer calls={[]} subagents={[subagent]} />)
-      await user.click(screen.getByRole('button', { name: /activity/i }))
-      const panel = document.getElementById('activity-panel') as HTMLElement
-      const card = within(panel).getByText(/general · List valid model IDs · running · /)
-      const start = new Date(subagent.startedAt).toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-      expect(card.textContent).toContain(start)
-      expect(card.textContent).not.toContain('0:00')
-    } finally {
-      delete (window as { matchMedia?: unknown }).matchMedia
-    }
   })
 })

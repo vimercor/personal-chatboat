@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
   startRun,
   upsertTool,
@@ -7,8 +7,10 @@ import {
   matchedCallIds,
   subagentLabel,
   formatElapsed,
+  hydrateSubagents,
+  currentRunSubagents,
 } from './subagentView'
-import type { SubagentRun, ToolCall } from '../types'
+import type { Message, PersistedSubagent, SubagentRun, ToolCall } from '../types'
 
 const start = {
   type: 'SUBAGENT_START' as const,
@@ -187,5 +189,100 @@ describe('subagentView', () => {
     expect(formatElapsed(0, 42_000)).toBe('0:42')
     expect(formatElapsed(0, 61_000)).toBe('1:01')
     expect(formatElapsed(5_000, 1_000)).toBe('0:00')
+  })
+
+  it('test_start_uses_event_started_at_and_model_when_present', () => {
+    const startedAt = '2026-01-01T00:00:05.000Z'
+    const runs = startRun(
+      [],
+      { ...start, model: 'opencode/deepseek', startedAt },
+      9_999,
+    )
+    expect(runs).toEqual([
+      run({ startedAt: Date.parse(startedAt), model: 'opencode/deepseek' }),
+    ])
+
+    const bad = startRun([], { ...start, startedAt: 'not-a-date' }, 9_999)
+    expect(bad[0].startedAt).toBe(9_999)
+  })
+
+  it('test_hydrate_subagents_converts_iso_times_and_preserves_calls', () => {
+    const calls: ToolCall[] = [
+      { id: 'c1', name: 'read', status: 'success', input: { path: 'a' }, output: 'ok' },
+    ]
+    const persisted: PersistedSubagent = {
+      id: 'ses_p',
+      agent: 'librarian',
+      title: 'Research',
+      model: 'opencode/deepseek',
+      status: 'success',
+      started_at: '2026-01-01T00:00:05.000Z',
+      ended_at: '2026-01-01T00:00:09.000Z',
+      calls,
+    }
+    expect(hydrateSubagents([persisted])).toEqual([
+      {
+        id: 'ses_p',
+        agent: 'librarian',
+        title: 'Research',
+        model: 'opencode/deepseek',
+        status: 'success',
+        startedAt: Date.parse(persisted.started_at),
+        endedAt: Date.parse(persisted.ended_at as string),
+        calls,
+      },
+    ])
+
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(123_456)
+    try {
+      const hydrated = hydrateSubagents([
+        { ...persisted, started_at: 'invalid', ended_at: null, status: 'running' },
+      ])
+      expect(hydrated[0].startedAt).toBe(123_456)
+      expect(hydrated[0].endedAt).toBeUndefined()
+      expect(hydrated[0].calls).toEqual(calls)
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('test_current_run_subagents_keeps_only_the_latest_turn', () => {
+    const message = (partial: Partial<Message>): Message => ({
+      id: 1,
+      thread_id: 1,
+      role: 'user',
+      content: 'hi',
+      status: 'complete',
+      created_at: '2026-01-01T00:00:00.000Z',
+      ...partial,
+    })
+    const oldTurn = Date.parse('2026-01-01T00:00:30.000Z')
+    const cutoff = Date.parse('2026-01-01T00:01:00.000Z')
+    const runs = [
+      run({ id: 'old', startedAt: oldTurn }),
+      run({ id: 'exact', startedAt: cutoff }),
+      run({ id: 'current', startedAt: cutoff + 1_000 }),
+      run({ id: 'bad', startedAt: Number.NaN }),
+    ]
+    const messages = [
+      message({ id: 1, role: 'user', created_at: '2026-01-01T00:00:00.000Z' }),
+      message({ id: 2, role: 'assistant', created_at: '2026-01-01T00:00:05.000Z' }),
+      message({ id: 3, role: 'user', created_at: '2026-01-01T00:01:00.000Z' }),
+      message({ id: 4, role: 'assistant', created_at: '2026-01-01T00:01:05.000Z' }),
+    ]
+    expect(currentRunSubagents(runs, messages).map((item) => item.id)).toEqual([
+      'current',
+      'bad',
+    ])
+
+    // Without any user row there is no current turn to show.
+    expect(currentRunSubagents(runs, [])).toEqual([])
+
+    // A missing/invalid user timestamp cannot filter anything out.
+    expect(
+      currentRunSubagents(runs, [message({ role: 'user', created_at: 'not-a-date' })]).map(
+        (item) => item.id,
+      ),
+    ).toEqual(['old', 'exact', 'current', 'bad'])
   })
 })

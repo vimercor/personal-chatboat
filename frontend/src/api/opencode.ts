@@ -6,6 +6,7 @@ import type {
   FormRequest,
   PermissionDecision,
   PermissionRequest,
+  PersistedSubagent,
   Thread,
   ToolCall,
   Usage,
@@ -101,6 +102,7 @@ export interface OpenCodeState {
   tool_calls: ToolCall[]
   permissions: PermissionRequest[]
   forms: FormRequest[]
+  subagents?: PersistedSubagent[]
   usage?: Usage | null
   compaction?: Compaction | null
   /** Context tokens occupied by the latest assistant message, if known. */

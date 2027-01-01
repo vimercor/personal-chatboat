@@ -1,0 +1,154 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { render, screen, cleanup, within, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { SubagentList } from './SubagentList'
+import type { SubagentRun } from '../types'
+
+const running: SubagentRun = {
+  id: 'ses_r',
+  agent: 'general',
+  title: 'List valid model IDs',
+  model: 'opencode/deepseek',
+  status: 'running',
+  startedAt: Date.now() - 42_000,
+  calls: [
+    {
+      id: 'c1',
+      name: 'grep',
+      status: 'success',
+      input: { pattern: 'x' },
+      output: 'match',
+    },
+    {
+      id: 'c2',
+      name: 'edit',
+      status: 'failed',
+      error: 'boom',
+    },
+  ],
+}
+
+const done: SubagentRun = {
+  id: 'ses_d',
+  agent: 'librarian',
+  title: 'Research docs',
+  model: 'openai/gpt-4o-mini',
+  status: 'success',
+  startedAt: 1_000,
+  endedAt: 66_000,
+  calls: [],
+}
+
+const failed: SubagentRun = {
+  id: 'ses_f',
+  agent: 'oracle',
+  title: 'Review diff',
+  status: 'failed',
+  startedAt: 1_000,
+  endedAt: 5_000,
+  calls: [],
+}
+
+const interrupted: SubagentRun = {
+  id: 'ses_i',
+  agent: 'general',
+  title: 'Interrupted task',
+  status: 'interrupted',
+  startedAt: 1_000,
+  endedAt: 9_000,
+  calls: [],
+}
+
+beforeEach(cleanup)
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('SubagentList', () => {
+  it('test_empty_list_renders_nothing', () => {
+    const { container } = render(<SubagentList subagents={[]} />)
+    expect(container.firstChild).toBeNull()
+  })
+
+  it('test_running_card_shows_static_indicator_model_status_and_elapsed', () => {
+    const { container } = render(<SubagentList subagents={[running]} />)
+
+    expect(screen.getByText('general · List valid model IDs')).toBeTruthy()
+    expect(screen.getByText('opencode/deepseek')).toBeTruthy()
+    expect(screen.getByText(/running · 0:4[0-9]/)).toBeTruthy()
+    // The user asked for a static indicator: no spinning animation anywhere.
+    expect(container.querySelector('.animate-spin')).toBeNull()
+  })
+
+  it('test_ended_cards_show_glyph_status_label_and_duration', () => {
+    render(<SubagentList subagents={[done, failed, interrupted]} />)
+
+    expect(screen.getAllByRole('listitem')).toHaveLength(3)
+
+    const doneCard = screen.getByText('librarian · Research docs').closest('li') as HTMLElement
+    expect(within(doneCard).getByText('✓')).toBeTruthy()
+    expect(within(doneCard).getByText(/done · 1:05/)).toBeTruthy()
+
+    const failedCard = screen.getByText('oracle · Review diff').closest('li') as HTMLElement
+    expect(within(failedCard).getByText('✕')).toBeTruthy()
+    expect(within(failedCard).getByText(/failed · 0:04/)).toBeTruthy()
+
+    const interruptedCard = screen
+      .getByText('general · Interrupted task')
+      .closest('li') as HTMLElement
+    expect(within(interruptedCard).getByText('—')).toBeTruthy()
+    expect(within(interruptedCard).getByText(/interrupted · 0:08/)).toBeTruthy()
+  })
+
+  it('test_expanding_a_card_shows_nested_tool_calls_and_payloads', async () => {
+    const user = userEvent.setup()
+    render(<SubagentList subagents={[running]} />)
+
+    const card = screen
+      .getByText('general · List valid model IDs')
+      .closest('details') as HTMLElement
+    await user.click(screen.getByText('general · List valid model IDs'))
+
+    expect(within(card).getByText('grep · success')).toBeTruthy()
+    expect(within(card).getByText('edit · failed')).toBeTruthy()
+
+    await user.click(within(card).getByText('grep · success'))
+    expect(within(card).getByText('match')).toBeTruthy()
+    expect(within(card).getByText(/"pattern": "x"/)).toBeTruthy()
+
+    await user.click(within(card).getByText('edit · failed'))
+    expect(within(card).getByText('boom')).toBeTruthy()
+  })
+
+  it('test_running_elapsed_updates_each_second', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:10.000Z'))
+    render(
+      <SubagentList
+        subagents={[
+          {
+            ...running,
+            startedAt: Date.parse('2026-01-01T00:00:05.000Z'),
+          },
+        ]}
+      />,
+    )
+    expect(screen.getByText(/running · 0:05/)).toBeTruthy()
+
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(screen.getByText(/running · 0:06/)).toBeTruthy()
+
+    act(() => {
+      vi.advanceTimersByTime(3_000)
+    })
+    expect(screen.getByText(/running · 0:09/)).toBeTruthy()
+  })
+
+  it('test_missing_agent_and_title_fall_back_to_placeholder', () => {
+    render(<SubagentList subagents={[{ ...running, agent: '', title: '' }]} />)
+    expect(screen.getByText('subagent')).toBeTruthy()
+    expect(screen.queryByText(/undefined/)).toBeNull()
+  })
+})

@@ -898,6 +898,123 @@ describe('useChat', () => {
     expect(result.current.subagents).toEqual([])
   })
 
+  it('test_load_hydrates_latest_turn_subagents_from_state', async () => {
+    vi.mocked(getMessages).mockResolvedValue([
+      msg({ id: 1, role: 'user', content: 'old', created_at: '2026-01-01T00:00:00.000Z' }),
+      msg({ id: 2, role: 'assistant', content: 'old reply', created_at: '2026-01-01T00:00:05.000Z' }),
+      msg({ id: 3, role: 'user', content: 'new', created_at: '2026-01-01T00:01:00.000Z' }),
+      msg({ id: 4, role: 'assistant', content: 'new reply', created_at: '2026-01-01T00:01:05.000Z' }),
+    ])
+    vi.mocked(getOpenCodeState).mockResolvedValue({
+      tool_calls: [],
+      permissions: [],
+      forms: [],
+      subagents: [
+        {
+          id: 'ses_old',
+          agent: 'old-agent',
+          title: 'Old task',
+          model: 'm',
+          status: 'success',
+          started_at: '2026-01-01T00:00:02.000Z',
+          ended_at: '2026-01-01T00:00:03.000Z',
+          calls: [],
+        },
+        {
+          id: 'ses_new',
+          agent: 'general',
+          title: 'Fresh task',
+          model: 'opencode/deepseek',
+          status: 'running',
+          started_at: '2026-01-01T00:01:02.000Z',
+          ended_at: null,
+          calls: [{ id: 'c1', name: 'read', status: 'success', output: 'ok' }],
+        },
+      ],
+    })
+
+    const { result } = renderHook(() => useChat(1, 'opencode'))
+    await waitFor(() => expect(result.current.subagents).toHaveLength(1))
+    expect(result.current.subagents[0]).toEqual({
+      id: 'ses_new',
+      agent: 'general',
+      title: 'Fresh task',
+      model: 'opencode/deepseek',
+      status: 'running',
+      startedAt: Date.parse('2026-01-01T00:01:02.000Z'),
+      endedAt: undefined,
+      calls: [{ id: 'c1', name: 'read', status: 'success', output: 'ok' }],
+    })
+  })
+
+  it('test_thread_switch_resets_subagents', async () => {
+    vi.mocked(getMessages).mockResolvedValue([
+      msg({ id: 1, role: 'user', content: 'hi', created_at: '2026-01-01T00:00:00.000Z' }),
+    ])
+    vi.mocked(getOpenCodeState).mockImplementation(async (tid: number) => ({
+      tool_calls: [],
+      permissions: [],
+      forms: [],
+      subagents:
+        tid === 1
+          ? [
+              {
+                id: 'ses_1',
+                agent: 'general',
+                title: 'Task',
+                model: '',
+                status: 'running',
+                started_at: '2026-01-01T00:00:01.000Z',
+                ended_at: null,
+                calls: [],
+              },
+            ]
+          : [],
+    }))
+
+    const { result, rerender } = renderHook(
+      ({ tid }: { tid: number }) => useChat(tid, 'opencode'),
+      { initialProps: { tid: 1 } },
+    )
+    await waitFor(() => expect(result.current.subagents).toHaveLength(1))
+
+    rerender({ tid: 2 })
+    await waitFor(() => expect(getOpenCodeState).toHaveBeenCalledWith(2))
+    await waitFor(() => expect(result.current.subagents).toEqual([]))
+  })
+
+  it('test_subagent_start_event_preserves_model_and_started_at', async () => {
+    const startedAt = '2026-01-01T00:00:05.000Z'
+    vi.mocked(streamChat).mockImplementation(() =>
+      gen([
+        { type: 'RUN_STARTED', runId: 'r1' },
+        {
+          type: 'SUBAGENT_START',
+          subagentId: 'ses_c',
+          agent: 'librarian',
+          title: 'Research',
+          model: 'opencode/deepseek',
+          startedAt,
+        },
+        { type: 'RUN_FINISHED', runId: 'r1' },
+      ]),
+    )
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    await act(async () => {
+      await result.current.send('hi there')
+    })
+
+    expect(result.current.subagents).toEqual([
+      expect.objectContaining({
+        id: 'ses_c',
+        model: 'opencode/deepseek',
+        startedAt: Date.parse(startedAt),
+      }),
+    ])
+  })
+
   it('thread switch detaches the subscription without aborting the server run', async () => {
     let signal!: AbortSignal
     vi.mocked(streamChat).mockImplementation((_tid, _text, s) => {
