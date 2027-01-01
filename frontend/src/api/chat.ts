@@ -27,6 +27,7 @@ const KNOWN_EVENTS = new Set([
   'COMPACTION_FAILED',
   'RUN_FINISHED',
   'RUN_ERROR',
+  'RUN_TRUNCATED',
 ])
 
 /**

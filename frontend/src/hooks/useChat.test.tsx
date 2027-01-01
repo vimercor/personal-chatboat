@@ -1134,6 +1134,64 @@ describe('useChat', () => {
     expect(result.current.messages.map((m) => m.content)).toEqual(['first block', 'second'])
   })
 
+  it('RUN_TRUNCATED mid-replay reloads rows and still applies live events', async () => {
+    const reloadedRows = [
+      msg({ id: 11, role: 'user', content: 'hi there' }),
+      msg({ id: 12, content: 'Hello from db', status: 'streaming' }),
+    ]
+    const completedRows = [
+      msg({ id: 11, role: 'user', content: 'hi there' }),
+      msg({ id: 12, content: 'Hello from db!', status: 'complete' }),
+    ]
+    vi.mocked(getMessages)
+      .mockResolvedValueOnce(STREAMING_ROWS) // mount load
+      .mockResolvedValueOnce(reloadedRows) // RUN_TRUNCATED reload
+      .mockResolvedValueOnce(completedRows) // finalize reload
+    vi.mocked(getThreadRun).mockResolvedValueOnce(activeRun())
+    const manual = manualGen()
+    vi.mocked(followRunEvents).mockReturnValue(manual.stream)
+
+    const { result } = renderHook(() => useChat(1))
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+    expect(result.current.messages[1]).toMatchObject({ id: 12, content: '' })
+
+    await act(async () => {
+      manual.push({ type: 'RUN_STARTED', runId: 'r1' })
+      manual.push({ type: 'TEXT_MESSAGE_START', messageId: 12 })
+      manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 12, delta: 'Hello' })
+    })
+    expect(result.current.messages[1]).toMatchObject({
+      content: 'Hello',
+      status: 'streaming',
+    })
+
+    await act(async () => {
+      manual.push({ type: 'RUN_TRUNCATED', seq: 4 })
+    })
+    await waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2))
+    expect(result.current.messages[1]).toMatchObject({
+      id: 12,
+      content: 'Hello from db',
+      status: 'streaming',
+    })
+    expect(result.current.error).toBeNull()
+
+    await act(async () => {
+      manual.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: 12, delta: '!' })
+      manual.push({ type: 'TEXT_MESSAGE_END', messageId: 12 })
+      manual.push({ type: 'RUN_FINISHED', runId: 'r1' })
+      manual.finish()
+    })
+    await waitFor(() => expect(result.current.isStreaming).toBe(false))
+    expect(result.current.error).toBeNull()
+    expect(result.current.messages).toHaveLength(2)
+    expect(result.current.messages[1]).toMatchObject({
+      id: 12,
+      content: 'Hello from db!',
+      status: 'complete',
+    })
+  })
+
   it('a failed follow of an active run waits for Retry before reattaching', async () => {
     vi.mocked(getMessages).mockResolvedValue(STREAMING_ROWS)
     vi.mocked(getThreadRun).mockResolvedValue(activeRun())

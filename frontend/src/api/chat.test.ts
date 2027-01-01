@@ -175,6 +175,13 @@ describe('SSE ids', () => {
     expect(ev).not.toHaveProperty('id')
   })
 
+  it('parses RUN_TRUNCATED with its seq', () => {
+    expect(parseSSEBlock('id: 4\nevent: RUN_TRUNCATED\ndata: {}')).toStrictEqual({
+      type: 'RUN_TRUNCATED',
+      seq: 4,
+    })
+  })
+
   it('adds seq to RUN_ERROR events', () => {
     expect(parseSSEBlock('id: 3\nevent: RUN_ERROR\ndata: {"message":"boom"}')).toStrictEqual({
       type: 'RUN_ERROR',

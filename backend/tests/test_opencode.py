@@ -5666,6 +5666,66 @@ def test_call_payload_endpoint_falls_back_to_legacy_child_calls(
     assert payload["name"] == "read"
 
 
+def test_stream_run_fails_cleanly_when_event_bus_subscriber_overflows(
+    client: TestClient,
+    conn: sqlite3.Connection,
+    calls: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services import opencode_bus
+
+    thread = _create_thread(client)
+    monkeypatch.setattr(opencode_bus, "MAX_SUBSCRIBER_EVENTS", 1)
+    monkeypatch.setattr(opencode_bus, "MAX_SUBSCRIBER_BYTES", 1_000_000)
+    queue = _install_bus_stream(monkeypatch)
+
+    async def scenario() -> list[dict]:
+        stream = opencode_chat.stream_run(conn, thread["id"], "hello")
+        events = [await anext(stream)]
+        assert events[0]["type"] == "RUN_STARTED"
+
+        pending = asyncio.create_task(anext(stream))
+        bus = opencode_bus._bus()
+        for _ in range(100):
+            if bus._subscribers:
+                break
+            await asyncio.sleep(0)
+        assert bus._subscribers
+
+        data = {
+            "sessionID": "ses_test",
+            "assistantMessageID": "msg_1",
+            "ordinal": 0,
+        }
+        for index in range(10):
+            queue.put_nowait(
+                {
+                    "type": "session.text.delta",
+                    "data": {**data, "delta": str(index)},
+                }
+            )
+        queue.put_nowait({"type": "session.execution.succeeded", "data": data})
+        for _ in range(10):
+            await asyncio.sleep(0)
+
+        events.append(await asyncio.wait_for(pending, timeout=2))
+        while True:
+            try:
+                events.append(await asyncio.wait_for(anext(stream), timeout=2))
+            except StopAsyncIteration:
+                break
+        return events
+
+    events = asyncio.run(scenario())
+    assert events[-1]["type"] == "RUN_ERROR"
+    assert "overflow" in events[-1]["message"].lower()
+    row = conn.execute(
+        "SELECT status FROM messages WHERE thread_id = ? AND role = 'assistant'",
+        (thread["id"],),
+    ).fetchone()
+    assert row["status"] == "failed"
+
+
 def test_state_response_is_bounded_for_many_large_calls(
     client: TestClient, conn: sqlite3.Connection, calls: dict
 ) -> None:

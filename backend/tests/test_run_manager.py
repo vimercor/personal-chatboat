@@ -313,6 +313,139 @@ def test_forget_thread_drops_all_runs_for_that_thread():
     asyncio.run(scenario())
 
 
+def test_event_buffer_caps_entries_keeps_terminal_and_marks_truncated(monkeypatch):
+    monkeypatch.setattr(run_manager, "RUN_EVENT_MAX_ENTRIES", 3)
+    monkeypatch.setattr(run_manager, "RUN_EVENT_MAX_BYTES", 1_000_000)
+
+    async def scenario():
+        async def stream(run_id):
+            yield {"type": "RUN_STARTED", "runId": run_id}
+            for delta in ("a", "b", "c", "d", "e"):
+                yield {"type": "TEXT_MESSAGE_CONTENT", "delta": delta}
+            yield {"type": "RUN_FINISHED", "runId": run_id}
+
+        run = await _start(stream)
+        events = await _collect(run.run_id)
+
+        assert [event["seq"] for event in run.events] == [1, 2, 3, 7]
+        assert run.events[-1]["type"] == "RUN_FINISHED"
+        assert run.truncated is True
+        assert run.truncated_seq == 4
+        assert run.status == "finished"
+        assert len(run.events) <= run_manager.RUN_EVENT_MAX_ENTRIES + 1
+
+        assert [event["type"] for event in events] == [
+            "RUN_STARTED",
+            "TEXT_MESSAGE_CONTENT",
+            "TEXT_MESSAGE_CONTENT",
+            "RUN_TRUNCATED",
+            "RUN_FINISHED",
+        ]
+        assert [event["seq"] for event in events] == [1, 2, 3, 4, 7]
+        assert events[3] == {"type": "RUN_TRUNCATED", "seq": 4}
+
+    asyncio.run(scenario())
+
+
+def test_subscribe_after_truncation_boundary_has_no_marker(monkeypatch):
+    monkeypatch.setattr(run_manager, "RUN_EVENT_MAX_ENTRIES", 2)
+    monkeypatch.setattr(run_manager, "RUN_EVENT_MAX_BYTES", 1_000_000)
+
+    async def scenario():
+        async def stream(run_id):
+            yield {"type": "RUN_STARTED"}
+            for _ in range(5):
+                yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "x"}
+            yield {"type": "RUN_FINISHED"}
+
+        run = await _start(stream)
+        await _collect(run.run_id)
+        assert run.truncated_seq == 3
+
+        for after in (run.truncated_seq, run.truncated_seq + 1):
+            resumed = await _collect(run.run_id, after=after)
+            assert [event["type"] for event in resumed] == ["RUN_FINISHED"]
+            assert all(event["type"] != "RUN_TRUNCATED" for event in resumed)
+
+        full = await _collect(run.run_id, after=0)
+        assert [event["type"] for event in full] == [
+            "RUN_STARTED",
+            "TEXT_MESSAGE_CONTENT",
+            "RUN_TRUNCATED",
+            "RUN_FINISHED",
+        ]
+        assert [event["seq"] for event in full] == [1, 2, 3, 7]
+
+    asyncio.run(scenario())
+
+
+def test_event_buffer_caps_bytes_and_keeps_terminal(monkeypatch):
+    monkeypatch.setattr(run_manager, "RUN_EVENT_MAX_ENTRIES", 10_000)
+    big = {"type": "TEXT_MESSAGE_CONTENT", "delta": "x" * 400}
+    start = {"type": "RUN_STARTED"}
+    cap = (
+        run_manager._event_bytes({**start, "seq": 1})
+        + run_manager._event_bytes({**big, "seq": 2})
+        + 10
+    )
+    monkeypatch.setattr(run_manager, "RUN_EVENT_MAX_BYTES", cap)
+
+    async def scenario():
+        async def stream(run_id):
+            yield start
+            for _ in range(3):
+                yield big
+            yield {"type": "RUN_FINISHED"}
+
+        run = await _start(stream)
+        await _collect(run.run_id)
+
+        assert run.truncated is True
+        assert run.truncated_seq == 3
+        assert [event["type"] for event in run.events] == [
+            "RUN_STARTED",
+            "TEXT_MESSAGE_CONTENT",
+            "RUN_FINISHED",
+        ]
+        assert run.events[-1]["type"] == "RUN_FINISHED"
+        assert run.event_bytes > run_manager.RUN_EVENT_MAX_BYTES
+        assert run.event_bytes <= cap + 200
+
+    asyncio.run(scenario())
+
+
+def test_live_subscriber_receives_truncation_marker_and_terminal(monkeypatch):
+    monkeypatch.setattr(run_manager, "RUN_EVENT_MAX_ENTRIES", 2)
+    monkeypatch.setattr(run_manager, "RUN_EVENT_MAX_BYTES", 1_000_000)
+
+    async def scenario():
+        gate = asyncio.Event()
+
+        async def stream(run_id):
+            yield {"type": "RUN_STARTED"}
+            yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "a"}
+            await gate.wait()
+            for _ in range(3):
+                yield {"type": "TEXT_MESSAGE_CONTENT", "delta": "x"}
+            yield {"type": "RUN_FINISHED"}
+
+        run = await _start(stream)
+        subscription = manager.subscribe(run.run_id)
+        assert (await anext(subscription))["seq"] == 1
+        assert (await anext(subscription))["seq"] == 2
+        gate.set()
+
+        rest = [event async for event in subscription]
+        assert [event["type"] for event in rest] == [
+            "RUN_TRUNCATED",
+            "RUN_FINISHED",
+        ]
+        assert rest[0]["seq"] == 3
+        assert rest[1]["seq"] == 6
+
+    asyncio.run(scenario())
+
+
 class _FakeConnection:
     closed = False
 

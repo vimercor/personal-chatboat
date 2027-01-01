@@ -272,6 +272,7 @@ type ChatEventPayload =
   | { type: 'USAGE_UPDATED'; cost?: number | null; tokens?: unknown }
   | { type: 'RUN_FINISHED'; runId?: string }
   | { type: 'RUN_ERROR'; message: string }
+  | { type: 'RUN_TRUNCATED' }
 
 /**
  * AG-UI-style SSE events emitted by /api/chat and its redo endpoint. `seq` is

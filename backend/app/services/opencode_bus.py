@@ -9,18 +9,34 @@ and routes events to subscribers by ``data.sessionID``.
 from __future__ import annotations
 
 import asyncio
+import logging
 import weakref
+from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
 from app.providers import opencode
 
+logger = logging.getLogger(__name__)
+
 _CLOSED = object()
 
 # Aliases are only an optimisation: a dropped entry degrades to ignoring the
 # child's events, never to misrouting them.
 _MAX_CHILDREN = 256
+
+# Per-subscriber backlog caps. A slow chat stream must not grow the shared
+# bus's memory without bound; overflowing closes that subscriber explicitly so
+# its consumer can end the run (and reload from the persisted thread state)
+# while the shared OpenCode stream keeps serving everyone else.
+MAX_SUBSCRIBER_EVENTS = 10_000
+MAX_SUBSCRIBER_BYTES = 8 * 1024 * 1024
+
+
+def _event_bytes(event: dict[str, Any]) -> int:
+    """Cheap approximate payload size for backlog accounting."""
+    return len(str(event))
 
 
 class _Subscriber:
@@ -30,24 +46,67 @@ class _Subscriber:
         self.session_id = session_id
         self.queue: asyncio.Queue[dict[str, Any] | object] = asyncio.Queue()
         self.closed = False
+        self.overflowed = False
+        self._events = 0
+        self._bytes = 0
+        self._sizes: deque[int] = deque()
 
-    def offer(self, event: dict[str, Any]) -> None:
-        if not self.closed:
-            self.queue.put_nowait(event)
+    def offer(self, event: dict[str, Any]) -> bool:
+        """Enqueue *event*, or close the subscriber if the backlog is full.
+
+        Returns False when the event was not delivered.
+        """
+        if self.closed:
+            return False
+        size = _event_bytes(event)
+        if (
+            self._events + 1 > MAX_SUBSCRIBER_EVENTS
+            or self._bytes + size > MAX_SUBSCRIBER_BYTES
+        ):
+            self.overflowed = True
+            logger.warning(
+                "Event bus subscriber for session %s overflowed "
+                "(%d events, %d bytes); closing stream",
+                self.session_id,
+                self._events,
+                self._bytes,
+            )
+            self.close()
+            return False
+        self.queue.put_nowait(event)
+        self._sizes.append(size)
+        self._events += 1
+        self._bytes += size
+        return True
 
     def close(self) -> None:
         if not self.closed:
             self.closed = True
-            self.queue.put_nowait(_CLOSED)
+            # Only need a wake-up sentinel when nothing is already queued; a
+            # non-empty queue drains first and __anext__ then sees ``closed``.
+            if self.queue.empty():
+                self.queue.put_nowait(_CLOSED)
+
+    def _dequeue(self, item: dict[str, Any] | object) -> dict[str, Any]:
+        if item is _CLOSED:
+            raise StopAsyncIteration
+        self._events -= 1
+        self._bytes -= self._sizes.popleft()
+        return item  # type: ignore[return-value]
 
     def __aiter__(self) -> _Subscriber:
         return self
 
     async def __anext__(self) -> dict[str, Any]:
-        item = await self.queue.get()
-        if item is _CLOSED:
-            raise StopAsyncIteration
-        return item  # type: ignore[return-value]
+        while True:
+            if not self.queue.empty():
+                return self._dequeue(self.queue.get_nowait())
+            if self.closed:
+                raise StopAsyncIteration
+            item = await self.queue.get()
+            if item is _CLOSED:
+                raise StopAsyncIteration
+            return self._dequeue(item)
 
 
 class EventBus:
@@ -97,7 +156,8 @@ class EventBus:
                         if subscriber.session_id == session_id or self._children.get(
                             session_id
                         ) == subscriber.session_id:
-                            subscriber.offer(event)
+                            if not subscriber.offer(event):
+                                self._subscribers.discard(subscriber)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - forwarded to subscribers

@@ -230,7 +230,12 @@ export function useChat(
    * run replayed from its start, whose deltas rebuild each row from empty.
    */
   const runStream = useCallback(
-    async (stream: AsyncGenerator<ChatEvent>, streamThreadId: number, replay = false) => {
+    async (
+      stream: AsyncGenerator<ChatEvent>,
+      streamThreadId: number,
+      replay = false,
+      reload?: () => Promise<void>,
+    ) => {
       const controller = controllerRef.current
       const isStale = () =>
         threadIdRef.current !== streamThreadId || controllerRef.current !== controller
@@ -431,6 +436,10 @@ export function useChat(
             setCompactionDraft({ running: false, text: '' })
           } else if (event.type === 'USAGE_UPDATED') {
             setUsage({ cost: event.cost, tokens: event.tokens })
+          } else if (event.type === 'RUN_TRUNCATED') {
+            // The run buffer skipped events: refetch authoritative rows/state
+            // from the DB, then keep following live events by row id.
+            if (reload) await reload()
           } else if (event.type === 'RUN_ERROR') {
             setError(event.message)
             setMessages((prev) => {
@@ -513,7 +522,7 @@ export function useChat(
           if (controllerRef.current === controller) setRunConnection(state)
         },
       })
-      const { failed } = await runStream(events, threadId, after === 0)
+      const { failed } = await runStream(events, threadId, after === 0, reload)
       // A failed Stop aborts only the subscription; that run is worth rejoining.
       if (!controller.signal.aborted) {
         if (failed) {
@@ -704,7 +713,7 @@ export function useChat(
         engine === 'opencode'
           ? streamOpenCodeChat(threadId, text, controller.signal)
           : streamChat(threadId, text, controller.signal)
-      const { failed } = await runStream(stream, threadId)
+      const { failed } = await runStream(stream, threadId, false, load)
       await finalize(threadId, controller, load)
       settleStream(threadId, failed)
     },
@@ -725,7 +734,7 @@ export function useChat(
         engine === 'opencode'
           ? redoOpenCode(threadId, messageId, controller.signal)
           : redo(messageId, threadId, controller.signal)
-      const { failed } = await runStream(stream, threadId)
+      const { failed } = await runStream(stream, threadId, false, load)
       await finalize(threadId, controller, load)
       settleStream(threadId, failed)
     },
@@ -746,7 +755,7 @@ export function useChat(
         engine === 'opencode'
           ? continueOpenCode(threadId, messageId, controller.signal)
           : continueMessageApi(messageId, threadId, controller.signal)
-      const { failed } = await runStream(stream, threadId)
+      const { failed } = await runStream(stream, threadId, false, load)
       await finalize(threadId, controller, load)
       settleStream(threadId, failed)
     },
@@ -767,7 +776,7 @@ export function useChat(
         engine === 'opencode'
           ? editOpenCode(threadId, messageId, content, controller.signal)
           : editMessageApi(messageId, content, threadId, controller.signal)
-      const { failed } = await runStream(stream, threadId)
+      const { failed } = await runStream(stream, threadId, false, load)
       await finalize(threadId, controller, load)
       settleStream(threadId, failed)
     },
@@ -799,6 +808,8 @@ export function useChat(
       const { failed } = await runStream(
         runOpenCodeCommand(threadId, name, text, controller.signal),
         threadId,
+        false,
+        load,
       )
       await finalize(threadId, controller, load)
       settleStream(threadId, failed)
@@ -831,6 +842,8 @@ export function useChat(
       const { failed } = await runStream(
         runOpenCodeSkill(threadId, skillId, text, controller.signal),
         threadId,
+        false,
+        load,
       )
       await finalize(threadId, controller, load)
       settleStream(threadId, failed)
@@ -849,6 +862,8 @@ export function useChat(
     const { failed, compactionFailed } = await runStream(
       compactOpenCode(threadId, controller.signal),
       threadId,
+      false,
+      load,
     )
     await finalize(threadId, controller, load)
     settleStream(threadId, failed || compactionFailed, compact)

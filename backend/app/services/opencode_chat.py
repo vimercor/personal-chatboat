@@ -867,11 +867,18 @@ async def stream_run(
             for child_event in interrupt_live_children():
                 yield child_event
             finalize("failed")
+            if getattr(events, "overflowed", False):
+                message = (
+                    "OpenCode event stream buffer overflowed; reload the thread "
+                    "to see the persisted reply"
+                )
+            else:
+                message = "OpenCode event stream ended unexpectedly"
             yield {
                 **base,
                 "type": "RUN_ERROR",
                 "delta": "",
-                "message": "OpenCode event stream ended unexpectedly",
+                "message": message,
             }
     except opencode.OpenCodeError as exc:
         for child_event in interrupt_live_children():
@@ -950,7 +957,12 @@ async def compact_run(
         yield {
             **base,
             "type": "COMPACTION_FAILED",
-            "message": "OpenCode event stream ended before compaction finished",
+            "message": (
+                "OpenCode event stream buffer overflowed; reload the thread "
+                "to see the compaction state"
+                if getattr(events, "overflowed", False)
+                else "OpenCode event stream ended before compaction finished"
+            ),
         }
         yield {**base, "type": "RUN_FINISHED"}
     except (GeneratorExit, asyncio.CancelledError):

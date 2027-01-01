@@ -21,6 +21,12 @@ logger = logging.getLogger(__name__)
 TERMINAL_STATUSES = frozenset({"finished", "error", "interrupted"})
 RECENT_TTL_SECONDS = 300
 
+# Bounded per-run replay buffer. Non-terminal events stop being retained once
+# either cap would be exceeded; terminal events are always kept so replaying
+# clients still see how the run ended.
+RUN_EVENT_MAX_BYTES = 8 * 1024 * 1024
+RUN_EVENT_MAX_ENTRIES = 20_000
+
 TERMINAL_EVENTS = {"RUN_FINISHED": "finished", "RUN_ERROR": "error"}
 # Only for compaction runs: a chat turn can compact midway and carry on.
 COMPACTION_TERMINAL_EVENTS = {
@@ -28,6 +34,11 @@ COMPACTION_TERMINAL_EVENTS = {
     "COMPACTION_ENDED": "finished",
     "COMPACTION_FAILED": "error",
 }
+
+
+def _event_bytes(event: dict) -> int:
+    """Cheap approximate payload size for buffer accounting."""
+    return len(str(event))
 
 
 class RunNotFoundError(Exception):
@@ -58,6 +69,14 @@ class Run:
     # True once no more events can arrive; a terminal status may come earlier.
     closed: bool = False
     condition: asyncio.Condition = field(default_factory=asyncio.Condition)
+    # Last sequence number assigned to any event, including dropped ones.
+    last_seq: int = 0
+    # Cumulative approximate bytes currently retained in ``events``.
+    event_bytes: int = 0
+    # True once a non-terminal event was dropped for exceeding the buffer cap.
+    truncated: bool = False
+    # Sequence number of the first dropped event (the truncation boundary).
+    truncated_seq: int | None = None
 
 
 class RunManager:
@@ -96,7 +115,33 @@ class RunManager:
         try:
             async with aclosing(factory(run.run_id)) as stream:
                 async for event in stream:
-                    run.events.append({**event, "seq": len(run.events) + 1})
+                    run.last_seq += 1
+                    seq = run.last_seq
+                    payload = {**event, "seq": seq}
+                    is_terminal = event.get("type") in run.terminal_events
+                    if is_terminal:
+                        # Terminal events are always retained, even past a cap.
+                        run.events.append(payload)
+                        run.event_bytes += _event_bytes(payload)
+                    elif not run.truncated:
+                        size = _event_bytes(payload)
+                        if (
+                            len(run.events) + 1 > RUN_EVENT_MAX_ENTRIES
+                            or run.event_bytes + size > RUN_EVENT_MAX_BYTES
+                        ):
+                            run.truncated = True
+                            run.truncated_seq = seq
+                            logger.warning(
+                                "Run %s event buffer truncated at seq %d "
+                                "(%d events, %d bytes)",
+                                run.run_id,
+                                seq,
+                                len(run.events),
+                                run.event_bytes,
+                            )
+                        else:
+                            run.events.append(payload)
+                            run.event_bytes += size
                     status = run.terminal_events.get(event.get("type"))
                     # The first terminal event wins.
                     if status and run.status == "running":
@@ -119,19 +164,43 @@ class RunManager:
         async with run.condition:
             run.condition.notify_all()
 
+    @staticmethod
+    def _pending(run: Run, cursor: int) -> list[dict]:
+        """Events to yield after *cursor*, with a truncation marker at the gap.
+
+        The marker takes the first dropped event's sequence number and sits
+        between the retained prefix and any terminal events, so yielded seqs
+        stay strictly increasing and the client cursor advances past the gap.
+        """
+        if (
+            run.truncated
+            and run.truncated_seq is not None
+            and cursor < run.truncated_seq
+        ):
+            prefix = [
+                event
+                for event in run.events
+                if cursor < event["seq"] < run.truncated_seq
+            ]
+            rest = [event for event in run.events if event["seq"] > run.truncated_seq]
+            marker = {"type": "RUN_TRUNCATED", "seq": run.truncated_seq}
+            return [*prefix, marker, *rest]
+        return [event for event in run.events if event["seq"] > cursor]
+
     async def subscribe(self, run_id: str, after: int = 0) -> AsyncIterator[dict]:
         run = self._require(run_id)
         cursor = max(after, 0)
         while True:
             async with run.condition:
-                while len(run.events) <= cursor and not run.closed:
+                pending = self._pending(run, cursor)
+                while not pending and not run.closed:
                     await run.condition.wait()
-                pending = run.events[cursor:]
+                    pending = self._pending(run, cursor)
+                if not pending:
+                    return
             for event in pending:
+                cursor = event["seq"]
                 yield event
-            cursor += len(pending)
-            if run.closed and cursor >= len(run.events):
-                return
 
     async def abort(self, run_id: str) -> bool:
         run = self._require(run_id)
