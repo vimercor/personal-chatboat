@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { ConversationMap } from './ConversationMap'
 import type { TurnEntry } from '../lib/conversationMap'
 
+const fullText =
+  'first question that keeps going well past the preview cutoff because the hover card shows every word verbatim'
+
 const turns: TurnEntry[] = [
-  { index: 1, messageId: 11, preview: 'first question' },
-  { index: 2, messageId: 22, preview: 'second question' },
-  { index: 3, messageId: 33, preview: 'third question' },
+  { index: 1, messageId: 11, preview: 'first question', text: fullText },
+  { index: 2, messageId: 22, preview: 'second question', text: 'second question\n\nsecond paragraph' },
+  { index: 3, messageId: 33, preview: 'third question', text: 'third question' },
 ]
 
 beforeEach(() => {
@@ -41,6 +44,8 @@ describe('ConversationMap', () => {
     expect(nav.className).toContain('absolute')
     expect(nav.className).toContain('hidden')
     expect(nav.className).toContain('md:flex')
+    expect(nav.className).toContain('right-[var(--space-6)]')
+    expect(nav.className).not.toContain('right-[var(--space-2)]')
 
     const buttons = screen.getAllByRole('button')
     expect(buttons).toHaveLength(3)
@@ -74,13 +79,62 @@ describe('ConversationMap', () => {
 
     const activeTick = second.querySelector('span') as HTMLElement
     const inactiveTick = first.querySelector('span') as HTMLElement
-    expect(activeTick.className).toContain('h-0.5')
-    expect(inactiveTick.className).toContain('h-0.5')
-    expect(activeTick.className).toContain('w-5')
-    expect(inactiveTick.className).toContain('w-3')
+    expect(activeTick.className).toContain('h-[3px]')
+    expect(inactiveTick.className).toContain('h-[3px]')
+    expect(activeTick.className).toContain('w-6')
+    expect(inactiveTick.className).toContain('w-4')
     expect(activeTick.style.backgroundColor).toBe('var(--accent)')
     expect(inactiveTick.style.backgroundColor).toBe('var(--edge)')
-    expect(activeTick.className).toContain('group-hover:w-5')
+    expect(activeTick.className).toContain('group-hover:w-6')
+    expect(inactiveTick.className).toContain('group-hover:w-6')
+    expect(activeTick.className).toContain('group-focus-visible:w-6')
+    expect(inactiveTick.className).toContain('group-focus-visible:w-6')
+  })
+
+  it('shows the full turn text popover on mouse hover and hides it on leave', () => {
+    render(
+      <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+    )
+
+    expect(screen.queryByTestId('turn-popover-1')).toBeNull()
+
+    const first = screen.getByRole('button', {
+      name: 'Jump to turn 1: first question',
+    })
+    fireEvent.mouseEnter(first)
+
+    const popover = screen.getByTestId('turn-popover-1')
+    expect(within(popover).getByText('Turn 1')).toBeTruthy()
+    expect(within(popover).getByText(fullText)).toBeTruthy()
+    expect(popover.className).toContain('max-w-[280px]')
+    expect(popover.className).toContain('max-h-[280px]')
+    expect(popover.className).toContain('overflow-y-auto')
+    expect(popover.className).toContain('whitespace-pre-wrap')
+    expect(popover.className).toContain('right-full')
+    expect(popover.textContent).toContain(fullText)
+    expect(screen.queryByTestId('turn-popover-2')).toBeNull()
+
+    fireEvent.mouseLeave(first)
+    expect(screen.queryByTestId('turn-popover-1')).toBeNull()
+  })
+
+  it('shows the popover on keyboard focus and preserves whitespace', () => {
+    render(
+      <ConversationMap turns={turns} activeMessageId={11} onJump={vi.fn()} />,
+    )
+
+    const second = screen.getByRole('button', {
+      name: 'Jump to turn 2: second question',
+    })
+    fireEvent.focus(second)
+
+    const popover = screen.getByTestId('turn-popover-2')
+    expect(within(popover).getByText('Turn 2')).toBeTruthy()
+    const text = popover.lastElementChild as HTMLElement
+    expect(text.textContent).toBe('second question\n\nsecond paragraph')
+
+    fireEvent.blur(second)
+    expect(screen.queryByTestId('turn-popover-2')).toBeNull()
   })
 
   it('calls onJump with the turn message id', () => {

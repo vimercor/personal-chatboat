@@ -5,6 +5,7 @@ export interface TurnEntry {
   index: number
   messageId: number
   preview: string
+  text: string
 }
 
 const PREVIEW_MAX = 80
@@ -26,6 +27,7 @@ export function buildTurns(messages: Message[]): TurnEntry[] {
       index: turns.length + 1,
       messageId: message.id,
       preview: previewOf(message.content),
+      text: message.content,
     })
   }
   return turns

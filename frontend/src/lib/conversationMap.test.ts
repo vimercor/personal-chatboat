@@ -39,6 +39,24 @@ describe('buildTurns', () => {
     expect(turns[0].preview).toBe('hello world')
   })
 
+  it('includes the full verbatim user text alongside the preview', () => {
+    const long = `  line one\nline two ${'x'.repeat(100)}  `
+    const turns = buildTurns([msg('user', long)])
+
+    expect(turns[0].text).toBe(long)
+    expect(turns[0].preview).toBe(
+      `line one line two ${'x'.repeat(80 - 'line one line two '.length)}…`,
+    )
+    expect(turns[0].text.length).toBeGreaterThan(turns[0].preview.length)
+  })
+
+  it('keeps empty content verbatim in text', () => {
+    const turns = buildTurns([msg('user', '   \n ')])
+
+    expect(turns[0].text).toBe('   \n ')
+    expect(turns[0].preview).toBe('(empty)')
+  })
+
   it('truncates long previews with an ellipsis at 80 characters', () => {
     const long = 'a'.repeat(100)
     const turns = buildTurns([msg('user', long)])
