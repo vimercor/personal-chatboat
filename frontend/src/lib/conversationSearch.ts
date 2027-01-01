@@ -3,13 +3,14 @@ import type { Message } from '../types'
 
 export interface SearchHit {
   messageId: number
-  occurrences: number
+  /** 0-based occurrence index within that message. */
+  occurrence: number
 }
 
 /**
- * Messages containing the trimmed, case-insensitive query, in message order.
- * Only user and assistant rows are searched; context briefings are excluded.
- * Occurrences are counted without overlap.
+ * One hit per trimmed, case-insensitive, non-overlapping occurrence in message
+ * order. Only user and assistant rows are searched; context briefings are
+ * excluded.
  */
 export function findMatches(messages: Message[], query: string): SearchHit[] {
   const needle = query.trim().toLowerCase()
@@ -18,15 +19,15 @@ export function findMatches(messages: Message[], query: string): SearchHit[] {
   for (const message of messages) {
     if (message.role !== 'user' && message.role !== 'assistant') continue
     const haystack = message.content.toLowerCase()
-    let occurrences = 0
+    let occurrence = 0
     let from = 0
     for (;;) {
       const found = haystack.indexOf(needle, from)
       if (found === -1) break
-      occurrences += 1
+      hits.push({ messageId: message.id, occurrence })
+      occurrence += 1
       from = found + needle.length
     }
-    if (occurrences > 0) hits.push({ messageId: message.id, occurrences })
   }
   return hits
 }

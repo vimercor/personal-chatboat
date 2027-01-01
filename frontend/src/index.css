@@ -482,6 +482,20 @@ body {
   outline-offset: 2px;
 }
 
+/* In-thread search highlights: all occurrences muted, active occurrence strong. */
+.search-hit {
+  background-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.search-hit.search-hit-active,
+.search-hit-active {
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
 /*
  * Message three-dot menu. Touch devices (no hover) always show the trigger;
  * hover-capable pointers reveal it on row hover or keyboard focus.

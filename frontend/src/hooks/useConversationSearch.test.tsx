@@ -80,25 +80,28 @@ describe('useConversationSearch', () => {
     expect(api.open).toBe(false)
   })
 
-  it('computes hits for a query and activates the first match', () => {
+  it('computes occurrence hits for a query and activates the first occurrence', () => {
     render(<Harness />)
     act(() => api.openSearch())
     act(() => api.setQuery('needle'))
 
     expect(api.hits).toEqual([
-      { messageId: 1, occurrences: 1 },
-      { messageId: 3, occurrences: 2 },
+      { messageId: 1, occurrence: 0 },
+      { messageId: 3, occurrence: 0 },
+      { messageId: 3, occurrence: 1 },
     ])
     expect(api.currentIndex).toBe(0)
     expect(api.activeMessageId).toBe(1)
+    expect(api.activeOccurrence).toBe(0)
 
     act(() => api.setQuery('zzz'))
     expect(api.hits).toEqual([])
     expect(api.currentIndex).toBeNull()
     expect(api.activeMessageId).toBeNull()
+    expect(api.activeOccurrence).toBeNull()
   })
 
-  it('steps and wraps through matches', () => {
+  it('steps and wraps through occurrences across messages', () => {
     render(<Harness />)
     act(() => api.openSearch())
     act(() => api.setQuery('needle'))
@@ -106,14 +109,22 @@ describe('useConversationSearch', () => {
     act(() => api.next())
     expect(api.currentIndex).toBe(1)
     expect(api.activeMessageId).toBe(3)
+    expect(api.activeOccurrence).toBe(0)
+
+    act(() => api.next())
+    expect(api.currentIndex).toBe(2)
+    expect(api.activeMessageId).toBe(3)
+    expect(api.activeOccurrence).toBe(1)
 
     act(() => api.next())
     expect(api.currentIndex).toBe(0)
     expect(api.activeMessageId).toBe(1)
+    expect(api.activeOccurrence).toBe(0)
 
     act(() => api.prev())
-    expect(api.currentIndex).toBe(1)
+    expect(api.currentIndex).toBe(2)
     expect(api.activeMessageId).toBe(3)
+    expect(api.activeOccurrence).toBe(1)
   })
 
   it('closes and resets query, index, hits and highlight; reopening starts empty', () => {
@@ -129,12 +140,14 @@ describe('useConversationSearch', () => {
     expect(api.hits).toEqual([])
     expect(api.currentIndex).toBeNull()
     expect(api.activeMessageId).toBeNull()
+    expect(api.activeOccurrence).toBeNull()
 
     act(() => api.openSearch())
     expect(api.open).toBe(true)
     expect(api.query).toBe('')
     expect(api.currentIndex).toBeNull()
     expect(api.activeMessageId).toBeNull()
+    expect(api.activeOccurrence).toBeNull()
   })
 
   it('scrolls the active message row into view centered', () => {

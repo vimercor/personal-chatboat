@@ -10,6 +10,7 @@ import type { Message } from '../types'
 import { CodeBlock } from './CodeBlock'
 import { useCopy } from '../hooks/useCopy'
 import { formatFullTime, formatTime } from '../lib/dates'
+import { highlightText, rehypeSearchHighlight } from '../lib/searchHighlight'
 import { messageTiming } from '../lib/timing'
 
 export interface MessageRowProps {
@@ -33,6 +34,10 @@ export interface MessageRowProps {
   onContinue?: () => void
   /** Marks this row as the active in-thread search match. */
   searchMatch?: boolean
+  /** In-thread search query; highlights every occurrence inside the body. */
+  searchQuery?: string
+  /** 0-based active occurrence within this message (only for the active row). */
+  searchActiveOccurrence?: number | null
 }
 
 const statusNote: Partial<Record<Message['status'], string>> = {
@@ -187,7 +192,11 @@ export function MessageRow({
   canContinue,
   onContinue,
   searchMatch,
-}: MessageRowProps) {  const isUser = message.role === 'user'
+  searchQuery = '',
+  searchActiveOccurrence = null,
+}: MessageRowProps) {
+  const isUser = message.role === 'user'
+  const trimmedSearchQuery = searchQuery.trim()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(message.content)
   const showRedo = !isUser && canRedo && onRedo !== undefined
@@ -331,11 +340,25 @@ export function MessageRow({
             data-status={message.status}
           >
             {isUser ? (
-              <p className="whitespace-pre-wrap text-base leading-relaxed">{message.content}</p>
+              <p className="whitespace-pre-wrap text-base leading-relaxed">
+                {trimmedSearchQuery
+                  ? highlightText(message.content, trimmedSearchQuery, searchActiveOccurrence)
+                  : message.content}
+              </p>
             ) : (
               <div className="markdown">
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
+                  rehypePlugins={
+                    trimmedSearchQuery
+                      ? [
+                          rehypeSearchHighlight({
+                            query: trimmedSearchQuery,
+                            activeOccurrence: searchActiveOccurrence,
+                          }),
+                        ]
+                      : []
+                  }
                   components={{
                     pre: (props) => <CodeBlock>{props.children}</CodeBlock>,
                     table: ({ node, ...rest }) => {

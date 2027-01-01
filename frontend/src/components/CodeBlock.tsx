@@ -15,6 +15,90 @@ function textOf(node: ReactNode): string {
   return ''
 }
 
+interface SearchMarkRange {
+  start: number
+  end: number
+  active: boolean
+}
+
+/** Collect flattened text offsets of search marks inserted by rehype. */
+function collectSearchMarks(
+  node: ReactNode,
+  marks: SearchMarkRange[],
+  state: { offset: number },
+): void {
+  if (node == null || typeof node === 'boolean') return
+  if (typeof node === 'string' || typeof node === 'number') {
+    state.offset += String(node).length
+    return
+  }
+  if (Array.isArray(node)) {
+    for (const child of node) collectSearchMarks(child, marks, state)
+    return
+  }
+  if (isValidElement(node)) {
+    const props = node.props as {
+      children?: ReactNode
+      'data-search-hit'?: string
+      'data-search-active'?: string
+    }
+    if (node.type === 'mark' && props['data-search-hit'] === 'true') {
+      const start = state.offset
+      state.offset += textOf(props.children).length
+      marks.push({
+        start,
+        end: state.offset,
+        active: props['data-search-active'] === 'true',
+      })
+      return
+    }
+    collectSearchMarks(props.children, marks, state)
+  }
+}
+
+/** Wrap text ranges in already-highlighted HTML without breaking token spans. */
+function applyMarksToHtml(html: string, marks: SearchMarkRange[]): string {
+  if (marks.length === 0 || typeof document === 'undefined') return html
+  const container = document.createElement('div')
+  container.innerHTML = html
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT)
+  const textNodes: Array<{ node: Text; start: number }> = []
+  let offset = 0
+  for (let current = walker.nextNode(); current !== null; current = walker.nextNode()) {
+    const textNode = current as Text
+    textNodes.push({ node: textNode, start: offset })
+    offset += textNode.data.length
+  }
+  for (const { node, start } of textNodes) {
+    const end = start + node.data.length
+    const overlapping = marks.filter((mark) => mark.end > start && mark.start < end)
+    if (overlapping.length === 0) continue
+    const fragment = document.createDocumentFragment()
+    let local = 0
+    for (const mark of overlapping) {
+      const from = Math.max(mark.start, start) - start
+      const to = Math.min(mark.end, end) - start
+      if (from > local) {
+        fragment.appendChild(document.createTextNode(node.data.slice(local, from)))
+      }
+      const element = document.createElement('mark')
+      element.className = mark.active
+        ? 'search-hit search-hit-active'
+        : 'search-hit'
+      element.setAttribute('data-search-hit', 'true')
+      if (mark.active) element.setAttribute('data-search-active', 'true')
+      element.textContent = node.data.slice(from, to)
+      fragment.appendChild(element)
+      local = to
+    }
+    if (local < node.data.length) {
+      fragment.appendChild(document.createTextNode(node.data.slice(local)))
+    }
+    node.parentNode?.replaceChild(fragment, node)
+  }
+  return container.innerHTML
+}
+
 /** Pull "python" out of the language-python class react-markdown adds. */
 export function languageOf(node: ReactNode): string | null {
   if (!isValidElement(node)) return null
@@ -28,6 +112,8 @@ export function CodeBlock({ children }: { children?: ReactNode }) {
   const language = languageOf(children)
   const code = textOf(children)
   const highlighted = highlightCode(code, language)
+  const searchMarks: SearchMarkRange[] = []
+  collectSearchMarks(children, searchMarks, { offset: 0 })
 
   return (
     <div className="codeblock" data-language={language ?? undefined}>
@@ -55,7 +141,9 @@ export function CodeBlock({ children }: { children?: ReactNode }) {
         ) : (
           <code
             className={`hljs language-${language}`}
-            dangerouslySetInnerHTML={{ __html: highlighted }}
+            dangerouslySetInnerHTML={{
+              __html: applyMarksToHtml(highlighted, searchMarks),
+            }}
           />
         )}
       </pre>

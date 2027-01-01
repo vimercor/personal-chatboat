@@ -91,7 +91,13 @@ function ReasoningText({ text }: { text: string }) {
 }
 
 /** Assistant message parts: chain-of-thought accordion, then final text. */
-function AssistantParts() {
+function AssistantParts({
+  searchQuery,
+  activeOccurrence,
+}: {
+  searchQuery?: string
+  activeOccurrence?: number | null
+}) {
   return (
     <MessagePrimitive.GroupedParts groupBy={groupThoughtBy}>
       {({ part, children }) => {
@@ -114,7 +120,13 @@ function AssistantParts() {
               </ToolGroupSection>
             )
           case 'text':
-            return <MarkdownTextRenderer {...part} />
+            return (
+              <MarkdownTextRenderer
+                {...part}
+                searchQuery={searchQuery}
+                searchActiveOccurrence={activeOccurrence}
+              />
+            )
           case 'reasoning':
             return <ReasoningText text={part.text} />
           case 'tool-call':
@@ -130,11 +142,23 @@ function AssistantParts() {
 }
 
 /** User message parts: literal text only. */
-function UserParts() {
+function UserParts({
+  searchQuery,
+  activeOccurrence,
+}: {
+  searchQuery?: string
+  activeOccurrence?: number | null
+}) {
   return (
     <MessagePrimitive.Parts>
       {({ part }) =>
-        part.type === 'text' ? <PlainTextRenderer {...part} /> : null
+        part.type === 'text' ? (
+          <PlainTextRenderer
+            {...part}
+            searchQuery={searchQuery}
+            searchActiveOccurrence={activeOccurrence}
+          />
+        ) : null
       }
     </MessagePrimitive.Parts>
   )
@@ -203,6 +227,8 @@ function AuiMessage({
   onReply,
   onDeleteMessage,
   highlighted,
+  searchQuery,
+  activeOccurrence,
 }: {
   message: MessageState
   original: Message | undefined
@@ -216,6 +242,8 @@ function AuiMessage({
   onReply?: (content: string) => void
   onDeleteMessage?: (messageId: number) => void | Promise<void>
   highlighted?: boolean
+  searchQuery?: string
+  activeOccurrence?: number | null
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(original?.content ?? '')
@@ -392,7 +420,17 @@ function AuiMessage({
           }
           data-role={message.role}
         >
-          {isUser ? <UserParts /> : <AssistantParts />}
+          {isUser ? (
+            <UserParts
+              searchQuery={searchQuery}
+              activeOccurrence={activeOccurrence}
+            />
+          ) : (
+            <AssistantParts
+              searchQuery={searchQuery}
+              activeOccurrence={activeOccurrence}
+            />
+          )}
         </div>
       </div>
       {original && (
@@ -583,9 +621,11 @@ export function AuiChatView({
     hits: searchHits,
     currentIndex: searchIndex,
     activeMessageId: searchActiveMessageId,
+    activeOccurrence: searchActiveOccurrence,
     next: nextSearchHit,
     prev: prevSearchHit,
   } = useConversationSearch(mapScrollRef, chat ? chat.messages : EMPTY_MESSAGES)
+  const activeSearchQuery = searchOpen ? searchQuery.trim() : ''
   const [quote, setQuote] = useState<{
     text: string
     top: number
@@ -838,6 +878,12 @@ export function AuiChatView({
                         onReply={onReply}
                         onDeleteMessage={onDeleteMessage}
                         highlighted={searchActiveMessageId === original?.id}
+                        searchQuery={activeSearchQuery}
+                        activeOccurrence={
+                          searchActiveMessageId === original?.id
+                            ? searchActiveOccurrence
+                            : null
+                        }
                       />
                     </>
                   )

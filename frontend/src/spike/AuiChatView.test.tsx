@@ -1019,7 +1019,7 @@ describe('AuiChatView conversation search', () => {
 
     fireEvent.change(input, { target: { value: 'needle' } })
     await waitFor(() => {
-      expect(within(bar).getByRole('status').textContent).toBe('1 of 2')
+      expect(within(bar).getByRole('status').textContent).toBe('1 of 3')
     })
     const firstRow = document.querySelector('[data-message-id="1"]')
     const middleRow = document.querySelector('[data-message-id="2"]')
@@ -1027,6 +1027,12 @@ describe('AuiChatView conversation search', () => {
     expect(firstRow?.getAttribute('data-search-match')).toBe('true')
     expect(middleRow?.hasAttribute('data-search-match')).toBe(false)
     expect(secondRow?.hasAttribute('data-search-match')).toBe(false)
+    await waitFor(() => {
+      expect(firstRow?.querySelectorAll('mark.search-hit')).toHaveLength(1)
+      expect(secondRow?.querySelectorAll('mark.search-hit')).toHaveLength(2)
+    })
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    expect(firstRow?.querySelector('[data-search-active="true"]')?.textContent).toBe('needle')
     expect(scrollIntoView).toHaveBeenLastCalledWith({
       block: 'center',
       behavior: 'smooth',
@@ -1034,25 +1040,133 @@ describe('AuiChatView conversation search', () => {
 
     fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
     await waitFor(() => {
-      expect(within(bar).getByRole('status').textContent).toBe('2 of 2')
+      expect(within(bar).getByRole('status').textContent).toBe('2 of 3')
     })
     expect(firstRow?.hasAttribute('data-search-match')).toBe(false)
     expect(secondRow?.getAttribute('data-search-match')).toBe('true')
+    await waitFor(() => {
+      const secondMarks = Array.from(secondRow?.querySelectorAll('mark.search-hit') ?? [])
+      expect(secondMarks[0].getAttribute('data-search-active')).toBe('true')
+      expect(secondMarks[1].getAttribute('data-search-active')).toBeNull()
+    })
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
     expect(scrollIntoView).toHaveBeenLastCalledWith({
       block: 'center',
       behavior: 'smooth',
     })
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
+    await waitFor(() => {
+      expect(within(bar).getByRole('status').textContent).toBe('3 of 3')
+    })
+    expect(secondRow?.getAttribute('data-search-match')).toBe('true')
+    await waitFor(() => {
+      const secondMarks = Array.from(secondRow?.querySelectorAll('mark.search-hit') ?? [])
+      expect(secondMarks[0].getAttribute('data-search-active')).toBeNull()
+      expect(secondMarks[1].getAttribute('data-search-active')).toBe('true')
+    })
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
+    await waitFor(() => {
+      expect(within(bar).getByRole('status').textContent).toBe('1 of 3')
+    })
+    expect(firstRow?.getAttribute('data-search-match')).toBe('true')
+    expect(secondRow?.hasAttribute('data-search-match')).toBe(false)
 
     fireEvent.click(within(bar).getByRole('button', { name: 'Close search' }))
     await waitFor(() => {
       expect(screen.queryByTestId('conversation-search')).toBeNull()
     })
     expect(document.querySelector('[data-search-match="true"]')).toBeNull()
+    await waitFor(() => {
+      expect(document.querySelectorAll('mark.search-hit')).toHaveLength(0)
+      expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(0)
+    })
 
     openSearch()
     const reopened = screen.getByRole('textbox', { name: 'Search conversation' }) as HTMLInputElement
     expect(reopened.value).toBe('')
     expect(within(screen.getByTestId('conversation-search')).getByRole('status').textContent).toBe('')
+  })
+
+  it('highlights assistant markdown and code fences and re-renders as search state changes', async () => {
+    const chat = mockChat({
+      messages: [
+        {
+          id: 1,
+          thread_id: 1,
+          role: 'user',
+          content: 'any needle here?',
+          status: 'complete',
+          created_at: '2026-01-01T00:00:00Z',
+        },
+        {
+          id: 2,
+          thread_id: 1,
+          role: 'assistant',
+          content: [
+            'A needle in text and `needle` inline.',
+            '',
+            '```python',
+            'def needle():',
+            '    return "needle"',
+            '```',
+          ].join('\n'),
+          status: 'complete',
+          created_at: '2026-01-01T00:00:01Z',
+        },
+      ],
+    })
+    render(<AuiChatView threadId={1} threadTitle="Search test" chat={chat} />)
+
+    expect(document.querySelectorAll('mark.search-hit')).toHaveLength(0)
+    openSearch()
+    const bar = screen.getByTestId('conversation-search')
+    fireEvent.change(within(bar).getByRole('textbox', { name: 'Search conversation' }), {
+      target: { value: 'needle' },
+    })
+
+    const assistantRow = document.querySelector('[data-message-id="2"]') as HTMLElement
+    await waitFor(() => {
+      expect(within(bar).getByRole('status').textContent).toBe('1 of 5')
+      expect(assistantRow.querySelectorAll('mark.search-hit')).toHaveLength(4)
+    })
+    expect(assistantRow.querySelectorAll('.codeblock pre mark.search-hit')).toHaveLength(2)
+    expect(assistantRow.querySelector('.codeblock .hljs-keyword')?.textContent).toBe('def')
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    expect(
+      document.querySelector('[data-message-id="1"] [data-search-active="true"]'),
+    ).toBeTruthy()
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
+    await waitFor(() => {
+      expect(within(bar).getByRole('status').textContent).toBe('2 of 5')
+      const marks = Array.from(assistantRow.querySelectorAll('mark.search-hit'))
+      expect(marks[0].getAttribute('data-search-active')).toBe('true')
+    })
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
+    await waitFor(() => {
+      expect(within(bar).getByRole('status').textContent).toBe('3 of 5')
+      const marks = Array.from(assistantRow.querySelectorAll('mark.search-hit'))
+      expect(marks[1].getAttribute('data-search-active')).toBe('true')
+    })
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Previous match' }))
+    await waitFor(() => {
+      expect(within(bar).getByRole('status').textContent).toBe('2 of 5')
+      const marks = Array.from(assistantRow.querySelectorAll('mark.search-hit'))
+      expect(marks[0].getAttribute('data-search-active')).toBe('true')
+    })
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Close search' }))
+    await waitFor(() => {
+      expect(screen.queryByTestId('conversation-search')).toBeNull()
+      expect(document.querySelectorAll('mark.search-hit')).toHaveLength(0)
+    })
   })
 
   it('shows No matches and disables stepping when nothing matches', () => {

@@ -16,6 +16,7 @@ import { CodeBlock } from '../components/CodeBlock'
 import { FormBar } from '../components/FormBar'
 import { PermissionBar } from '../components/PermissionBar'
 import { ThinkingBlock } from '../components/ThinkingBlock'
+import { highlightText, rehypeSearchHighlight } from '../lib/searchHighlight'
 
 /** Render an arbitrary tool payload: strings verbatim, everything else JSON. */
 function stringify(value: unknown): string {
@@ -95,20 +96,49 @@ export function ToolCallRenderer(props: ToolCallMessagePartProps) {
   )
 }
 
+export interface SearchHighlightProps {
+  searchQuery?: string
+  searchActiveOccurrence?: number | null
+}
+
 /** User text: literal whitespace, matching ChatView's user bubbles. */
-export function PlainTextRenderer({ text }: TextMessagePartProps) {
-  return <p className="whitespace-pre-wrap">{text}</p>
+export function PlainTextRenderer({
+  text,
+  searchQuery = '',
+  searchActiveOccurrence = null,
+}: TextMessagePartProps & SearchHighlightProps) {
+  const query = searchQuery.trim()
+  return (
+    <p className="whitespace-pre-wrap">
+      {query ? highlightText(text, query, searchActiveOccurrence) : text}
+    </p>
+  )
 }
 
 /**
  * Assistant text: markdown with fenced code blocks, matching ChatView's
  * MessageRow so replies keep their formatting under the new view.
  */
-export function MarkdownTextRenderer({ text }: TextMessagePartProps) {
+export function MarkdownTextRenderer({
+  text,
+  searchQuery = '',
+  searchActiveOccurrence = null,
+}: TextMessagePartProps & SearchHighlightProps) {
+  const query = searchQuery.trim()
   return (
     <div className="markdown">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        rehypePlugins={
+          query
+            ? [
+                rehypeSearchHighlight({
+                  query,
+                  activeOccurrence: searchActiveOccurrence,
+                }),
+              ]
+            : []
+        }
         components={{
           pre: (props) => <CodeBlock>{props.children}</CodeBlock>,
           table: ({ node, ...rest }) => {

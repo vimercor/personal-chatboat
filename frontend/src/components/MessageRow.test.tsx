@@ -525,3 +525,91 @@ describe('MessageRow search match', () => {
     )
   })
 })
+
+describe('MessageRow search highlighting', () => {
+  it('marks every occurrence in user text and uniquely marks the active occurrence', () => {
+    const { container, rerender } = render(
+      <MessageRow
+        message={msg({ role: 'user', content: 'Needle here and NEEDLE there' })}
+        canRedo={false}
+        searchQuery="needle"
+        searchActiveOccurrence={1}
+      />,
+    )
+    const marks = Array.from(container.querySelectorAll('mark.search-hit'))
+    expect(marks.map((mark) => mark.textContent)).toEqual(['Needle', 'NEEDLE'])
+    expect(container.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    expect(marks[1].classList.contains('search-hit-active')).toBe(true)
+    expect(marks[0].classList.contains('search-hit-active')).toBe(false)
+
+    rerender(
+      <MessageRow
+        message={msg({ role: 'user', content: 'Needle here and NEEDLE there' })}
+        canRedo={false}
+        searchQuery="needle"
+      />,
+    )
+    expect(container.querySelectorAll('mark.search-hit')).toHaveLength(2)
+    expect(container.querySelectorAll('[data-search-active="true"]')).toHaveLength(0)
+
+    rerender(
+      <MessageRow
+        message={msg({ role: 'user', content: 'Needle here and NEEDLE there' })}
+        canRedo={false}
+      />,
+    )
+    expect(container.querySelectorAll('mark.search-hit')).toHaveLength(0)
+    expect(container.textContent).toContain('Needle here and NEEDLE there')
+  })
+
+  it('marks assistant markdown and code blocks while preserving syntax highlighting', () => {
+    const content = [
+      'A needle in text and `needle` inline.',
+      '',
+      '```python',
+      'def needle():',
+      '    return "needle"',
+      '```',
+    ].join('\n')
+    const { container, rerender } = render(
+      <MessageRow
+        message={msg({ content })}
+        canRedo={false}
+        searchQuery="needle"
+        searchActiveOccurrence={2}
+      />,
+    )
+    const marks = Array.from(container.querySelectorAll('mark.search-hit'))
+    expect(marks).toHaveLength(4)
+    expect(marks.map((mark) => mark.textContent)).toEqual([
+      'needle',
+      'needle',
+      'needle',
+      'needle',
+    ])
+    expect(marks[1].closest('code')).toBeTruthy()
+    expect(marks.slice(2).every((mark) => mark.closest('.codeblock pre'))).toBe(true)
+    expect(container.querySelector('.codeblock .hljs-keyword')?.textContent).toBe('def')
+    expect(container.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    expect(marks[2].classList.contains('search-hit-active')).toBe(true)
+    expect(marks[2].getAttribute('data-search-active')).toBe('true')
+
+    rerender(
+      <MessageRow
+        message={msg({ content })}
+        canRedo={false}
+        searchQuery="needle"
+        searchActiveOccurrence={3}
+      />,
+    )
+    const updated = Array.from(container.querySelectorAll('mark.search-hit'))
+    expect(updated[3].classList.contains('search-hit-active')).toBe(true)
+    expect(container.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+
+    rerender(
+      <MessageRow message={msg({ content })} canRedo={false} searchQuery="needle" />,
+    )
+    expect(container.querySelectorAll('mark.search-hit')).toHaveLength(4)
+    expect(container.querySelectorAll('[data-search-active="true"]')).toHaveLength(0)
+  })
+})

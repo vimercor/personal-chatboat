@@ -1205,35 +1205,117 @@ describe('ChatView conversation search', () => {
     expect(input).toBe(document.activeElement)
 
     fireEvent.change(input, { target: { value: 'needle' } })
-    expect(within(bar).getByRole('status').textContent).toBe('1 of 2')
+    expect(within(bar).getByRole('status').textContent).toBe('1 of 3')
     const firstRow = document.querySelector(`[data-message-id="${first.id}"]`)
     const middleRow = document.querySelector(`[data-message-id="${middle.id}"]`)
     const secondRow = document.querySelector(`[data-message-id="${second.id}"]`)
     expect(firstRow?.getAttribute('data-search-match')).toBe('true')
     expect(middleRow?.hasAttribute('data-search-match')).toBe(false)
     expect(secondRow?.hasAttribute('data-search-match')).toBe(false)
+    expect(firstRow?.querySelectorAll('mark.search-hit')).toHaveLength(1)
+    expect(secondRow?.querySelectorAll('mark.search-hit')).toHaveLength(2)
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    expect(firstRow?.querySelector('[data-search-active="true"]')?.textContent).toBe('needle')
     expect(scrollIntoView).toHaveBeenLastCalledWith({
       block: 'center',
       behavior: 'smooth',
     })
 
     fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
-    expect(within(bar).getByRole('status').textContent).toBe('2 of 2')
+    expect(within(bar).getByRole('status').textContent).toBe('2 of 3')
     expect(firstRow?.hasAttribute('data-search-match')).toBe(false)
     expect(secondRow?.getAttribute('data-search-match')).toBe('true')
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    const secondMarks = Array.from(secondRow?.querySelectorAll('mark.search-hit') ?? [])
+    expect(secondMarks[0].getAttribute('data-search-active')).toBe('true')
+    expect(secondMarks[1].getAttribute('data-search-active')).toBeNull()
     expect(scrollIntoView).toHaveBeenLastCalledWith({
       block: 'center',
       behavior: 'smooth',
     })
 
+    fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
+    expect(within(bar).getByRole('status').textContent).toBe('3 of 3')
+    expect(secondRow?.getAttribute('data-search-match')).toBe('true')
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    expect(secondMarks[0].getAttribute('data-search-active')).toBeNull()
+    expect(secondMarks[1].getAttribute('data-search-active')).toBe('true')
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
+    expect(within(bar).getByRole('status').textContent).toBe('1 of 3')
+    expect(firstRow?.getAttribute('data-search-match')).toBe('true')
+    expect(secondRow?.hasAttribute('data-search-match')).toBe(false)
+    expect(firstRow?.querySelector('[data-search-active="true"]')).toBeTruthy()
+
     fireEvent.click(within(bar).getByRole('button', { name: 'Close search' }))
     expect(screen.queryByTestId('conversation-search')).toBeNull()
     expect(document.querySelector('[data-search-match="true"]')).toBeNull()
+    expect(document.querySelectorAll('mark.search-hit')).toHaveLength(0)
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(0)
 
     openSearch()
     const reopened = screen.getByRole('textbox', { name: 'Search conversation' }) as HTMLInputElement
     expect(reopened.value).toBe('')
     expect(within(screen.getByTestId('conversation-search')).getByRole('status').textContent).toBe('')
+  })
+
+  it('highlights assistant markdown and code fences occurrence by occurrence', () => {
+    const question = u('any needle here?')
+    const answer = a(
+      [
+        'A needle in text and `needle` inline.',
+        '',
+        '```python',
+        'def needle():',
+        '    return "needle"',
+        '```',
+      ].join('\n'),
+    )
+    render(
+      <ChatView
+        threadId={9}
+        threadTitle="Search test"
+        chat={makeChat([question, answer])}
+      />,
+    )
+
+    openSearch()
+    const bar = screen.getByTestId('conversation-search')
+    fireEvent.change(within(bar).getByRole('textbox', { name: 'Search conversation' }), {
+      target: { value: 'needle' },
+    })
+
+    expect(within(bar).getByRole('status').textContent).toBe('1 of 5')
+    const questionRow = document.querySelector(`[data-message-id="${question.id}"]`) as HTMLElement
+    const row = document.querySelector(`[data-message-id="${answer.id}"]`) as HTMLElement
+    expect(questionRow.getAttribute('data-search-match')).toBe('true')
+    expect(row.hasAttribute('data-search-match')).toBe(false)
+    expect(row.querySelectorAll('mark.search-hit')).toHaveLength(4)
+    expect(row.querySelectorAll('.codeblock pre mark.search-hit')).toHaveLength(2)
+    expect(row.querySelector('.codeblock .hljs-keyword')?.textContent).toBe('def')
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    expect(questionRow.querySelector('[data-search-active="true"]')).toBeTruthy()
+
+    const marks = Array.from(row.querySelectorAll('mark.search-hit'))
+    fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
+    for (let markIndex = 0; markIndex < marks.length; markIndex += 1) {
+      expect(within(bar).getByRole('status').textContent).toBe(`${markIndex + 2} of 5`)
+      expect(row.getAttribute('data-search-match')).toBe('true')
+      expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+      const currentMarks = Array.from(row.querySelectorAll('mark.search-hit'))
+      expect(currentMarks[markIndex].classList.contains('search-hit-active')).toBe(true)
+      fireEvent.click(within(bar).getByRole('button', { name: 'Next match' }))
+    }
+
+    expect(within(bar).getByRole('status').textContent).toBe('1 of 5')
+    expect(document.querySelectorAll('[data-search-active="true"]')).toHaveLength(1)
+    const active = document.querySelector('[data-search-active="true"]')
+    expect(active?.closest('[data-message-id]')?.getAttribute('data-message-id')).toBe(
+      String(question.id),
+    )
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Close search' }))
+    expect(document.querySelectorAll('mark.search-hit')).toHaveLength(0)
   })
 
   it('shows No matches and disables stepping when nothing matches', () => {

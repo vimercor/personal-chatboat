@@ -14,6 +14,7 @@ export interface UseConversationSearchResult {
   hits: SearchHit[]
   currentIndex: number | null
   activeMessageId: number | null
+  activeOccurrence: number | null
   next: () => void
   prev: () => void
 }
@@ -27,7 +28,7 @@ export function useConversationSearch(
   const [currentIndex, setCurrentIndex] = useState<number | null>(null)
   const hits = useMemo(() => findMatches(messages, query), [messages, query])
   const hitKey = useMemo(
-    () => hits.map((hit) => hit.messageId).join(','),
+    () => hits.map((hit) => `${hit.messageId}:${hit.occurrence}`).join(','),
     [hits],
   )
 
@@ -35,8 +36,9 @@ export function useConversationSearch(
     setCurrentIndex(hitKey === '' ? null : 0)
   }, [hitKey, query])
 
-  const activeMessageId =
-    currentIndex !== null ? (hits[currentIndex]?.messageId ?? null) : null
+  const activeHit = currentIndex !== null ? (hits[currentIndex] ?? null) : null
+  const activeMessageId = activeHit?.messageId ?? null
+  const activeOccurrence = activeHit?.occurrence ?? null
 
   const openSearch = useCallback(() => setOpen(true), [])
   const closeSearch = useCallback(() => {
@@ -91,6 +93,7 @@ export function useConversationSearch(
     hits,
     currentIndex,
     activeMessageId,
+    activeOccurrence,
     next,
     prev,
   }

@@ -149,9 +149,11 @@ export function ChatView({
     hits: searchHits,
     currentIndex: searchIndex,
     activeMessageId: searchActiveMessageId,
+    activeOccurrence: searchActiveOccurrence,
     next: nextSearchHit,
     prev: prevSearchHit,
   } = useConversationSearch(scrollRef, messages)
+  const activeSearchQuery = searchOpen ? searchQuery.trim() : ''
   const [announcement, setAnnouncement] = useState('')
   const wasStreaming = useRef(false)
 
@@ -328,6 +330,12 @@ export function ChatView({
                 message={message}
                 agentName={agentName}
                 searchMatch={searchActiveMessageId === message.id}
+                searchQuery={activeSearchQuery}
+                searchActiveOccurrence={
+                  searchActiveMessageId === message.id
+                    ? searchActiveOccurrence
+                    : null
+                }
                 canRedo={canRedo}
                 onRedo={canRedo ? () => void redoMessage(message.id) : undefined}
                 canContinue={isLast && !isStreaming}
