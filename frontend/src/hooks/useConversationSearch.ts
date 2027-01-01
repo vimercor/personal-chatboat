@@ -1,9 +1,28 @@
 /** In-thread conversation search state, shortcut, and active-row scrolling. */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { RefObject } from 'react'
 import { findMatches, stepHit, type SearchHit } from '../lib/conversationSearch'
 import { prefersReducedMotion } from '../lib/reducedMotion'
 import type { Message } from '../types'
+
+/** Debounce window for recomputing hits while a reply is streaming. */
+const SEARCH_STREAM_DEBOUNCE_MS = 150
+
+function sameHits(a: SearchHit[], b: SearchHit[]): boolean {
+  if (a.length !== b.length) return false
+  return a.every(
+    (hit, index) =>
+      hit.messageId === b[index].messageId &&
+      hit.occurrence === b[index].occurrence,
+  )
+}
 
 export interface UseConversationSearchResult {
   open: boolean
@@ -26,7 +45,40 @@ export function useConversationSearch(
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [currentIndex, setCurrentIndex] = useState<number | null>(null)
-  const hits = useMemo(() => findMatches(messages, query), [messages, query])
+  const active = open && query.trim() !== ''
+  const [hits, setHits] = useState<SearchHit[]>([])
+  const hitsRef = useRef<SearchHit[]>([])
+  const previousRef = useRef({ active, query })
+
+  const commitHits = useCallback((next: SearchHit[]) => {
+    if (sameHits(hitsRef.current, next)) return
+    hitsRef.current = next
+    setHits(next)
+  }, [])
+
+  // Query/open changes and settled threads compute immediately. While a reply
+  // streams, token-driven message changes are trailing-debounced and the final
+  // state is flushed as soon as streaming ends (or the search closes).
+  useLayoutEffect(() => {
+    const streaming = messages.some((message) => message.status === 'streaming')
+    const previous = previousRef.current
+    const immediate =
+      !streaming || previous.active !== active || previous.query !== query
+    previousRef.current = { active, query }
+    if (!active) {
+      commitHits([])
+      return
+    }
+    if (immediate) {
+      commitHits(findMatches(messages, query))
+      return
+    }
+    const timer = setTimeout(() => {
+      commitHits(findMatches(messages, query))
+    }, SEARCH_STREAM_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [active, commitHits, messages, query])
+
   const hitKey = useMemo(
     () => hits.map((hit) => `${hit.messageId}:${hit.occurrence}`).join(','),
     [hits],

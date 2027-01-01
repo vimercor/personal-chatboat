@@ -2,7 +2,21 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useConversationSearch } from './useConversationSearch'
+import { findMatches } from '../lib/conversationSearch'
 import type { Message } from '../types'
+
+vi.mock('../lib/conversationSearch', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../lib/conversationSearch')>()
+  return {
+    ...actual,
+    findMatches: vi.fn((messages: Message[], query: string) =>
+      actual.findMatches(messages, query),
+    ),
+  }
+})
+
+const STREAM_DEBOUNCE_MS = 150
 
 function msg(id: number, role: Message['role'], content: string): Message {
   return {
@@ -13,6 +27,14 @@ function msg(id: number, role: Message['role'], content: string): Message {
     status: 'complete',
     created_at: '2026-01-01T00:00:00Z',
   }
+}
+
+function streamingMsg(id: number, content: string): Message {
+  return { ...msg(id, 'assistant', content), status: 'streaming' }
+}
+
+function assistantMsg(id: number, content: string): Message {
+  return msg(id, 'assistant', content)
 }
 
 const messages: Message[] = [
@@ -77,12 +99,19 @@ function pressFind(options: KeyboardEventInit = {}) {
   return event
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   cleanup()
+  const actual = await vi.importActual<
+    typeof import('../lib/conversationSearch')
+  >('../lib/conversationSearch')
+  const mocked = vi.mocked(findMatches)
+  mocked.mockReset()
+  mocked.mockImplementation(actual.findMatches)
 })
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -287,5 +316,209 @@ describe('useConversationSearch', () => {
     act(() => api.openSearch())
     expect(() => act(() => api.setQuery('needle'))).not.toThrow()
     expect(screen.getByTestId('scroller')).toBeTruthy()
+  })
+})
+
+describe('useConversationSearch recompute', () => {
+  const findMatchesMock = vi.mocked(findMatches)
+
+  it('does not compute hits while search is closed or the query is blank', () => {
+    const { rerender } = render(<Harness />)
+    expect(findMatchesMock).not.toHaveBeenCalled()
+    expect(api.hits).toEqual([])
+
+    rerender(<Harness rows={[msg(1, 'user', 'needle one')]} />)
+    expect(findMatchesMock).not.toHaveBeenCalled()
+    expect(api.hits).toEqual([])
+
+    act(() => api.openSearch())
+    expect(findMatchesMock).not.toHaveBeenCalled()
+    expect(api.hits).toEqual([])
+
+    act(() => api.setQuery('   '))
+    expect(findMatchesMock).not.toHaveBeenCalled()
+    expect(api.hits).toEqual([])
+  })
+
+  it('does not compute while closed even with a query, then computes immediately on open', () => {
+    render(<Harness />)
+    act(() => api.setQuery('needle'))
+    expect(findMatchesMock).not.toHaveBeenCalled()
+    expect(api.hits).toEqual([])
+
+    act(() => api.openSearch())
+    expect(findMatchesMock).toHaveBeenCalledTimes(1)
+    expect(api.hits).toEqual([
+      { messageId: 1, occurrence: 0 },
+      { messageId: 3, occurrence: 0 },
+      { messageId: 3, occurrence: 1 },
+    ])
+    expect(api.currentIndex).toBe(0)
+  })
+
+  it('computes hits immediately when the query is typed', () => {
+    vi.useFakeTimers()
+    try {
+      render(<Harness />)
+      act(() => api.openSearch())
+      act(() => api.setQuery('needle'))
+
+      expect(findMatchesMock).toHaveBeenCalledTimes(1)
+      expect(api.hits).toEqual([
+        { messageId: 1, occurrence: 0 },
+        { messageId: 3, occurrence: 0 },
+        { messageId: 3, occurrence: 1 },
+      ])
+      expect(api.currentIndex).toBe(0)
+
+      act(() => api.setQuery('   '))
+      expect(api.hits).toEqual([])
+      expect(api.currentIndex).toBeNull()
+      expect(findMatchesMock).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('debounces message-driven recomputes while a message is streaming', () => {
+    vi.useFakeTimers()
+    try {
+      const user = msg(1, 'user', 'needle question')
+      const base = [user, streamingMsg(2, 'first needle')]
+      const { rerender } = render(<Harness rows={base} />)
+      act(() => api.openSearch())
+      act(() => api.setQuery('needle'))
+      expect(api.hits).toEqual([
+        { messageId: 1, occurrence: 0 },
+        { messageId: 2, occurrence: 0 },
+      ])
+      expect(api.currentIndex).toBe(0)
+      findMatchesMock.mockClear()
+
+      rerender(
+        <Harness rows={[user, streamingMsg(2, 'first needle and another needle')]} />,
+      )
+      expect(findMatchesMock).not.toHaveBeenCalled()
+      expect(api.hits).toHaveLength(2)
+
+      act(() => {
+        vi.advanceTimersByTime(100)
+      })
+      rerender(
+        <Harness
+          rows={[user, streamingMsg(2, 'first needle and another needle plus needle')]}
+        />,
+      )
+      expect(findMatchesMock).not.toHaveBeenCalled()
+
+      // A later delta restarts the debounce window instead of firing early.
+      act(() => {
+        vi.advanceTimersByTime(STREAM_DEBOUNCE_MS - 1)
+      })
+      expect(findMatchesMock).not.toHaveBeenCalled()
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(findMatchesMock).toHaveBeenCalledTimes(1)
+      expect(api.hits).toEqual([
+        { messageId: 1, occurrence: 0 },
+        { messageId: 2, occurrence: 0 },
+        { messageId: 2, occurrence: 1 },
+        { messageId: 2, occurrence: 2 },
+      ])
+      expect(api.currentIndex).toBe(0)
+
+      // Navigation keeps working on the debounced hits.
+      act(() => api.next())
+      expect(api.activeMessageId).toBe(2)
+      expect(api.activeOccurrence).toBe(0)
+      act(() => api.next())
+      expect(api.activeMessageId).toBe(2)
+      expect(api.activeOccurrence).toBe(1)
+      act(() => api.prev())
+      expect(api.activeMessageId).toBe(2)
+      expect(api.activeOccurrence).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('flushes immediately when streaming ends and cancels a pending debounce', () => {
+    vi.useFakeTimers()
+    try {
+      const user = msg(1, 'user', 'needle question')
+      const { rerender } = render(
+        <Harness rows={[user, streamingMsg(2, 'needle')]} />,
+      )
+      act(() => api.openSearch())
+      act(() => api.setQuery('needle'))
+      findMatchesMock.mockClear()
+
+      rerender(<Harness rows={[user, streamingMsg(2, 'needle and needle')]} />)
+      expect(findMatchesMock).not.toHaveBeenCalled()
+      expect(api.hits).toHaveLength(2)
+
+      rerender(
+        <Harness
+          rows={[
+            user,
+            {
+              ...streamingMsg(2, 'needle and needle plus needle'),
+              status: 'complete',
+            },
+          ]}
+        />,
+      )
+      expect(findMatchesMock).toHaveBeenCalledTimes(1)
+      expect(api.hits).toEqual([
+        { messageId: 1, occurrence: 0 },
+        { messageId: 2, occurrence: 0 },
+        { messageId: 2, occurrence: 1 },
+        { messageId: 2, occurrence: 2 },
+      ])
+      expect(api.currentIndex).toBe(0)
+
+      // The pending debounce timer was cleared; no duplicate recompute.
+      act(() => {
+        vi.advanceTimersByTime(STREAM_DEBOUNCE_MS * 4)
+      })
+      expect(findMatchesMock).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('recomputes immediately when messages change without a streaming message and resets the index', () => {
+    const { rerender } = render(
+      <Harness rows={[msg(1, 'user', 'needle one')]} />,
+    )
+    act(() => api.openSearch())
+    act(() => api.setQuery('needle'))
+    findMatchesMock.mockClear()
+
+    rerender(
+      <Harness
+        rows={[msg(1, 'user', 'needle one'), assistantMsg(2, 'needle two')]}
+      />,
+    )
+    expect(findMatchesMock).toHaveBeenCalledTimes(1)
+    expect(api.hits).toEqual([
+      { messageId: 1, occurrence: 0 },
+      { messageId: 2, occurrence: 0 },
+    ])
+    expect(api.currentIndex).toBe(0)
+
+    act(() => api.next())
+    expect(api.currentIndex).toBe(1)
+    expect(api.activeMessageId).toBe(2)
+
+    rerender(
+      <Harness
+        rows={[msg(1, 'user', 'needle needle'), assistantMsg(2, 'needle two')]}
+      />,
+    )
+    expect(findMatchesMock).toHaveBeenCalledTimes(2)
+    expect(api.currentIndex).toBe(0)
+    expect(api.activeMessageId).toBe(1)
   })
 })
