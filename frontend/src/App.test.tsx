@@ -2233,11 +2233,60 @@ describe('App', () => {
     render(<App />)
     await user.click(await screen.findByText('Code session'))
     await user.click(await screen.findByRole('button', { name: 'Editor' }))
-    expect(screen.getByTestId('code-pane')).toBeTruthy()
-    await user.click(screen.getByRole('button', { name: 'Code pane menu' }))
+    expect(await screen.findByTestId('code-pane')).toBeTruthy()
+    await user.click(await screen.findByRole('button', { name: 'Code pane menu' }))
     await user.click(screen.getByRole('menuitem', { name: 'Move left' }))
     const pane = screen.getByTestId('code-pane').closest('[data-pane]') as HTMLElement
     expect(pane.style.order).toBe('1')
+  })
+
+  it('does not load the code pane until it is opened', async () => {
+    const { listThreads } = await import('./api/threads')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByText('Code session'))
+    // Closed pane: neither the editor nor its Suspense fallback is rendered,
+    // so the chat stays usable while the lazy chunk loads on demand.
+    await screen.findByRole('button', { name: 'Editor' })
+    expect(screen.queryByTestId('code-pane')).toBeNull()
+    expect(screen.queryByTestId('code-pane-loading')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Editor' }))
+    expect(await screen.findByTestId('code-pane')).toBeTruthy()
+    expect(screen.queryByTestId('code-pane-loading')).toBeNull()
+  })
+
+  it('restores an open code pane from persisted layout', async () => {
+    const { listThreads } = await import('./api/threads')
+    const opencodeThread: Thread = {
+      id: 20,
+      agent_id: 2,
+      title: 'Code session',
+      engine: 'opencode',
+      created_at: '2026-01-01T00:00:00Z',
+    }
+    vi.mocked(listThreads).mockResolvedValue([opencodeThread])
+    localStorage.setItem(
+      'chatbot.paneLayout',
+      JSON.stringify({
+        order: ['rail', 'chat', 'code'],
+        codeOpen: true,
+        codeWidth: 420,
+        treeCollapsed: false,
+      }),
+    )
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByText('Code session'))
+    expect(await screen.findByTestId('code-pane')).toBeTruthy()
   })
 
   it('drags the code pane past the old 720px cap', async () => {
@@ -2260,7 +2309,7 @@ describe('App', () => {
     await user.click(await screen.findByRole('button', { name: 'Editor' }))
     // Between the rail and the chat, the right divider grows the pane when
     // dragged right.
-    await user.click(screen.getByRole('button', { name: 'Code pane menu' }))
+    await user.click(await screen.findByRole('button', { name: 'Code pane menu' }))
     await user.click(screen.getByRole('menuitem', { name: 'Move left' }))
 
     const paneWidth = () => {
@@ -2307,8 +2356,7 @@ describe('App', () => {
     await user.click(await screen.findByText('Code session'))
     await user.click(await screen.findByRole('button', { name: 'Editor' }))
 
-    const overlay = screen
-      .getByTestId('code-pane')
+    const overlay = (await screen.findByTestId('code-pane'))
       .closest('[data-mode="overlay"]') as HTMLElement
     expect(overlay).not.toBeNull()
     // Full-bleed drawer: it covers the whole viewport, not a mid-screen strip.
@@ -2328,7 +2376,7 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Toggle sidebar' })).toBeTruthy()
     await user.click(screen.getByRole('button', { name: 'Editor' }))
     expect(
-      screen.getByTestId('code-pane').closest('[data-mode="overlay"]'),
+      (await screen.findByTestId('code-pane')).closest('[data-mode="overlay"]'),
     ).not.toBeNull()
   })
 
@@ -2496,7 +2544,7 @@ describe('App', () => {
     render(<App />)
     await user.click(await screen.findByText('Code session'))
     await user.click(await screen.findByRole('button', { name: 'Editor' }))
-    expect(screen.getByTestId('code-pane')).toBeTruthy()
+    expect(await screen.findByTestId('code-pane')).toBeTruthy()
 
     // Home from the rail, then open the local chat.
     await user.click(
@@ -2589,6 +2637,7 @@ describe('App', () => {
     const { container } = render(<App />)
     await user.click(await screen.findByText('Code session'))
     await user.click(await screen.findByRole('button', { name: 'Editor' }))
+    await screen.findByTestId('code-pane')
     await user.click(await screen.findByRole('button', { name: 'a.py' }))
     await screen.findByRole('tab', { name: 'a.py' })
     const content = () => container.querySelector('.cm-content')

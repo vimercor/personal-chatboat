@@ -1,5 +1,13 @@
 /** App shell: project rail, home/settings/session views, and modals. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import {
   createAgent,
   deleteAgent,
@@ -62,7 +70,7 @@ import { AgentModal } from './components/AgentModal'
 import { AppRail } from './components/AppRail'
 import { RunInbox } from './components/RunInbox'
 import { Breadcrumb } from './components/Breadcrumb'
-import { CodePane, type OpenFileRequest } from './components/CodePane'
+import type { OpenFileRequest } from './components/CodePane'
 import { CommandPalette, type PaletteAction, type PaletteActionId } from './components/CommandPalette'
 import { ChatView, OpenCodeControls } from './components/ChatView'
 import { AuiChatView } from './spike/AuiChatView'
@@ -92,6 +100,13 @@ import {
 } from './lib/paneLayout'
 import { currentRunCalls } from './lib/toolCalls'
 import type { Agent, Folder, Project, Thread } from './types'
+
+/** Split the editor (CodeMirror + language packs) out of the entry chunk. */
+const CodePane = lazy(() =>
+  import('./components/CodePane').then((module) => ({
+    default: module.CodePane,
+  })),
+)
 
 /** Open agent modal: `agent` is the agent to edit, or null to create one. */
 interface ModalState {
@@ -1028,16 +1043,29 @@ export default function App() {
     </button>
   )
   const codePaneElement = (
-    <CodePane
-      threadId={activeThreadId ?? 0}
-      treeCollapsed={paneLayout.treeCollapsed}
-      onToggleTree={toggleTree}
-      onExpandTree={expandTree}
-      paneMenu={isNarrow ? overlayCloseButton : codeMenu}
-      openRequest={openRequest}
-      onOpenRequestHandled={handleOpenRequestHandled}
-      toolCalls={currentRunCalls(chat.toolCalls, chat.messages)}
-    />
+    <Suspense
+      fallback={
+        <div
+          data-testid="code-pane-loading"
+          role="status"
+          className="flex h-full min-h-0 min-w-0 flex-1 items-center justify-center text-xs"
+          style={{ backgroundColor: 'var(--bg)', color: 'var(--ink-faint)' }}
+        >
+          Loading editor…
+        </div>
+      }
+    >
+      <CodePane
+        threadId={activeThreadId ?? 0}
+        treeCollapsed={paneLayout.treeCollapsed}
+        onToggleTree={toggleTree}
+        onExpandTree={expandTree}
+        paneMenu={isNarrow ? overlayCloseButton : codeMenu}
+        openRequest={openRequest}
+        onOpenRequestHandled={handleOpenRequestHandled}
+        toolCalls={currentRunCalls(chat.toolCalls, chat.messages)}
+      />
+    </Suspense>
   )
   const railWrapperClass =
     'h-full shrink-0 ' +
