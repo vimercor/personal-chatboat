@@ -109,6 +109,57 @@ describe('useActiveRuns', () => {
     expect(result.current.runs).toEqual([run('a')])
   })
 
+  it('skips state updates when a poll returns structurally identical runs', async () => {
+    // A fresh array with equal fields on every poll: the comparison has to be
+    // structural, not referential.
+    list.mockImplementation(async () => [run('a')])
+    let renders = 0
+    const { result } = renderHook(() => {
+      renders += 1
+      return useActiveRuns(1000)
+    })
+    await tick()
+    expect(result.current.runs).toEqual([run('a')])
+    const rendersAfterMount = renders
+
+    await tick(1000)
+    await tick(1000)
+
+    expect(list).toHaveBeenCalledTimes(3)
+    expect(result.current.runs).toEqual([run('a')])
+    expect(renders).toBe(rendersAfterMount)
+  })
+
+  it('updates when a polled run field changes', async () => {
+    list
+      .mockImplementationOnce(async () => [run('a')])
+      .mockImplementation(async () => [
+        {
+          ...run('a'),
+          status: 'finished',
+          finishedAt: '2026-01-01T00:01:00Z',
+        },
+      ])
+    let renders = 0
+    const { result } = renderHook(() => {
+      renders += 1
+      return useActiveRuns(1000)
+    })
+    await tick()
+    const rendersAfterMount = renders
+
+    await tick(1000)
+
+    expect(result.current.runs).toEqual([
+      {
+        ...run('a'),
+        status: 'finished',
+        finishedAt: '2026-01-01T00:01:00Z',
+      },
+    ])
+    expect(renders).toBeGreaterThan(rendersAfterMount)
+  })
+
   it('stops polling and ignores late responses after unmount', async () => {
     const slow = deferred()
     list.mockReturnValueOnce(slow.promise)

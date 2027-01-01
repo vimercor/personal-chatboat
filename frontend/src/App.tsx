@@ -45,7 +45,7 @@ import {
   type ThemeId,
 } from './lib/themes'
 import { dropThreadBuffers, hasDirtyBuffers } from './lib/editBuffers'
-import { readDrafts, setDraft, writeDrafts, type DraftMap } from './lib/drafts'
+import { readDrafts, setDraft, type DraftMap } from './lib/drafts'
 import { appendInputHistory, readInputHistory } from './lib/inputHistory'
 import {
   applyFontSize,
@@ -58,6 +58,7 @@ import {
 } from './lib/layoutPrefs'
 import { pushRecent, readRecent, writeRecent } from './lib/recentThreads'
 import { useActiveRuns } from './hooks/useActiveRuns'
+import { usePersistedDrafts } from './hooks/usePersistedDrafts'
 import { useChat } from './hooks/useChat'
 import { useFollowUps } from './hooks/useFollowUps'
 import { useEscapeStop } from './hooks/useEscapeStop'
@@ -337,14 +338,11 @@ export default function App() {
       : null
   // Drafts are persisted from the state React committed, never from inside an
   // updater: updaters must stay pure, and in development StrictMode calls them
-  // twice. The ref is the last state written; it starts as what was just read,
-  // so nothing is written back until a draft changes.
-  const persistedDrafts = useRef(drafts)
+  // twice. Writes are debounced, so flush when switching away from a thread.
+  const flushDrafts = usePersistedDrafts(drafts)
   useEffect(() => {
-    if (drafts === persistedDrafts.current) return
-    writeDrafts(drafts)
-    persistedDrafts.current = drafts
-  }, [drafts])
+    flushDrafts()
+  }, [activeThreadId, flushDrafts])
   const handleDraftChange = useCallback(
     (text: string) => {
       if (activeThreadId === null) return

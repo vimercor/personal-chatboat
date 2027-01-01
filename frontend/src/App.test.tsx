@@ -2154,9 +2154,11 @@ describe('App', () => {
     await userEvent.click(screen.getByRole('button', { name: /send/i }))
 
     await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(''))
-    expect(JSON.parse(localStorage.getItem('chatbot.drafts')!)).toEqual({
-      '11': 'second',
-    })
+    await waitFor(() =>
+      expect(JSON.parse(localStorage.getItem('chatbot.drafts')!)).toEqual({
+        '11': 'second',
+      }),
+    )
   })
 
   it('records sent drafts in per-thread input history and recalls them with ArrowUp', async () => {
@@ -2195,7 +2197,7 @@ describe('App', () => {
     await userEvent.type(box, 'typed note')
 
     expect((box as HTMLTextAreaElement).value).toBe('typed note')
-    expect(readDrafts()).toEqual({ '10': 'typed note' })
+    await waitFor(() => expect(readDrafts()).toEqual({ '10': 'typed note' }))
   })
 
   it('test_starter_prompt_reaches_storage_and_the_composer', async () => {
@@ -2253,9 +2255,78 @@ describe('App', () => {
 
     await userEvent.type(box, '!')
     expect((box as HTMLTextAreaElement).value).toBe('restored!')
-    expect(draftWrites()).toBe(1)
+    await waitFor(() => expect(draftWrites()).toBe(1))
     expect(readDrafts()).toEqual({ '10': 'restored!' })
     setItem.mockRestore()
+  })
+
+  it('coalesces rapid draft edits into one debounced storage write', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    const draftWrites = () =>
+      setItem.mock.calls.filter(([key]) => key === 'chatbot.drafts').length
+
+    fireEvent.change(box, { target: { value: 'h' } })
+    fireEvent.change(box, { target: { value: 'he' } })
+    fireEvent.change(box, { target: { value: 'hello' } })
+
+    expect((box as HTMLTextAreaElement).value).toBe('hello')
+    expect(draftWrites()).toBe(0)
+    await waitFor(() => expect(draftWrites()).toBe(1), { timeout: 1500 })
+    expect(readDrafts()).toEqual({ '10': 'hello' })
+    setItem.mockRestore()
+  })
+
+  it('flushes a pending draft when the page unloads', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([thread])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+
+    fireEvent.change(box, { target: { value: 'unsaved draft' } })
+    expect(readDrafts()).toEqual({})
+
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+
+    expect(readDrafts()).toEqual({ '10': 'unsaved draft' })
+  })
+
+  it('flushes a pending draft when switching threads', async () => {
+    const { listAgents } = await import('./api/agents')
+    const { listThreads, getMessages } = await import('./api/threads')
+    vi.mocked(listAgents).mockResolvedValue([agent])
+    vi.mocked(listThreads).mockResolvedValue([
+      thread,
+      { ...thread, id: 11, title: 'Second thread' },
+    ])
+    vi.mocked(getMessages).mockResolvedValue([message])
+
+    render(<App />)
+    await userEvent.click(await screen.findByText('First thread'))
+    const box = await screen.findByRole('textbox', { name: 'Message draft' })
+
+    fireEvent.change(box, { target: { value: 'switching draft' } })
+    expect(readDrafts()).toEqual({})
+    await userEvent.click(
+      within(screen.getByLabelText('Projects')).getByRole('button', {
+        name: 'Home',
+      }),
+    )
+
+    expect(readDrafts()).toEqual({ '10': 'switching draft' })
   })
 
   it('test_one_committed_starter_prompt_is_one_storage_write', async () => {
