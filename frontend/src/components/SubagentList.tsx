@@ -1,5 +1,5 @@
-/** Persistent list of the current turn's subagent child sessions. */
-import { useEffect, useState } from 'react'
+/** Collapsible list of the current turn's subagent child sessions. */
+import { useEffect, useId, useState } from 'react'
 import { prefersReducedMotion } from '../lib/reducedMotion'
 import { formatElapsed } from '../lib/subagentView'
 import type { SubagentRun, SubagentStatus, ToolCall } from '../types'
@@ -60,8 +60,12 @@ function detail(value: unknown): string {
 export function SubagentList({ subagents }: { subagents: SubagentRun[] }) {
   const reducedMotion = prefersReducedMotion()
   const [now, setNow] = useState(Date.now)
-  const running =
-    !reducedMotion && subagents.some((run) => run.status === 'running')
+  // Expanded keeps the at-a-glance card stack; collapsing folds the block to a
+  // single summary row so a long task list never pushes the chat out of view.
+  const [expanded, setExpanded] = useState(true)
+  const panelId = useId()
+  const anyRunning = subagents.some((run) => run.status === 'running')
+  const running = !reducedMotion && anyRunning
 
   useEffect(() => {
     if (!running) return
@@ -70,20 +74,61 @@ export function SubagentList({ subagents }: { subagents: SubagentRun[] }) {
     return () => clearInterval(timer)
   }, [running])
 
+  // The run ended; the next run starts expanded again.
+  useEffect(() => {
+    if (subagents.length === 0) setExpanded(true)
+  }, [subagents.length])
+
   if (subagents.length === 0) return null
 
   // Reduced motion shows a static elapsed value computed at render, not a tick.
   const current = reducedMotion ? Date.now() : now
+  const runningCount = subagents.filter((run) => run.status === 'running').length
+  const summary = [
+    'Subagents',
+    `${subagents.length} task${subagents.length === 1 ? '' : 's'}`,
+    runningCount > 0 ? `${runningCount} running` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
-    <ul
-      aria-label="Subagents"
-      className="flex max-h-[30dvh] min-w-0 flex-col gap-[var(--space-1)] overflow-y-auto px-[var(--space-3)] py-[var(--space-1)] text-sm"
-    >
-      {subagents.map((run) => (
-        <SubagentCard key={run.id} run={run} now={current} />
-      ))}
-    </ul>
+    <div className="flex min-w-0 flex-col">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        className="flex w-full items-center gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-2)] text-left text-sm hover:text-[var(--ink)] focus-visible:outline-none"
+        style={{ color: 'var(--ink-muted)' }}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        <ChevronRightIcon
+          className={
+            'h-3.5 w-3.5 transition-transform duration-200 motion-reduce:transition-none ' +
+            (expanded ? 'rotate-90' : '')
+          }
+        />
+        <span className="min-w-0 flex-1 truncate tabular-nums">{summary}</span>
+        {anyRunning && (
+          <span
+            aria-hidden="true"
+            className="h-2.5 w-2.5 shrink-0 rounded-full"
+            style={{ backgroundColor: 'var(--ink-muted)' }}
+          />
+        )}
+      </button>
+      {expanded && (
+        <ul
+          id={panelId}
+          aria-label="Subagents"
+          className="flex max-h-[35vh] min-w-0 flex-col gap-[var(--space-2)] overflow-y-auto px-[var(--space-3)] pb-[var(--space-2)] text-sm"
+        >
+          {subagents.map((run) => (
+            <SubagentCard key={run.id} run={run} now={current} />
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 

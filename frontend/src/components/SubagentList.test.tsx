@@ -182,11 +182,37 @@ describe('SubagentList', () => {
     expect(screen.queryByText(/undefined/)).toBeNull()
   })
 
-  it('test_caps_the_list_with_internal_scrolling', () => {
+  it('test_header_summarizes_tasks_and_running_count', () => {
+    render(<SubagentList subagents={[running, done, failed]} />)
+
+    const header = screen.getByRole('button', { name: /subagents/i })
+    expect(header.textContent).toBe('Subagents · 3 tasks · 1 running')
+    expect(header.getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('test_collapsing_the_block_hides_cards_and_keeps_the_summary', async () => {
+    const user = userEvent.setup()
+    render(<SubagentList subagents={[running, done]} />)
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+
+    const header = screen.getByRole('button', { name: /subagents/i })
+    await user.click(header)
+
+    expect(header.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0)
+    // The one-line summary stays so tasks remain trackable while folded.
+    expect(screen.getByText('Subagents · 2 tasks · 1 running')).toBeTruthy()
+
+    await user.click(header)
+    expect(header.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  it('test_caps_the_expanded_list_with_internal_scrolling', () => {
     render(<SubagentList subagents={[running, done]} />)
 
     const list = screen.getByRole('list', { name: 'Subagents' })
-    expect(list.className).toContain('max-h-[30dvh]')
+    expect(list.className).toContain('max-h-[35vh]')
     expect(list.className).toContain('overflow-y-auto')
   })
 })

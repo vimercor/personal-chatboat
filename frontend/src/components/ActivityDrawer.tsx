@@ -1,4 +1,4 @@
-/** Collapsible tool-call activity and persistent subagent list above the composer. */
+/** Collapsible tool-call activity and collapsible subagent list above the composer. */
 import { useEffect, useRef, useState } from 'react'
 import { matchedCallIds, subagentLabel } from '../lib/subagentView'
 import { filePathFromToolCall } from '../lib/toolCallFiles'
