@@ -179,15 +179,72 @@ def test_generate_captures_messages_model_and_key_and_orders_context(conn, monke
     assert calls[0]["model"] == "test/thread-model"
     assert calls[0]["api_key"] == "sk-unit-key"
     assert calls[0]["messages"] == [
-        {"role": "system", "content": SUGGESTION_PROMPT},
         {"role": "user", "content": "u6"},
         {"role": "assistant", "content": "a7"},
         {"role": "user", "content": "u8"},
         {"role": "assistant", "content": "a9"},
         {"role": "user", "content": long_user[:1500]},
         {"role": "assistant", "content": "a11"},
+        {"role": "user", "content": SUGGESTION_PROMPT},
     ]
     assert CONTEXT_MESSAGES == 6
+
+
+def test_generate_prefers_configured_suggestions_model(conn, monkeypatch) -> None:
+    thread_id, agent_id = _unit_thread(conn)
+    conn.execute(
+        "UPDATE agents SET model = ? WHERE id = ?",
+        ("test/thread-model", agent_id),
+    )
+    conn.commit()
+    app_settings.set_compaction_model(conn, "test/compaction-model")
+    app_settings.set_suggestions_model(conn, "test/configured-model")
+    app_settings.set_openrouter_key(conn, "sk-unit-key")
+    _add(conn, thread_id, "user", "question")
+    _add(conn, thread_id, "assistant", "answer")
+
+    calls = _fake_complete(monkeypatch, reply='["Follow up"]')
+
+    result = asyncio.run(generate(conn, thread_id))
+
+    assert result == ["Follow up"]
+    assert len(calls) == 1
+    assert calls[0]["model"] == "test/configured-model"
+
+
+@pytest.mark.parametrize(
+    ("agent_model", "expected"),
+    [
+        ("openai/gpt-4o-mini", "openai/gpt-4o-mini"),
+        ("opencode/agent", "test/compaction-model"),
+    ],
+)
+def test_generate_ignores_opencode_suggestions_model_setting(
+    conn, monkeypatch, agent_model: str, expected: str
+) -> None:
+    thread_id, agent_id = _unit_thread(conn)
+    conn.execute(
+        "UPDATE agents SET model = ? WHERE id = ?", (agent_model, agent_id)
+    )
+    conn.commit()
+    app_settings.set_compaction_model(conn, "test/compaction-model")
+    app_settings.set_openrouter_key(conn, "sk-unit-key")
+    # Bypass the API to simulate a stale/injected setting in storage.
+    conn.execute(
+        "INSERT INTO app_settings (key, value, updated_at)"
+        " VALUES ('suggestions_model', 'opencode/agent', 'now')"
+    )
+    conn.commit()
+    _add(conn, thread_id, "user", "question")
+    _add(conn, thread_id, "assistant", "answer")
+
+    calls = _fake_complete(monkeypatch, reply='["Follow up"]')
+
+    result = asyncio.run(generate(conn, thread_id))
+
+    assert result == ["Follow up"]
+    assert len(calls) == 1
+    assert calls[0]["model"] == expected
 
 
 def test_generate_falls_back_to_compaction_model_when_agent_model_empty(
@@ -375,10 +432,11 @@ def test_post_suggestions_returns_generated_list(client, api_conn, monkeypatch) 
     assert response.json() == {"suggestions": ["What else?", "Summarize"]}
     assert len(calls) == 1
     assert calls[0]["api_key"] == "sk-secret-test-key"
-    assert calls[0]["messages"][0] == {
-        "role": "system",
+    assert calls[0]["messages"][-1] == {
+        "role": "user",
         "content": SUGGESTION_PROMPT,
     }
+    assert calls[0]["messages"][0]["role"] == "user"
     assert "sk-secret-test-key" not in response.text
 
 

@@ -254,6 +254,64 @@ def test_put_compaction_model_503_when_remote_fails(
     assert _rows(db_path) == []
 
 
+# -- Suggestions model routes -----------------------------------------------
+
+
+def test_get_suggestions_model_defaults_empty(client: TestClient) -> None:
+    """When nothing is persisted, the suggestions model is empty (Auto)."""
+    response = client.get("/api/settings/suggestions/model")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"model": ""}
+
+
+def test_put_then_get_suggestions_model_round_trip(
+    client: TestClient, db_path: Path
+) -> None:
+    saved = client.put(
+        "/api/settings/suggestions/model", json={"model": "openai/gpt-4o-mini"}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {"model": "openai/gpt-4o-mini"}
+
+    result = client.get("/api/settings/suggestions/model")
+    assert result.status_code == 200, result.text
+    assert result.json() == {"model": "openai/gpt-4o-mini"}
+
+    assert _rows(db_path) == [("suggestions_model", "openai/gpt-4o-mini")]
+
+
+def test_put_empty_suggestions_model_means_auto(
+    client: TestClient, db_path: Path
+) -> None:
+    saved = client.put("/api/settings/suggestions/model", json={"model": ""})
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {"model": ""}
+    assert client.get("/api/settings/suggestions/model").json() == {"model": ""}
+    assert _rows(db_path) == [("suggestions_model", "")]
+
+
+def test_put_invalid_suggestions_model_422_persists_nothing(
+    client: TestClient, db_path: Path
+) -> None:
+    response = client.put(
+        "/api/settings/suggestions/model", json={"model": "no-slash"}
+    )
+    assert response.status_code == 422, response.text
+    assert _rows(db_path) == []
+
+
+@pytest.mark.parametrize(
+    "model", ["opencode/agent", "opencode/deepseek-v4.1-flash-free"]
+)
+def test_put_opencode_suggestions_model_422_persists_nothing(
+    client: TestClient, db_path: Path, model: str
+) -> None:
+    response = client.put("/api/settings/suggestions/model", json={"model": model})
+    assert response.status_code == 422, response.text
+    assert "openrouter" in response.json()["detail"].lower()
+    assert _rows(db_path) == []
+
+
 # -- Data directory resolution ------------------------------------------------
 
 

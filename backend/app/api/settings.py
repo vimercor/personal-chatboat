@@ -256,3 +256,39 @@ def put_compaction_model(
 
     # Only persist on success.
     return {"model": app_settings.set_compaction_model(conn, model)}
+
+
+# -- Suggestions model --------------------------------------------------------
+
+
+@router.get("/suggestions/model")
+def get_suggestions_model(conn: Conn) -> dict[str, str]:
+    """Return the locally persisted suggestions model ('' means Auto)."""
+    return {"model": app_settings.get_suggestions_model(conn)}
+
+
+class SuggestionsModelRequest(pydantic.BaseModel):
+    """Body for setting the suggestions model."""
+
+    model: str
+
+
+@router.put("/suggestions/model")
+def put_suggestions_model(
+    body: SuggestionsModelRequest, conn: Conn
+) -> dict[str, str]:
+    """Validate and persist the suggestions model locally (no OpenCode call)."""
+    model = body.model.strip()
+    if model != "":
+        try:
+            model = validate_model_id(model, field="model")
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+            ) from exc
+        if model.startswith("opencode/"):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="suggestions model must be an OpenRouter model ID",
+            )
+    return {"model": app_settings.set_suggestions_model(conn, model)}

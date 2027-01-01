@@ -16,6 +16,7 @@ OPENROUTER_API_KEY_KEY = "openrouter_api_key"
 THEME_IDS = ("light", "dark-warm", "dark-neutral")
 DEFAULT_THEME = "light"
 COMPACTION_MODEL_KEY = "compaction_model"
+SUGGESTIONS_MODEL_KEY = "suggestions_model"
 
 # Extra roots saved in Settings, loaded at startup and on save so folder
 # browsing sees them immediately without restarting the process.
@@ -142,6 +143,21 @@ def get_compaction_model(conn: sqlite3.Connection) -> str:
 def set_compaction_model(conn: sqlite3.Connection, model: str) -> str:
     """Persist the compaction model and return it."""
     _set(conn, COMPACTION_MODEL_KEY, model)
+    conn.commit()
+    return model
+
+
+def get_suggestions_model(conn: sqlite3.Connection) -> str:
+    """Return the stored suggestions model, or '' (Auto) when unset."""
+    row = conn.execute(
+        "SELECT value FROM app_settings WHERE key = ?", (SUGGESTIONS_MODEL_KEY,)
+    ).fetchone()
+    return str(row["value"]) if row is not None else ""
+
+
+def set_suggestions_model(conn: sqlite3.Connection, model: str) -> str:
+    """Persist the suggestions model and return it."""
+    _set(conn, SUGGESTIONS_MODEL_KEY, model)
     conn.commit()
     return model
 

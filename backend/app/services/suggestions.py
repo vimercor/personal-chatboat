@@ -68,6 +68,9 @@ def parse_suggestions(reply: str) -> list[str]:
 
 
 def _model_for_thread(conn: sqlite3.Connection, thread: Thread) -> str:
+    configured = app_settings.get_suggestions_model(conn).strip()
+    if configured and not configured.startswith("opencode/"):
+        return configured
     row = conn.execute(
         "SELECT model FROM agents WHERE id = ?", (thread.agent_id,)
     ).fetchone()
@@ -104,7 +107,7 @@ async def generate(conn: sqlite3.Connection, thread_id: int) -> list[str]:
     transcript = [
         {"role": row["role"], "content": row["content"][:1500]} for row in recent
     ]
-    messages = [{"role": "system", "content": SUGGESTION_PROMPT}, *transcript]
+    messages = [*transcript, {"role": "user", "content": SUGGESTION_PROMPT}]
     model = _model_for_thread(conn, thread)
     api_key = app_settings.get_openrouter_key(conn)
     if not api_key:
