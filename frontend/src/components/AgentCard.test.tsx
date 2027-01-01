@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { AgentCard } from './AgentCard'
+import { OpenCodeAgentCard } from './OpenCodeAgentCard'
 import type { Agent } from '../types'
+import type { OpenCodeAgent } from '../api/opencode'
 
 const agent: Agent = {
   id: 1,
@@ -71,5 +73,55 @@ describe('AgentCard', () => {
     )
     expect(screen.queryByText(/temperature/i)).toBeNull()
     expect(screen.queryByText('helper-a1b2')).toBeNull()
+  })
+})
+
+const openCodeAgent: OpenCodeAgent = {
+  name: 'ask-chat',
+  description: 'Answer questions',
+  mode: 'primary',
+  hidden: true,
+  model: 'openrouter/anthropic/claude-3',
+  variant: 'high',
+  permissions: [],
+  steps: 15,
+  system: 'Be helpful.',
+}
+
+describe('OpenCodeAgentCard', () => {
+  it('renders the initial, name, provider pill, mono model, description, and meta', () => {
+    render(<OpenCodeAgentCard agent={openCodeAgent} />)
+
+    expect(screen.getByTestId('opencode-agent-avatar').textContent).toBe('A')
+    expect(screen.getByText('ask-chat')).toBeTruthy()
+    expect(
+      screen.getByTestId('opencode-agent-provider-pill').textContent,
+    ).toBe('openrouter')
+    expect(
+      screen.getByText('openrouter/anthropic/claude-3').className,
+    ).toContain('font-mono')
+    expect(screen.getByText('Answer questions')).toBeTruthy()
+    expect(screen.getByText('steps 15')).toBeTruthy()
+    expect(screen.getByText('variant high')).toBeTruthy()
+  })
+
+  it('omits the provider pill, description, and meta when absent', () => {
+    render(
+      <OpenCodeAgentCard
+        agent={{
+          ...openCodeAgent,
+          model: 'gpt-4o',
+          description: '',
+          variant: null,
+          steps: null,
+        }}
+      />,
+    )
+
+    expect(screen.queryByTestId('opencode-agent-provider-pill')).toBeNull()
+    expect(screen.getByText('gpt-4o')).toBeTruthy()
+    expect(screen.queryByText('Answer questions')).toBeNull()
+    expect(screen.queryByText(/steps/)).toBeNull()
+    expect(screen.queryByText(/variant/)).toBeNull()
   })
 })

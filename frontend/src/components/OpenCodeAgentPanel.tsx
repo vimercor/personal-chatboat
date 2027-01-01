@@ -7,6 +7,7 @@ import {
   updateOpenCodeAgent,
 } from '../api/opencode'
 import type { OpenCodeAgent, OpenCodeModel, PermissionRule } from '../api/opencode'
+import { OpenCodeAgentCard } from './OpenCodeAgentCard'
 
 const inputClass =
   'w-full rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)] text-sm'
@@ -19,7 +20,7 @@ const fieldStyle = {
 export function OpenCodeAgentPanel() {
   const [agents, setAgents] = useState<OpenCodeAgent[]>([])
   const [models, setModels] = useState<OpenCodeModel[]>([])
-  const [selected, setSelected] = useState('')
+  const [loading, setLoading] = useState(true)
   const [draft, setDraft] = useState<OpenCodeAgent | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
@@ -32,16 +33,14 @@ export function OpenCodeAgentPanel() {
         if (cancelled) return
         setAgents(agentList.agents)
         setModels(modelList.models)
-        const first = agentList.agents[0]
-        if (first) {
-          setSelected(first.name)
-          setDraft(first)
-        }
       })
       .catch((err: unknown) => {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Could not load agents')
         }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
       })
     return () => {
       cancelled = true
@@ -58,9 +57,14 @@ export function OpenCodeAgentPanel() {
     setStatus(null)
   }
 
-  function selectAgent(name: string) {
-    setSelected(name)
-    setDraft(agents.find((agent) => agent.name === name) ?? null)
+  function editAgent(agent: OpenCodeAgent) {
+    setDraft(agent)
+    setStatus(null)
+    setError(null)
+  }
+
+  function backToList() {
+    setDraft(null)
     setStatus(null)
     setError(null)
   }
@@ -134,36 +138,67 @@ export function OpenCodeAgentPanel() {
     }
   }
 
-  if (agents.length === 0) {
+  if (loading) {
     return (
       <p className="text-sm" style={{ color: 'var(--ink-faint)' }}>
+        Loading agents…
+      </p>
+    )
+  }
+
+  if (agents.length === 0) {
+    return (
+      <p
+        role={error ? 'alert' : undefined}
+        className="text-sm"
+        style={{ color: error ? 'var(--accent)' : 'var(--ink-faint)' }}
+      >
         {error ?? 'No OpenCode agents yet. Run the seed script to create them.'}
       </p>
     )
   }
 
+  if (!draft) {
+    return (
+      <ul>
+        {agents.map((agent) => (
+          <li
+            key={agent.name}
+            className="list-row group flex items-center gap-[var(--space-2)] px-[var(--space-2)] py-[var(--space-2)]"
+          >
+            <div className="min-w-0 flex-1">
+              <OpenCodeAgentCard agent={agent} />
+            </div>
+            <button
+              type="button"
+              aria-label={`Edit OpenCode agent ${agent.name}`}
+              className="rounded-[var(--radius-sm)] px-[var(--space-1)] text-xs"
+              style={{ color: 'var(--ink-muted)' }}
+              onClick={() => editAgent(agent)}
+            >
+              Edit
+            </button>
+          </li>
+        ))}
+      </ul>
+    )
+  }
+
   return (
     <div className="flex flex-col gap-[var(--space-2)]">
-      <label className="flex items-center gap-[var(--space-2)] text-sm" style={{ color: 'var(--ink)' }}>
-        Agent
-        <select
-          aria-label="OpenCode agent to edit"
-          className={inputClass}
-          style={fieldStyle}
-          value={selected}
-          onChange={(event) => selectAgent(event.target.value)}
+      <div className="flex items-center justify-between gap-[var(--space-2)]">
+        <span
+          className="truncate text-sm font-medium"
+          style={{ color: 'var(--ink)' }}
         >
-          {agents.map((agent) => (
-            <option key={agent.name} value={agent.name}>
-              {agent.name}
-            </option>
-          ))}
-        </select>
-      </label>
+          {draft.name}
+        </span>
+        <button type="button" className="shell-button" onClick={backToList}>
+          Back
+        </button>
+      </div>
 
-      {draft && (
-        <>
-          <label className="flex flex-col gap-[var(--space-1)] text-sm" style={{ color: 'var(--ink)' }}>
+      <label className="flex flex-col gap-[var(--space-1)] text-sm" style={{ color: 'var(--ink)' }}>
             Description
             <input
               aria-label="Agent description"
@@ -331,8 +366,6 @@ export function OpenCodeAgentPanel() {
               {saving ? 'Saving…' : 'Save agent'}
             </button>
           </div>
-        </>
-      )}
     </div>
   )
 }
