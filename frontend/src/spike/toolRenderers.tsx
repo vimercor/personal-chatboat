@@ -226,7 +226,14 @@ export function PermissionRenderer({
   permissions: PermissionRequest[]
   onReply: (requestId: string, decision: PermissionDecision) => void
 }) {
-  return <PermissionBar permissions={permissions} onReply={onReply} />
+  return (
+    <div
+      data-testid="permission-renderer"
+      className="max-h-[60dvh] overflow-y-auto"
+    >
+      <PermissionBar permissions={permissions} onReply={onReply} />
+    </div>
+  )
 }
 
 /**
@@ -243,5 +250,12 @@ export function FormRenderer({
   onSubmit: (formId: string, answer: FormAnswer) => void
   onCancel: (formId: string) => void
 }) {
-  return <FormBar forms={forms} onSubmit={onSubmit} onCancel={onCancel} />
+  return (
+    <div
+      data-testid="form-renderer"
+      className="max-h-[60dvh] overflow-y-auto"
+    >
+      <FormBar forms={forms} onSubmit={onSubmit} onCancel={onCancel} />
+    </div>
+  )
 }

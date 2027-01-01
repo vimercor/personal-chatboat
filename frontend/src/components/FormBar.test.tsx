@@ -307,4 +307,22 @@ describe('FormBar', () => {
 
     expect(screen.queryByRole('alert')).toBeNull()
   })
+
+  it('caps the card, form body and option list with internal scrolling', () => {
+    const { container } = render(
+      <FormBar forms={[form()]} onSubmit={vi.fn()} onCancel={vi.fn()} />,
+    )
+
+    const shell = screen.getByRole('alert')
+    expect(shell.className).toContain('max-h-[40dvh]')
+    expect(shell.className).toContain('overflow-y-auto')
+
+    const body = screen.getByTestId('form-body')
+    expect(body.className).toContain('max-h-[24dvh]')
+    expect(body.className).toContain('overflow-y-auto')
+
+    const optionList = container.querySelector('fieldset .overflow-y-auto')
+    expect(optionList).toBeTruthy()
+    expect((optionList as HTMLElement).className).toContain('max-h-[10rem]')
+  })
 })

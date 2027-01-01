@@ -123,4 +123,12 @@ describe('MemoryChips', () => {
     )
     expect(onRemove).toHaveBeenCalledWith(entries[1])
   })
+
+  it('caps the memory strip with internal scrolling', () => {
+    render(<MemoryChips entries={entries} onRemove={vi.fn()} />)
+
+    const strip = screen.getByRole('region', { name: 'Memory' })
+    expect(strip.className).toContain('max-h-[20dvh]')
+    expect(strip.className).toContain('overflow-y-auto')
+  })
 })

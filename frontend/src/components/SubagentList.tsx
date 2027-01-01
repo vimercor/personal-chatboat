@@ -78,7 +78,7 @@ export function SubagentList({ subagents }: { subagents: SubagentRun[] }) {
   return (
     <ul
       aria-label="Subagents"
-      className="flex min-w-0 flex-col gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-2)] text-sm"
+      className="flex max-h-[30dvh] min-w-0 flex-col gap-[var(--space-1)] overflow-y-auto px-[var(--space-3)] py-[var(--space-1)] text-sm"
     >
       {subagents.map((run) => (
         <SubagentCard key={run.id} run={run} now={current} />

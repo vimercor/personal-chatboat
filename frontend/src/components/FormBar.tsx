@@ -22,16 +22,16 @@ export function FormBar({
     <div
       role="alert"
       aria-live="assertive"
-      className="flex flex-col gap-[var(--space-3)] rounded-t-[var(--radius-md)] border border-b-0 bg-[var(--surface)] px-[var(--space-4)] py-[var(--space-3)] text-sm"
+      className="flex max-h-[40dvh] flex-col gap-[var(--space-2)] overflow-y-auto rounded-t-[var(--radius-md)] border border-b-0 bg-[var(--surface)] px-[var(--space-3)] py-[var(--space-2)] text-sm"
       style={{
         borderColor: 'var(--edge)',
         boxShadow: '0 -4px 16px var(--shadow)',
       }}
     >
-      <header className="flex items-start gap-[var(--space-3)]">
+      <header className="flex items-start gap-[var(--space-2)]">
         <span
           aria-hidden="true"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-base font-semibold"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
           style={{
             backgroundColor: 'var(--accent-soft)',
             color: 'var(--accent)',
@@ -145,21 +145,26 @@ function FormCard({
 
   return (
     <article
-      className="flex flex-col gap-[var(--space-3)] rounded-[var(--radius-md)] border bg-[var(--bg)] px-[var(--space-3)] py-[var(--space-3)]"
+      className="flex flex-col gap-[var(--space-2)] rounded-[var(--radius-md)] border bg-[var(--bg)] px-[var(--space-2)] py-[var(--space-2)]"
       style={{ borderColor: 'var(--edge)' }}
     >
       <h3 className="text-sm font-semibold" style={{ color: 'var(--ink)' }}>
         {form.title}
       </h3>
-      {shown.map((field) => (
-        <FormFieldControl
-          key={field.key}
-          formId={form.id}
-          field={field}
-          answer={answer}
-          setValue={setValue}
-        />
-      ))}
+      <div
+        data-testid="form-body"
+        className="flex max-h-[24dvh] flex-col gap-[var(--space-2)] overflow-y-auto pe-[var(--space-1)]"
+      >
+        {shown.map((field) => (
+          <FormFieldControl
+            key={field.key}
+            formId={form.id}
+            field={field}
+            answer={answer}
+            setValue={setValue}
+          />
+        ))}
+      </div>
       <div className="flex flex-wrap items-center gap-[var(--space-2)]">
         <button
           type="button"
@@ -229,7 +234,7 @@ function FormFieldControl({
   if (field.type === 'boolean') {
     return (
       <label
-        className="flex cursor-pointer items-start gap-[var(--space-2)] rounded-[var(--radius-sm)] border bg-[var(--surface)] px-[var(--space-2)] py-[var(--space-2)]"
+        className="flex cursor-pointer items-start gap-[var(--space-2)] rounded-[var(--radius-sm)] border bg-[var(--surface)] px-[var(--space-2)] py-[var(--space-1)]"
         style={{ borderColor: 'var(--edge)' }}
       >
         <input
@@ -260,13 +265,13 @@ function FormFieldControl({
           <FieldLabel label={label} required={field.required} />
         </legend>
         {description}
-        <div className="flex flex-col gap-[var(--space-1)]">
+        <div className="flex max-h-[10rem] flex-col gap-[var(--space-1)] overflow-y-auto">
           {(field.options ?? []).map((option) => {
             const checked = selected.includes(option.value)
             return (
               <label
                 key={option.value}
-                className="flex cursor-pointer items-start gap-[var(--space-2)] rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-2)]"
+                className="flex cursor-pointer items-start gap-[var(--space-2)] rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
                 style={{
                   borderColor: checked ? 'var(--accent)' : 'var(--edge)',
                   backgroundColor: checked
@@ -317,13 +322,13 @@ function FormFieldControl({
           <FieldLabel label={label} required={field.required} />
         </legend>
         {description}
-        <div className="flex flex-col gap-[var(--space-1)]">
+        <div className="flex max-h-[10rem] flex-col gap-[var(--space-1)] overflow-y-auto">
           {field.options.map((option) => {
             const checked = answer[field.key] === option.value
             return (
               <label
                 key={option.value}
-                className="flex cursor-pointer items-start gap-[var(--space-2)] rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-2)]"
+                className="flex cursor-pointer items-start gap-[var(--space-2)] rounded-[var(--radius-sm)] border px-[var(--space-2)] py-[var(--space-1)]"
                 style={{
                   borderColor: checked ? 'var(--accent)' : 'var(--edge)',
                   backgroundColor: checked

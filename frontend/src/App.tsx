@@ -1206,31 +1206,36 @@ export default function App() {
           />
         )}
         <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
-          <ActivityDrawer
-            calls={currentRunCalls(chat.toolCalls, chat.messages)}
-            subagents={chat.subagents}
-            threadId={activeThreadId ?? undefined}
-            onOpenFile={engine === 'opencode' ? openFile : undefined}
-            workspace={
-              codeWorkspace?.threadId === activeThreadId
-                ? codeWorkspace.path
-                : undefined
-            }
-          />
-          <MemoryChips entries={memoryEntries} onRemove={handleRemoveMemory} />
-          {!USE_AUI_CHAT && (
-            <>
-              <FormBar
-                forms={chat.forms}
-                onSubmit={(id, answer) => void chat.replyForm(id, answer)}
-                onCancel={(id) => void chat.cancelForm(id)}
-              />
-              <PermissionBar
-                permissions={chat.permissions}
-                onReply={(id, decision) => void chat.replyPermission(id, decision)}
-              />
-            </>
-          )}
+          <div
+            data-testid="above-composer-cards"
+            className="max-h-[min(45dvh,calc(100dvh-16rem))] overflow-y-auto"
+          >
+            <ActivityDrawer
+              calls={currentRunCalls(chat.toolCalls, chat.messages)}
+              subagents={chat.subagents}
+              threadId={activeThreadId ?? undefined}
+              onOpenFile={engine === 'opencode' ? openFile : undefined}
+              workspace={
+                codeWorkspace?.threadId === activeThreadId
+                  ? codeWorkspace.path
+                  : undefined
+              }
+            />
+            <MemoryChips entries={memoryEntries} onRemove={handleRemoveMemory} />
+            {!USE_AUI_CHAT && (
+              <>
+                <FormBar
+                  forms={chat.forms}
+                  onSubmit={(id, answer) => void chat.replyForm(id, answer)}
+                  onCancel={(id) => void chat.cancelForm(id)}
+                />
+                <PermissionBar
+                  permissions={chat.permissions}
+                  onReply={(id, decision) => void chat.replyPermission(id, decision)}
+                />
+              </>
+            )}
+          </div>
           <div className="px-[var(--space-6)] pb-[var(--space-6)] max-md:px-[var(--space-3)]">
             <Composer
               key={activeThreadId ?? 'new'}

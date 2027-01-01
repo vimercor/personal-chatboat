@@ -148,7 +148,7 @@ export function ActivityDrawer({
           {expanded && (
             <ol
               id="activity-panel"
-              className="ms-[var(--space-4)] flex max-h-[40vh] flex-col gap-[var(--space-3)] overflow-y-auto border-l ps-[var(--space-3)] pb-[var(--space-3)] text-sm"
+              className="ms-[var(--space-4)] flex max-h-[30dvh] flex-col gap-[var(--space-2)] overflow-y-auto border-l ps-[var(--space-3)] pb-[var(--space-2)] text-sm"
               style={{ borderColor: 'var(--edge)' }}
             >
               {visible.map((call) => (

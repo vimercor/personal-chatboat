@@ -29,16 +29,16 @@ export function PermissionBar({
     <div
       role="alert"
       aria-live="assertive"
-      className="flex flex-col gap-[var(--space-3)] rounded-t-[var(--radius-md)] border border-b-0 bg-[var(--surface)] px-[var(--space-4)] py-[var(--space-3)] text-sm"
+      className="flex max-h-[40dvh] flex-col gap-[var(--space-2)] overflow-y-auto rounded-t-[var(--radius-md)] border border-b-0 bg-[var(--surface)] px-[var(--space-3)] py-[var(--space-2)] text-sm"
       style={{
         borderColor: 'var(--edge)',
         boxShadow: '0 -4px 16px var(--shadow)',
       }}
     >
-      <header className="flex items-start gap-[var(--space-3)]">
+      <header className="flex items-start gap-[var(--space-2)]">
         <span
           aria-hidden="true"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-base font-semibold"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
           style={{
             backgroundColor: 'var(--accent-soft)',
             color: 'var(--accent)',
@@ -66,7 +66,7 @@ export function PermissionBar({
       {pending.map((request) => (
         <article
           key={request.id}
-          className="flex flex-col gap-[var(--space-2)] rounded-[var(--radius-md)] border bg-[var(--bg)] px-[var(--space-3)] py-[var(--space-3)]"
+          className="flex flex-col gap-[var(--space-2)] rounded-[var(--radius-md)] border bg-[var(--bg)] px-[var(--space-2)] py-[var(--space-2)]"
           style={{ borderColor: 'var(--edge)' }}
         >
           <div className="flex flex-wrap items-center gap-[var(--space-2)]">
@@ -93,7 +93,7 @@ export function PermissionBar({
               className="flex flex-col gap-[var(--space-1)]"
             >
               <p className="section-label">This will allow</p>
-              <ul className="flex max-h-[7.5rem] flex-col gap-[var(--space-1)] overflow-y-auto">
+              <ul className="flex max-h-[10rem] flex-col gap-[var(--space-1)] overflow-y-auto">
                 {request.resources.map((resource, index) => (
                   <li key={`${resource}:${index}`}>
                     <code

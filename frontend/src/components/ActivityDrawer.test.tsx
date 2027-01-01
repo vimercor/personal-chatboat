@@ -183,6 +183,16 @@ describe('ActivityDrawer', () => {
     expect(document.querySelector('[data-testid="terminal-block"]')).toBeNull()
   })
 
+  it('caps the expanded activity panel with internal scrolling', async () => {
+    const user = userEvent.setup()
+    render(<ActivityDrawer calls={calls} />)
+
+    await user.click(screen.getByRole('button', { name: /activity/i }))
+    const panel = document.getElementById('activity-panel') as HTMLElement
+    expect(panel.className).toContain('max-h-[30dvh]')
+    expect(panel.className).toContain('overflow-y-auto')
+  })
+
   it('test_clearing_calls_resets_to_collapsed', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<ActivityDrawer calls={calls} />)

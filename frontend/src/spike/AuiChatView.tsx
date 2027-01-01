@@ -937,7 +937,10 @@ export function AuiChatView({
         activeMessageId={mapActiveMessageId}
         onJump={jumpToMapMessage}
       />
-      <div className="mx-auto w-full min-w-0 max-w-[945px] shrink-0">
+      <div
+        data-testid="aui-above-composer-cards"
+        className="mx-auto max-h-[min(40dvh,calc(100dvh-16rem))] w-full min-w-0 max-w-[945px] shrink-0 overflow-y-auto"
+      >
         <FormRenderer
           forms={chat.forms}
           onSubmit={(id, answer) => void chat.replyForm(id, answer)}

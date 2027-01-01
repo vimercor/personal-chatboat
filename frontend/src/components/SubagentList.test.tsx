@@ -181,4 +181,12 @@ describe('SubagentList', () => {
     expect(screen.getByText('subagent')).toBeTruthy()
     expect(screen.queryByText(/undefined/)).toBeNull()
   })
+
+  it('test_caps_the_list_with_internal_scrolling', () => {
+    render(<SubagentList subagents={[running, done]} />)
+
+    const list = screen.getByRole('list', { name: 'Subagents' })
+    expect(list.className).toContain('max-h-[30dvh]')
+    expect(list.className).toContain('overflow-y-auto')
+  })
 })

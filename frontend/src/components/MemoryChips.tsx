@@ -28,7 +28,7 @@ export function MemoryChips({
   return (
     <section
       aria-label="Memory"
-      className="mx-auto flex w-full max-w-[945px] flex-wrap items-center gap-[var(--space-2)] px-[var(--space-6)] pb-[var(--space-2)] max-md:px-[var(--space-3)]"
+      className="mx-auto flex max-h-[20dvh] w-full max-w-[945px] flex-wrap items-center gap-[var(--space-2)] overflow-y-auto px-[var(--space-6)] pb-[var(--space-2)] max-md:px-[var(--space-3)]"
     >
       <span className="section-label">Memory</span>
       <ul id="memory-chip-list" className="contents">

@@ -213,6 +213,20 @@ describe('Text renderers', () => {
 })
 
 describe('PermissionRenderer', () => {
+  it('wraps the card in a bounded scroll container', () => {
+    render(
+      <PermissionRenderer
+        permissions={[
+          { id: 'p1', action: 'bash', resources: ['ls'], status: 'pending' },
+        ]}
+        onReply={vi.fn()}
+      />,
+    )
+    const wrapper = screen.getByTestId('permission-renderer')
+    expect(wrapper.className).toContain('max-h-[60dvh]')
+    expect(wrapper.className).toContain('overflow-y-auto')
+  })
+
   it('renders pending requests and reports a decision', () => {
     const onReply = vi.fn()
     render(
@@ -239,6 +253,26 @@ describe('PermissionRenderer', () => {
 })
 
 describe('FormRenderer', () => {
+  it('wraps the card in a bounded scroll container', () => {
+    render(
+      <FormRenderer
+        forms={[
+          {
+            id: 'f1',
+            title: 'Pick a branch',
+            fields: [{ key: 'branch', type: 'string', title: 'Branch' }],
+            status: 'pending',
+          },
+        ]}
+        onSubmit={vi.fn()}
+        onCancel={() => {}}
+      />,
+    )
+    const wrapper = screen.getByTestId('form-renderer')
+    expect(wrapper.className).toContain('max-h-[60dvh]')
+    expect(wrapper.className).toContain('overflow-y-auto')
+  })
+
   it('renders form fields and submits the answer', () => {
     const onSubmit = vi.fn()
     render(

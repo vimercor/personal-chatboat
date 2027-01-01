@@ -13,7 +13,7 @@ export function FollowUpSuggestions({
     <section
       aria-label="Suggested follow-ups"
       data-testid="follow-up-suggestions"
-      className="mx-auto flex w-full max-w-[945px] flex-wrap items-center gap-[var(--space-2)] px-[var(--space-6)] max-md:px-[var(--space-3)]"
+      className="mx-auto flex max-h-[15dvh] w-full max-w-[945px] flex-wrap items-center gap-[var(--space-2)] overflow-y-auto px-[var(--space-6)] max-md:px-[var(--space-3)]"
     >
       <span className="section-label">Follow-ups</span>
       {suggestions.map((text, index) => (

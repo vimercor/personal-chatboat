@@ -137,4 +137,21 @@ describe('PermissionBar', () => {
 
     expect(screen.queryByRole('alert')).toBeNull()
   })
+
+  it('caps the card and resource list with internal scrolling', () => {
+    render(
+      <PermissionBar
+        permissions={[pending('per_1', { resources: ['npm test', 'npm run build'] })]}
+        onReply={vi.fn()}
+      />,
+    )
+
+    const shell = screen.getByRole('alert')
+    expect(shell.className).toContain('max-h-[40dvh]')
+    expect(shell.className).toContain('overflow-y-auto')
+
+    const list = screen.getByRole('list')
+    expect(list.className).toContain('max-h-[10rem]')
+    expect(list.className).toContain('overflow-y-auto')
+  })
 })
