@@ -6,6 +6,8 @@ export interface Agent {
   system_prompt: string
   model: string
   temperature: number
+  /** Memory scope key used by the agent memory files; empty when unset. */
+  memory_key?: string
   /** True for the internal OpenCode agent; hidden from the normal agent list. */
   system?: boolean
   created_at: string

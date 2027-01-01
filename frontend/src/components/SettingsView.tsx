@@ -11,6 +11,7 @@ import { ProviderSettings } from './ProviderSettings'
 import { SuggestionsModelSettings } from './SuggestionsModelSettings'
 import { WorkspaceRootsSettings } from './WorkspaceRootsSettings'
 import { Breadcrumb } from './Breadcrumb'
+import { AgentCard } from './AgentCard'
 import { PlusIcon } from './icons'
 
 export interface SettingsViewProps {
@@ -102,12 +103,7 @@ export function SettingsView({
                 className="list-row group flex items-center gap-[var(--space-2)] px-[var(--space-2)] py-[var(--space-2)]"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm" style={{ color: 'var(--ink)' }}>
-                    {agent.name}
-                  </p>
-                  <p className="truncate text-xs" style={{ color: 'var(--ink-faint)' }}>
-                    {agent.model}
-                  </p>
+                  <AgentCard agent={agent} variant="full" />
                 </div>
                 <button
                   type="button"

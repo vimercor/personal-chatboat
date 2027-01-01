@@ -93,6 +93,24 @@ describe('SettingsView', () => {
     expect(screen.queryByText('Lunch plans')).toBeNull()
   })
 
+  it('renders agent rows as full agent cards', () => {
+    setup({ agents: [{ ...agent, memory_key: 'assistant-key' }] })
+
+    const editButton = screen.getByRole('button', {
+      name: 'Edit agent Assistant',
+    })
+    const row = editButton.closest('li') as HTMLElement
+    expect(row.querySelector('[data-variant="full"]')).toBeTruthy()
+    expect(within(row).getByTestId('agent-provider-pill').textContent).toBe(
+      'openai',
+    )
+    expect(within(row).getByText('assistant-key')).toBeTruthy()
+    expect(
+      within(row).getByText('openai/gpt-4o-mini').className,
+    ).toContain('font-mono')
+    expect(within(row).getByText(/temperature/i).textContent).toContain('0.7')
+  })
+
   it('test_agent_actions_are_wired', async () => {
     const props = setup()
 

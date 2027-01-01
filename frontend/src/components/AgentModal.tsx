@@ -5,6 +5,7 @@ import { ApiError } from '../api/client'
 import { listModels } from '../api/models'
 import type { ModelOption } from '../api/models'
 import { useDialogFocus } from '../hooks/useDialogFocus'
+import { AgentCard } from './AgentCard'
 
 export interface AgentModalProps {
   /** Existing agent to edit, or null to create a new one. */
@@ -113,6 +114,16 @@ export function AgentModal({
     }
   }
 
+  const preview: Agent = {
+    id: agent?.id ?? 0,
+    name: name.trim() || (agent ? 'Unnamed agent' : 'New agent'),
+    system_prompt: systemPrompt,
+    model: model.trim(),
+    temperature: Number.parseFloat(temperature),
+    memory_key: agent?.memory_key,
+    created_at: agent?.created_at ?? '',
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-[var(--space-4)]"
@@ -136,6 +147,13 @@ export function AgentModal({
         <h2 className="mb-[var(--space-3)] text-base font-medium">
           {agent ? 'Edit agent' : 'New agent'}
         </h2>
+        <section
+          aria-label="Agent preview"
+          data-testid="agent-preview"
+          className="mb-[var(--space-3)]"
+        >
+          <AgentCard agent={preview} variant="full" />
+        </section>
         <form onSubmit={(event) => void handleSubmit(event)}>
           <label className="mb-[var(--space-2)] block text-sm">
             Name

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent } from '../types'
@@ -65,6 +65,20 @@ describe('NewChatMenu', () => {
     expect(screen.getByRole('menuitem', { name: /Assistant/ })).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: /42 peer/ })).toBeTruthy()
     expect(menu.textContent).toContain('deepseek/deepseek-flash-latest')
+  })
+
+  it('renders compact agent cards inside menu items', async () => {
+    setup()
+
+    await userEvent.click(screen.getByRole('button', { name: 'New chat' }))
+
+    const item = screen.getByRole('menuitem', { name: /42 peer/ })
+    expect(item.querySelector('[data-variant="compact"]')).toBeTruthy()
+    expect(within(item).getByText('42 peer')).toBeTruthy()
+    expect(within(item).getByTestId('agent-provider-pill').textContent).toBe(
+      'deepseek',
+    )
+    expect(within(item).queryByText(/temperature/i)).toBeNull()
   })
 
   it('creates with the agent that was picked', async () => {

@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Agent } from '../types'
+import { AgentCard } from './AgentCard'
 
 export interface NewChatMenuProps {
   /** Chat agents: the internal OpenCode agent is never offered here. */
@@ -104,15 +105,7 @@ export function NewChatMenu({
               className="block w-full rounded-[var(--radius-sm)] px-[var(--space-2)] py-[var(--space-1)] text-left"
               onClick={() => start(agent)}
             >
-              <span className="block truncate text-sm" style={{ color: 'var(--ink)' }}>
-                {agent.name}
-              </span>
-              <span
-                className="block truncate text-xs"
-                style={{ color: 'var(--ink-faint)' }}
-              >
-                {agent.model}
-              </span>
+              <AgentCard agent={agent} variant="compact" />
             </button>
           ))}
         </div>

@@ -11,6 +11,7 @@ const agent: Agent = {
   system_prompt: 'be helpful',
   model: 'openai/gpt-4o-mini',
   temperature: 0.7,
+  memory_key: 'helper-key',
   created_at: '2026-01-01T00:00:00Z',
 }
 
@@ -101,6 +102,36 @@ describe('AgentModal', () => {
       expect(field.tagName).toBe('INPUT')
       expect(field.placeholder).toBe('provider/model')
     })
+    vi.restoreAllMocks()
+  })
+
+  it('shows a live agent card preview that updates as the form changes', async () => {
+    const modelsMod = await import('../api/models')
+    vi.spyOn(modelsMod, 'listModels').mockRejectedValue(new Error('down'))
+    setup()
+
+    const preview = screen.getByTestId('agent-preview')
+    expect(preview.textContent).toContain('Helper')
+    expect(preview.textContent).toContain('openai/gpt-4o-mini')
+    expect(preview.textContent).toContain('openai')
+    expect(preview.textContent).toContain('helper-key')
+    expect(preview.textContent).toContain('0.7')
+
+    const nameField = screen.getByLabelText(/name/i)
+    await userEvent.clear(nameField)
+    await userEvent.type(nameField, 'Scout')
+    const modelField = screen.getByLabelText(/model/i)
+    await userEvent.clear(modelField)
+    await userEvent.type(modelField, 'deepseek/deepseek-v4.1-flash')
+    const tempField = screen.getByLabelText(/temperature/i)
+    await userEvent.clear(tempField)
+    await userEvent.type(tempField, '1.2')
+
+    expect(preview.textContent).toContain('Scout')
+    expect(preview.textContent).toContain('deepseek/deepseek-v4.1-flash')
+    expect(preview.textContent).toContain('deepseek')
+    expect(preview.textContent).toContain('1.2')
+    expect(preview.textContent).not.toContain('openai')
     vi.restoreAllMocks()
   })
 
